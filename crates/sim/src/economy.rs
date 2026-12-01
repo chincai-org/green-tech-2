@@ -96,15 +96,9 @@ pub fn harvest_yield(player: &Player, stage: TreeStage, gaia_bloom: bool) -> (u1
         // Guardian lineage harvest bonus (`DESIGN.md` §4: Warden `+20%`).
         factor += WARDEN_HARVEST_BONUS;
     }
-    if matches!(player.sprout_class, SproutClass::Sproutling) && player.unlocked_pips.grove >= 1 {
+    if player.unlocked_pips.grove >= 1 {
         // GROVE pip 1 chop yield `+25%` (`DESIGN.md` §3.2).
         factor += 0.25;
-    }
-    if matches!(
-        player.sprout_class,
-        SproutClass::Warden | SproutClass::GroveWarden
-    ) {
-        // (already applied above via Guardian lineage)
     }
     if gaia_bloom {
         factor += GAIA_HARVEST_BONUS;

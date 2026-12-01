@@ -92,12 +92,11 @@ impl Climate {
             (None, ClimateEvent::ClimateCatastrophe) => {
                 self.catastrophe_timer = Some(CATASTROPHE_TIMER_SECS);
             }
-            (Some(_), ClimateEvent::ClimateCatastrophe) => {}
-            // Escaped: temperature dropped below the escape threshold.
-            (Some(_), _) => {
+            (Some(_), _) if self.temperature < CATASTROPHE_ESCAPE_TEMP_C => {
+                // Escaped: temperature dropped below the 28.0°C escape threshold.
                 self.catastrophe_timer = None;
             }
-            (None, _) => {}
+            _ => {}
         }
         if changed {
             Some(new_event)

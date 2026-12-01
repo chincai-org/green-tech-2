@@ -322,9 +322,18 @@ impl World {
             economy::grant(p, wood, biomass);
         }
         self.metrics.trees_harvested += 1;
-        self.climate.tree_died();
         self.grant_xp_to(player.player_id, XP_HARVEST);
-        self.remove_entity(tree_id);
+        if stage == TreeStage::AncientWorldTree {
+            if let Some(e) = self.entity_mut(tree_id) {
+                if let EntityBody::Tree { regrow_in, .. } = &mut e.body {
+                    *regrow_in = Some(ANCIENT_REGROW_SECS);
+                }
+                e.hp = e.max_hp;
+            }
+        } else {
+            self.climate.tree_died();
+            self.remove_entity(tree_id);
+        }
         self.pending_events.push(GameEventDto::FloatingText {
             x,
             y,
@@ -1378,9 +1387,9 @@ impl World {
                 if let Some(t) = regrow_in.as_mut() {
                     *t -= DT;
                     if *t <= 0.0 {
-                        *stage = TreeStage::Mature;
+                        *stage = TreeStage::AncientWorldTree;
                         *age = TREE_MATURE_AGE_SECS;
-                        e.max_hp = TreeStage::Mature.hp();
+                        e.max_hp = TreeStage::AncientWorldTree.hp();
                         e.hp = e.max_hp;
                         *regrow_in = None;
                     }
