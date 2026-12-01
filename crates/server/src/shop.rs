@@ -86,13 +86,19 @@ pub async fn checkout_handler(
     let card_declined = card_digits.len() >= 4
         && (card_digits == "4000000000000002" || card_digits.ends_with("0002"));
 
+    let tx_type = if req.payment_method == PaymentMethod::Credits {
+        "credit_purchase"
+    } else {
+        "sandbox_checkout"
+    };
+
     match state
         .db
         .process_checkout(
             user_id,
             &req.sku,
             &req.idem_key,
-            "sandbox_checkout",
+            tx_type,
             sku.price_usd_cents.unwrap_or(0) as i64,
             card_declined,
         )
@@ -136,7 +142,13 @@ fn verify_stripe_signature(secret: &str, body: &[u8], header: &str) -> bool {
     mac.update(b".");
     mac.update(body);
     let expected = hex::encode(mac.finalize().into_bytes());
-    expected.len() == provided.len() && expected == provided
+    expected.len() == provided.len()
+        && expected
+            .as_bytes()
+            .iter()
+            .zip(provided.as_bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
 }
 
 /// `POST /api/webhook/stripe` — verifies the raw-body HMAC-SHA256 signature and
@@ -146,7 +158,7 @@ pub async fn stripe_webhook_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    if let Some(secret) = state.config.stripe_webhook_secret.as_deref() {
+    let secret_verified = if let Some(secret) = state.config.stripe_webhook_secret.as_deref() {
         let signature = headers
             .get("stripe-signature")
             .and_then(|v| v.to_str().ok())
@@ -154,7 +166,10 @@ pub async fn stripe_webhook_handler(
         if !verify_stripe_signature(secret, &body, signature) {
             return Err(err(StatusCode::UNAUTHORIZED, "invalid stripe signature"));
         }
-    }
+        true
+    } else {
+        false
+    };
     let event: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|_| err(StatusCode::BAD_REQUEST, "invalid json body"))?;
     let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -173,6 +188,12 @@ pub async fn stripe_webhook_handler(
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| err(StatusCode::BAD_REQUEST, "missing user_id metadata"))?;
+    if !secret_verified {
+        let (_token, authed_uid, _user) = require_user(&state, &headers)?;
+        if authed_uid != user_id {
+            return Err(err(StatusCode::FORBIDDEN, "webhook user_id mismatch"));
+        }
+    }
     let sku = metadata
         .get("sku")
         .and_then(|v| v.as_str())

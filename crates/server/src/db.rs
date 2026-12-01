@@ -419,8 +419,8 @@ impl Database {
         let mut conn = self.lock()?;
         let existing: Option<LedgerEntryDto> = conn
             .query_row(
-                &format!("{LEDGER_SQL} WHERE idem_key = ?1"),
-                params![idem_key],
+                &format!("{LEDGER_SQL} WHERE idem_key = ?1 AND user_id = ?2"),
+                params![idem_key, user_id],
                 ledger_row,
             )
             .optional()
