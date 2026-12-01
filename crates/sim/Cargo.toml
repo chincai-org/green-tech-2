@@ -1,0 +1,10 @@
+[package]
+name = "green-tech-sim"
+description = "Deterministic 30 TPS PvPvE simulation core and AI ecosystem for Green Tech 2: Eco-Wars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+green-tech-protocol = { workspace = true }
+smallvec = { workspace = true }

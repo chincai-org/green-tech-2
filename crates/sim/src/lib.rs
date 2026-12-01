@@ -1,0 +1,900 @@
+//! Green Tech 2: Eco-Wars — deterministic 30 TPS PvPvE simulation core.
+//!
+//! Pure Rust logic with zero network, database, or wall-clock dependencies
+//! (`SPEC.md` §1 tenet 2): the whole world state is a function of
+//! `(seed, tick, ordered input stream)`. `World::state_hash` proves
+//! bit-exact determinism, and the engine runs headlessly at >1,500 TPS
+//! inside `cargo test`.
+//!
+//! Module map:
+//! - [`config`] — every numeric tunable from `DESIGN.md` / `SPEC.md`.
+//! - [`rng`] — SplitMix64 PRNG + FNV-1a state hashing.
+//! - [`grid`] — 200×200 tile occupancy index + AABB/radius queries.
+//! - [`pathfind`] — binary min-heap A* with the fixed diagonal check.
+//! - [`entities`] — the entity/player data model.
+//! - [`combat`] — damage, projectiles, `moveBy` knockback, sliding movement.
+//! - [`economy`] — resources, XP, 3×3 tech pips, build costs.
+//! - [`climate`] — global carbon/temperature/event state machine.
+//! - [`ai_bots`] — rival Sprout bot decision logic.
+//! - [`ai_lumberjacks`] — escalating Lumberjack wave director.
+//! - `step` (private) — the per-tick pipeline and snapshot builders.
+
+pub mod ai_bots;
+pub mod ai_lumberjacks;
+pub mod climate;
+pub mod combat;
+pub mod config;
+pub mod economy;
+pub mod entities;
+pub mod grid;
+pub mod pathfind;
+pub mod rng;
+
+mod step;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use green_tech_protocol::{
+    BotPersonality, Direction, EntityId, EntityKind, EquippedCosmeticsDto, GameEventDto,
+    HotbarSlot, PlayerId, SproutClass, TreeStage, UnlockedPipsDto, GRID_HEIGHT, GRID_WIDTH,
+    TILE_SIZE,
+};
+
+pub use config::DT;
+pub use entities::{Entity, EntityBody, Player, PlayerInputCmd, Projectile, StepEvents, WorldMetrics};
+pub use grid::SpatialGrid;
+
+use ai_lumberjacks::WaveDirector;
+use climate::Climate;
+use config::*;
+use entities::*;
+use rng::{Fnv1a, Rng};
+
+// ===========================================================================
+// World
+// ===========================================================================
+
+/// The authoritative game world: one flat entity slot-arena, deterministic
+/// ordered player maps, the climate state, the Lumberjack wave director, and
+/// cumulative telemetry.
+pub struct World {
+    pub tick: u64,
+    pub seed: u64,
+    pub rng: Rng,
+    /// Entities, slot-arena style: `entities[id - 1]` when the slot is live.
+    entities: Vec<Option<Entity>>,
+    free_slots: Vec<EntityId>,
+    next_fresh_id: EntityId,
+    /// Players keyed by id; a `BTreeMap` for deterministic ordered iteration.
+    players: BTreeMap<PlayerId, Player>,
+    next_player_id: PlayerId,
+    bots: BTreeMap<PlayerId, BotPersonality>,
+    /// Live projectiles (spawned by structures/officers/lumberjacks).
+    projectiles: Vec<Projectile>,
+    next_projectile_id: EntityId,
+    /// Spatial tile occupancy grid (rebuilt each tick).
+    pub grid: SpatialGrid,
+    pub climate: Climate,
+    pub director: WaveDirector,
+    pub metrics: WorldMetrics,
+    /// Events accumulated during the current tick (drained into StepEvents).
+    pending_events: Vec<GameEventDto>,
+    /// Players whose evolution gate opened this tick.
+    pending_evolutions: Vec<PlayerId>,
+    /// Active bounties: `(placer, target, amount)`.
+    bounties: Vec<(PlayerId, PlayerId, u32)>,
+    /// Per-second climate evaluation accumulator.
+    climate_second_accum: f32,
+    /// Respawn countdowns for players whose Sprout died.
+    respawn_timers: BTreeMap<PlayerId, f32>,
+}
+
+impl pathfind::PathEnv for World {
+    fn tile_passable(&self, tx: i32, ty: i32, ignore: Option<EntityId>) -> bool {
+        if !grid::in_bounds(tx, ty) {
+            return false;
+        }
+        for &id in self.grid.at(tx as u16, ty as u16) {
+            if Some(id) == ignore {
+                continue;
+            }
+            if let Some(e) = self.entity(id) {
+                if e.blocks_tiles() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn tile_contains(&self, tx: i32, ty: i32, goal: EntityId) -> bool {
+        if !grid::in_bounds(tx, ty) {
+            return false;
+        }
+        self.grid.at(tx as u16, ty as u16).contains(&goal)
+    }
+}
+
+impl World {
+    // -- Construction -------------------------------------------------------
+
+    /// Builds a fresh match world from `seed`: neutral scatter (rocks, wild
+    /// trees, overgrowth), a full 24-slot bot lobby, and the minimum
+    /// standing Lumberjack presence.
+    pub fn new(seed: u64) -> Self {
+        let mut w = World {
+            tick: 0,
+            seed,
+            rng: Rng::new(seed),
+            entities: Vec::new(),
+            free_slots: Vec::new(),
+            next_fresh_id: 1,
+            players: BTreeMap::new(),
+            next_player_id: 1,
+            bots: BTreeMap::new(),
+            projectiles: Vec::new(),
+            next_projectile_id: 1,
+            grid: SpatialGrid::new(),
+            climate: Climate::new(),
+            director: WaveDirector::new(),
+            metrics: WorldMetrics::default(),
+            pending_events: Vec::new(),
+            pending_evolutions: Vec::new(),
+            bounties: Vec::new(),
+            climate_second_accum: 0.0,
+            respawn_timers: BTreeMap::new(),
+        };
+
+        for _ in 0..INITIAL_ROCK_COUNT {
+            w.scatter(EntityKind::Rock, 250, EntityBody::Rock {}, 8);
+        }
+        for _ in 0..INITIAL_WILD_TREE_COUNT {
+            let mature = w.rng.next_f32() < 0.45;
+            let stage = if mature {
+                TreeStage::Mature
+            } else {
+                TreeStage::Young
+            };
+            let age = if mature {
+                TREE_MATURE_AGE_SECS + 5.0
+            } else {
+                6.0
+            };
+            w.scatter(
+                EntityKind::Tree,
+                stage.hp(),
+                EntityBody::Tree {
+                    owner: None,
+                    stage,
+                    age,
+                    growth_total: 0.0,
+                    regrow_in: None,
+                },
+                6,
+            );
+        }
+        for _ in 0..INITIAL_OVERGROWTH_COUNT {
+            w.scatter(
+                EntityKind::OvergrowthPatch,
+                30,
+                EntityBody::OvergrowthPatch {},
+                8,
+            );
+        }
+
+        // Fill the lobby to 24 with AI Sprouts (bountiful starting resources
+        // so they immediately plant and build).
+        for i in 0..LOBBY_SIZE {
+            let personality = ai_bots::roll_personality(&mut w.rng);
+            let name = ai_bots::BOT_NAMES
+                [(seed as usize + i) % ai_bots::BOT_NAMES.len()]
+            .to_string();
+            let pid = w.fresh_player(
+                name,
+                true,
+                Some(personality),
+                60.0,
+                START_WOOD,
+                START_BIOMASS,
+                UnlockedPipsDto::default(),
+                EquippedCosmeticsDto::default(),
+                false,
+            );
+            w.bots.insert(pid, personality);
+            w.spawn_sprout(pid);
+        }
+
+        for _ in 0..MIN_REGULAR_LUMBERJACKS {
+            let (x, y) = ai_lumberjacks::spawn_position(&mut w.rng);
+            w.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
+        }
+        w
+    }
+
+    fn scatter(&mut self, kind: EntityKind, hp: u16, body: EntityBody, max_r: u16) {
+        let tx = self.rng.next_range(2, GRID_WIDTH as i64 - 3) as u16;
+        let ty = self.rng.next_range(2, GRID_HEIGHT as i64 - 3) as u16;
+        if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, max_r) {
+            let (x, y) = grid::tile_center(tx, ty);
+            self.alloc_entity(kind, x, y, hp, body);
+        }
+    }
+
+    fn fresh_player(
+        &mut self,
+        display_name: String,
+        is_bot: bool,
+        personality: Option<BotPersonality>,
+        credits: f32,
+        wood: u16,
+        biomass: u16,
+        unlocked_pips: UnlockedPipsDto,
+        cosmetics: EquippedCosmeticsDto,
+        supporter_badge: bool,
+    ) -> PlayerId {
+        let player_id = self.next_player_id;
+        self.next_player_id += 1;
+        self.players.insert(
+            player_id,
+            Player {
+                player_id,
+                display_name,
+                entity_id: None,
+                wood,
+                biomass,
+                credits,
+                energy: START_ENERGY as f32,
+                xp: 0,
+                level: 1,
+                sprout_class: SproutClass::Sproutling,
+                unlocked_pips,
+                cosmetics,
+                supporter_badge,
+                is_bot,
+                personality,
+                kills: 0,
+                deaths: 0,
+                eco_score: 0,
+                pending_evolution: None,
+                last_input: PlayerInputCmd {
+                    player_id,
+                    seq: 0,
+                    move_x: 0.0,
+                    move_y: 0.0,
+                    sprint: false,
+                    aim_angle: 0.0,
+                },
+                input_seq: 0,
+                viewport: (1920.0, 1080.0),
+            },
+        );
+        player_id
+    }
+
+    // -- Accessors ----------------------------------------------------------
+
+    pub fn entity(&self, id: EntityId) -> Option<&Entity> {
+        id.checked_sub(1)
+            .and_then(|i| self.entities.get(i as usize))
+            .and_then(|s| s.as_ref())
+    }
+
+    pub fn entity_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
+        id.checked_sub(1)
+            .and_then(|i| self.entities.get_mut(i as usize))
+            .and_then(|s| s.as_mut())
+    }
+
+    pub fn player(&self, id: PlayerId) -> Option<&Player> {
+        self.players.get(&id)
+    }
+
+    pub fn player_mut(&mut self, id: PlayerId) -> Option<&mut Player> {
+        self.players.get_mut(&id)
+    }
+
+    pub fn players(&self) -> &BTreeMap<PlayerId, Player> {
+        &self.players
+    }
+
+    pub fn entities_iter(&self) -> impl Iterator<Item = &Entity> {
+        self.entities.iter().flatten()
+    }
+
+    // -- Entity arena -------------------------------------------------------
+
+    pub(crate) fn alloc_entity(
+        &mut self,
+        kind: EntityKind,
+        x: f32,
+        y: f32,
+        hp: u16,
+        body: EntityBody,
+    ) -> EntityId {
+        let id = match self.free_slots.pop() {
+            Some(id) => id,
+            None => {
+                let id = self.next_fresh_id;
+                self.next_fresh_id += 1;
+                id
+            }
+        };
+        let idx = (id - 1) as usize;
+        if idx >= self.entities.len() {
+            self.entities.resize(idx + 1, None);
+        }
+        self.entities[idx] = Some(new_entity(id, kind, x, y, hp, body));
+        let (tx, ty) = grid::tile_of(x, y);
+        self.grid.insert(tx, ty, id);
+        id
+    }
+
+    pub(crate) fn remove_entity(&mut self, id: EntityId) {
+        if let Some(e) = id
+            .checked_sub(1)
+            .and_then(|i| self.entities.get_mut(i as usize))
+            .and_then(|s| s.take())
+        {
+            let (tx, ty) = grid::tile_of(e.x, e.y);
+            self.grid.remove(tx, ty, id);
+            self.free_slots.push(id);
+        }
+    }
+
+    /// True when no entity occupies `(tx, ty)`.
+    fn tile_free(&self, tx: u16, ty: u16) -> bool {
+        self.grid.at(tx, ty).is_empty()
+    }
+
+    /// Ring search for the closest free (unblocked) tile.
+    pub fn find_free_tile_near(&self, tx: u16, ty: u16, max_r: u16) -> Option<(u16, u16)> {
+        for r in 0..=max_r as i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue; // only the ring at radius r
+                    }
+                    let nx = tx as i32 + dx;
+                    let ny = ty as i32 + dy;
+                    if !grid::in_bounds(nx, ny) {
+                        continue;
+                    }
+                    if self.tile_free(nx as u16, ny as u16) {
+                        return Some((nx as u16, ny as u16));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    // -- Spawning -----------------------------------------------------------
+
+    /// Spawns (or respawns) a player's Sprout on a free tile. Pure creation:
+    /// resources/XP are managed by the caller.
+    pub(crate) fn spawn_sprout(&mut self, player_id: PlayerId) -> Option<EntityId> {
+        let p = self.players.get(&player_id)?.clone();
+        let tx = self.rng.next_range(4, GRID_WIDTH as i64 - 5) as u16;
+        let ty = self.rng.next_range(4, GRID_HEIGHT as i64 - 5) as u16;
+        let (tx, ty) = self.find_free_tile_near(tx, ty, 8)?;
+        let (x, y) = grid::tile_center(tx, ty);
+        let (hp, _) = p.sprout_class.base_stats();
+        let brain = if p.is_bot {
+            Some(BotBrain::new(
+                p.personality.unwrap_or(BotPersonality::Farmer),
+                (tx, ty),
+            ))
+        } else {
+            None
+        };
+        let body = EntityBody::Sprout {
+            owner: player_id,
+            is_bot: p.is_bot,
+            sprout_class: p.sprout_class,
+            level: p.level,
+            facing: Direction::Front,
+            melee_cooldown: 0.0,
+            ability_cooldown: 0.0,
+            knockback: None,
+            hotbar_cooldowns: [0.0; 5],
+            brain,
+            aoe_stomp: p.sprout_class == SproutClass::GaiaTitan,
+        };
+        let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.entity_id = Some(id);
+        }
+        Some(id)
+    }
+
+    /// Places a Sapling on a free tile (pure spawn; no cost/XP side effects).
+    pub fn spawn_sapling(
+        &mut self,
+        owner: Option<PlayerId>,
+        tx: u16,
+        ty: u16,
+    ) -> Option<EntityId> {
+        if !self.tile_free(tx, ty) {
+            return None;
+        }
+        let grove = owner
+            .and_then(|o| self.players.get(&o))
+            .map(|p| p.unlocked_pips.grove)
+            .unwrap_or(0);
+        let growth = sapling_growth_secs(grove, self.climate.is_gaia_bloom());
+        let (x, y) = grid::tile_center(tx, ty);
+        Some(self.alloc_entity(
+            EntityKind::Tree,
+            x,
+            y,
+            TreeStage::Sapling.hp(),
+            EntityBody::Tree {
+                owner,
+                stage: TreeStage::Sapling,
+                age: 0.0,
+                growth_total: growth,
+                regrow_in: None,
+            },
+        ))
+    }
+
+    /// Authoritative hotbar placement for `player_id`: validates cost, slot
+    /// cooldown, structure caps and tile occupancy; deducts resources,
+    /// grants XP and updates telemetry on success.
+    pub fn spawn_structure(
+        &mut self,
+        player_id: PlayerId,
+        slot: HotbarSlot,
+        tx: u16,
+        ty: u16,
+    ) -> Result<EntityId, &'static str> {
+        let p = self
+            .players
+            .get(&player_id)
+            .cloned()
+            .ok_or("no_player")?;
+        let entity_id = p.entity_id.ok_or("no_sprout")?;
+        let cd = match self.entity(entity_id).map(|e| &e.body) {
+            Some(EntityBody::Sprout {
+                hotbar_cooldowns, ..
+            }) => hotbar_cooldowns[slot.index() as usize],
+            _ => return Err("no_sprout"),
+        };
+        if cd > 0.0 {
+            return Err("cooldown_active");
+        }
+        let (px, py) = self
+            .entity(entity_id)
+            .map(|e| (e.x, e.y))
+            .ok_or("no_sprout")?;
+        let (cx, cy) = grid::tile_center(tx, ty);
+        if ((cx - px) * (cx - px) + (cy - py) * (cy - py)).sqrt() > TILE_SIZE * 7.5 {
+            return Err("too_far");
+        }
+
+        // Slot 1: plant a Sapling, or upgrade an owned Mature tree.
+        if slot == HotbarSlot::Slot1Sapling {
+            for &tid in self.grid.at(tx, ty) {
+                let is_upgrade = matches!(
+                    self.entity(tid).map(|e| &e.body),
+                    Some(EntityBody::Tree {
+                        owner: Some(o),
+                        stage: TreeStage::Mature,
+                        ..
+                    }) if *o == player_id
+                );
+                if is_upgrade {
+                    let target = economy::tree_upgrade_target(&p, TreeStage::Mature)
+                        .ok_or("grove_pips_required")?;
+                    let (wood, biomass) = target.upgrade_cost().ok_or("no_upgrade_cost")?;
+                    if p.wood < wood {
+                        return Err("insufficient_wood");
+                    }
+                    if p.biomass < biomass {
+                        return Err("insufficient_biomass");
+                    }
+                    if let Some(e) = self.entity_mut(tid) {
+                        if let EntityBody::Tree { stage, .. } = &mut e.body {
+                            *stage = target;
+                        }
+                        e.max_hp = target.hp();
+                        e.hp = target.hp();
+                    }
+                    if let Some(p) = self.player_mut(player_id) {
+                        economy::spend(p, wood, biomass);
+                    }
+                    self.set_hotbar_cooldown(entity_id, slot);
+                    self.grant_xp_to(player_id, XP_BUILD);
+                    return Ok(tid);
+                }
+            }
+            if p.wood < 2 {
+                return Err("insufficient_wood");
+            }
+            let id = self.spawn_sapling(Some(player_id), tx, ty).ok_or("tile_occupied")?;
+            if let Some(p) = self.player_mut(player_id) {
+                economy::spend(p, 2, 0);
+            }
+            self.set_hotbar_cooldown(entity_id, slot);
+            self.metrics.trees_planted += 1;
+            self.grant_xp_to(player_id, XP_PLANT);
+            return Ok(id);
+        }
+
+        // Slots 2..5: structures.
+        let (wood, biomass) = economy::check_build_cost(&p, slot)?;
+        let kind = economy::structure_kind_for(&p, slot);
+        let cap = structure_cap(p.sprout_class, slot);
+        if cap != u8::MAX {
+            let existing = self
+                .entities_iter()
+                .filter(|e| {
+                    e.kind == kind
+                        && matches!(&e.body, EntityBody::Structure { owner, .. } if *owner == player_id)
+                })
+                .count() as u8;
+            if existing >= cap {
+                return Err("cap_reached");
+            }
+        }
+        if !self.tile_free(tx, ty) {
+            return Err("tile_occupied");
+        }
+        let hp = economy::structure_hp(kind, &p);
+        let (x, y) = grid::tile_center(tx, ty);
+        let id = self.alloc_entity(
+            kind,
+            x,
+            y,
+            hp,
+            EntityBody::Structure {
+                owner: player_id,
+                slot,
+                action_timer: 0.0,
+                spawned_officers: 0,
+            },
+        );
+        if let Some(p) = self.player_mut(player_id) {
+            economy::spend(p, wood, biomass);
+        }
+        self.set_hotbar_cooldown(entity_id, slot);
+        self.metrics.structures_built += 1;
+        self.grant_xp_to(player_id, XP_BUILD);
+        Ok(id)
+    }
+
+    fn set_hotbar_cooldown(&mut self, entity_id: EntityId, slot: HotbarSlot) {
+        if let Some(e) = self.entity_mut(entity_id) {
+            if let EntityBody::Sprout {
+                hotbar_cooldowns, ..
+            } = &mut e.body
+            {
+                hotbar_cooldowns[slot.index() as usize] = slot.cooldown_secs();
+            }
+        }
+    }
+
+    /// Spawns a Lumberjack-faction entity and registers it with the wave
+    /// director (boss spawns raise a `BossAlert`).
+    pub fn spawn_lumberjack(&mut self, kind: EntityKind, x: f32, y: f32) -> EntityId {
+        let hp = lumberjack_hp(kind);
+        let body = EntityBody::Lumberjack {
+            kind,
+            path: Vec::new(),
+            path_index: 0,
+            last_repath_tick: 0,
+            attack_cooldown: 0.5,
+            boss_summoned: false,
+            charge_target: None,
+            ranged_cooldown: 2.0,
+        };
+        let id = self.alloc_entity(kind, x, y, hp, body);
+        self.director.observe_count(kind, 1);
+        if kind.is_boss() {
+            self.pending_events.push(GameEventDto::BossAlert { kind, x, y });
+        }
+        id
+    }
+
+    /// Applies a validated class evolution (player + entity stats).
+    pub fn evolve_player(&mut self, player_id: PlayerId, target: SproutClass) {
+        let (hp, _) = target.base_stats();
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.sprout_class = target;
+            p.pending_evolution = None;
+        }
+        let new_level = self.players.get(&player_id).map(|p| p.level).unwrap_or(1);
+        if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
+            if let Some(e) = self.entity_mut(eid) {
+                if let EntityBody::Sprout {
+                    sprout_class, level, ..
+                } = &mut e.body
+                {
+                    *sprout_class = target;
+                    *level = new_level;
+                }
+                e.max_hp = hp;
+                e.hp = hp;
+            }
+        }
+        self.metrics.evolutions_picked += 1;
+    }
+
+    // -- Server-facing account bridge --------------------------------------
+
+    /// Adds a human player, evicting one bot to keep the lobby at 24.
+    pub fn add_human_player(
+        &mut self,
+        display_name: String,
+        initial_credits: u32,
+        unlocked_pips: UnlockedPipsDto,
+        cosmetics: EquippedCosmeticsDto,
+        supporter_badge: bool,
+    ) -> (PlayerId, EntityId) {
+        if let Some((&bot_id, _)) = self.bots.iter().next() {
+            if let Some(eid) = self.players.get(&bot_id).and_then(|p| p.entity_id) {
+                self.remove_entity(eid);
+            }
+            self.players.remove(&bot_id);
+            self.bots.remove(&bot_id);
+            self.respawn_timers.remove(&bot_id);
+        }
+        let pid = self.fresh_player(
+            display_name,
+            false,
+            None,
+            initial_credits as f32,
+            START_WOOD,
+            START_BIOMASS,
+            unlocked_pips,
+            cosmetics,
+            supporter_badge,
+        );
+        let eid = self
+            .spawn_sprout(pid)
+            .expect("free tile for human spawn");
+        (pid, eid)
+    }
+
+    /// Removes a human player and refills the lobby with a bot.
+    pub fn remove_human_player(&mut self, player_id: PlayerId) {
+        if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
+            self.remove_entity(eid);
+        }
+        self.players.remove(&player_id);
+        self.respawn_timers.remove(&player_id);
+        // Refill to LOBBY_SIZE with a fresh bot.
+        let personality = ai_bots::roll_personality(&mut self.rng);
+        let name = ai_bots::BOT_NAMES
+            [(self.rng.next_u64() % ai_bots::BOT_NAMES.len() as u64) as usize]
+            .to_string();
+        let pid = self.fresh_player(
+            name,
+            true,
+            Some(personality),
+            60.0,
+            START_WOOD,
+            START_BIOMASS,
+            UnlockedPipsDto::default(),
+            EquippedCosmeticsDto::default(),
+            false,
+        );
+        self.bots.insert(pid, personality);
+        self.spawn_sprout(pid);
+    }
+
+    pub fn update_player_cosmetics(&mut self, player_id: PlayerId, cosmetics: EquippedCosmeticsDto) {
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.cosmetics = cosmetics;
+        }
+    }
+
+    pub fn sync_player_credits(&mut self, player_id: PlayerId, credits: u32) {
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.credits = credits as f32;
+        }
+    }
+
+    // -- Determinism --------------------------------------------------------
+
+    /// FNV-1a hash over the full ordered world state (players, entities,
+    /// projectiles, climate, director, timers). Two worlds evolving from the
+    /// same seed with the same input stream produce identical hashes.
+    pub fn state_hash(&self) -> u64 {
+        let mut h = Fnv1a::new();
+        h.write_u64(self.tick);
+        h.write_u64(self.seed);
+        self.climate.state_hash(&mut h);
+        let m = &self.metrics;
+        for v in [
+            m.trees_planted,
+            m.trees_harvested,
+            m.trees_chopped_by_lumberjacks,
+            m.structures_built,
+            m.lumberjacks_killed,
+            m.sprout_kills,
+            m.level_ups,
+            m.tech_pips_bought,
+            m.evolutions_picked,
+            m.projectiles_fired,
+            m.boss_kills,
+            m.era_resets,
+        ] {
+            h.write_u32(v);
+        }
+        for (pid, p) in &self.players {
+            h.write_u64(*pid);
+            h.write_u64(p.entity_id.unwrap_or(0));
+            h.write_u16(p.wood);
+            h.write_u16(p.biomass);
+            h.write_f32(p.credits);
+            h.write_f32(p.energy);
+            h.write_u32(p.xp);
+            h.write_u64(p.level as u64);
+            h.write_u64(p.sprout_class as u64);
+            h.write_u16(p.unlocked_pips.grove as u16);
+            h.write_u16(p.unlocked_pips.law as u16);
+            h.write_u16(p.unlocked_pips.tech as u16);
+            h.write_u32(p.kills);
+            h.write_u32(p.deaths);
+            h.write_bool(p.pending_evolution.is_some());
+            h.write_u32(p.input_seq);
+        }
+        for e in self.entities_iter() {
+            h.write_u64(e.id);
+            h.write_u64(e.kind as u64);
+            h.write_f32(e.x);
+            h.write_f32(e.y);
+            h.write_u16(e.hp);
+            h.write_u16(e.max_hp);
+            h.write_u16(e.shield);
+            h.write_f32(e.angle);
+            h.write_u64(e.last_hit_by.unwrap_or(0));
+            h.write_f32(e.statuses.stunned);
+            h.write_f32(e.statuses.rooted);
+            h.write_f32(e.statuses.slowed);
+            h.write_f32(e.statuses.slow_factor);
+            h.write_f32(e.statuses.poisoned);
+            h.write_u64(e.statuses.poison_dps as u64);
+            h.write_f32(e.statuses.dashing);
+            h.write_f32(e.statuses.invisible);
+            match &e.body {
+                EntityBody::Sprout {
+                    owner,
+                    is_bot,
+                    sprout_class,
+                    level,
+                    melee_cooldown,
+                    ability_cooldown,
+                    knockback,
+                    hotbar_cooldowns,
+                    ..
+                } => {
+                    h.write_u64(0);
+                    h.write_u64(*owner);
+                    h.write_bool(*is_bot);
+                    h.write_u64(*sprout_class as u64);
+                    h.write_u64(*level as u64);
+                    h.write_f32(*melee_cooldown);
+                    h.write_f32(*ability_cooldown);
+                    match knockback {
+                        Some(kb) => {
+                            h.write_bool(true);
+                            h.write_f32(kb.vx);
+                            h.write_f32(kb.vy);
+                            h.write_u64(kb.ticks_remaining as u64);
+                        }
+                        None => h.write_bool(false),
+                    }
+                    for cd in hotbar_cooldowns {
+                        h.write_f32(*cd);
+                    }
+                }
+                EntityBody::Tree {
+                    owner,
+                    stage,
+                    age,
+                    growth_total,
+                    regrow_in,
+                } => {
+                    h.write_u64(1);
+                    h.write_bool(owner.is_some());
+                    h.write_u64(*stage as u64);
+                    h.write_f32(*age);
+                    h.write_f32(*growth_total);
+                    match regrow_in {
+                        Some(t) => {
+                            h.write_bool(true);
+                            h.write_f32(*t);
+                        }
+                        None => h.write_bool(false),
+                    }
+                }
+                EntityBody::Structure {
+                    owner,
+                    slot,
+                    action_timer,
+                    spawned_officers,
+                } => {
+                    h.write_u64(2);
+                    h.write_u64(*owner);
+                    h.write_u64(*slot as u64);
+                    h.write_f32(*action_timer);
+                    h.write_u64(*spawned_officers as u64);
+                }
+                EntityBody::PoliceOfficer {
+                    owner,
+                    station_id,
+                    fire_cooldown,
+                    ..
+                } => {
+                    h.write_u64(3);
+                    h.write_u64(*owner);
+                    h.write_u64(*station_id);
+                    h.write_f32(*fire_cooldown);
+                }
+                EntityBody::Lumberjack {
+                    kind,
+                    path,
+                    path_index,
+                    last_repath_tick,
+                    attack_cooldown,
+                    boss_summoned,
+                    ranged_cooldown,
+                    ..
+                } => {
+                    h.write_u64(4);
+                    h.write_u64(*kind as u64);
+                    h.write_u64(path.len() as u64);
+                    h.write_u64(*path_index as u64);
+                    h.write_u64(*last_repath_tick);
+                    h.write_f32(*attack_cooldown);
+                    h.write_bool(*boss_summoned);
+                    h.write_f32(*ranged_cooldown);
+                }
+                EntityBody::Rock {} => h.write_u64(5),
+                EntityBody::OvergrowthPatch {} => h.write_u64(6),
+            }
+        }
+        for p in &self.projectiles {
+            h.write_u64(p.id);
+            h.write_u64(p.owner);
+            h.write_u64(p.kind as u64);
+            h.write_f32(p.x);
+            h.write_f32(p.y);
+            h.write_f32(p.vx);
+            h.write_f32(p.vy);
+            h.write_u16(p.damage);
+            h.write_f32(p.life);
+            h.write_f32(p.radius);
+            h.write_bool(p.slow.is_some());
+            if let Some((f, d)) = p.slow {
+                h.write_f32(f);
+                h.write_f32(d);
+            }
+            h.write_bool(p.aoe_radius.is_some());
+            if let Some(r) = p.aoe_radius {
+                h.write_f32(r);
+            }
+            h.write_bool(p.hostile);
+            h.write_bool(p.sprout_sapling);
+        }
+        for (&pid, &t) in &self.respawn_timers {
+            h.write_u64(pid);
+            h.write_f32(t);
+        }
+        for &(placer, target, amount) in &self.bounties {
+            h.write_u64(placer);
+            h.write_u64(target);
+            h.write_u32(amount);
+        }
+        for i in 0..5 {
+            h.write_u32(self.director.counts[i]);
+        }
+        h.write_f32(self.director.time_secs);
+        h.hash
+    }
+}

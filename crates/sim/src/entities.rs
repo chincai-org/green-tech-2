@@ -1,0 +1,436 @@
+//! Entity data model: Sprouts (players & bots), trees, structures, police
+//! officers, the Lumberjack faction, rocks, and projectiles. One flat
+//! `Vec<Entity>` slot-arena keyed by `EntityId` (deterministic ordering).
+
+use green_tech_protocol::{
+    BotPersonality, Direction, EntityId, EntityKind, HotbarSlot, PlayerId, ProjectileKind,
+    SproutClass, TreeStage, TILE_SIZE,
+};
+use crate::config::*;
+
+/// Status effect timers (seconds remaining); `0.0` = inactive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Statuses {
+    pub stunned: f32,
+    pub rooted: f32,
+    pub slowed: f32,
+    pub slow_factor: f32,
+    pub poisoned: f32,
+    pub poison_dps: u16,
+    pub dashing: f32,
+    pub invisible: f32,
+}
+
+impl Statuses {
+    pub fn idle() -> Self {
+        Statuses {
+            stunned: 0.0,
+            rooted: 0.0,
+            slowed: 0.0,
+            slow_factor: 0.0,
+            poisoned: 0.0,
+            poison_dps: 0,
+            dashing: 0.0,
+            invisible: 0.0,
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        self.stunned = (self.stunned - dt).max(0.0);
+        self.rooted = (self.rooted - dt).max(0.0);
+        self.slowed = (self.slowed - dt).max(0.0);
+        self.poisoned = (self.poisoned - dt).max(0.0);
+        self.dashing = (self.dashing - dt).max(0.0);
+        self.invisible = (self.invisible - dt).max(0.0);
+    }
+}
+
+/// Per-player persistent state mirrored from/to the account layer.
+#[derive(Debug, Clone)]
+pub struct Player {
+    pub player_id: PlayerId,
+    pub display_name: String,
+    pub entity_id: Option<EntityId>,
+    pub wood: u16,
+    pub biomass: u16,
+    pub credits: f32,
+    pub energy: f32,
+    pub xp: u32,
+    pub level: u8,
+    pub sprout_class: SproutClass,
+    pub unlocked_pips: UnlockedPips,
+    pub cosmetics: EquippedCosmetics,
+    pub supporter_badge: bool,
+    pub is_bot: bool,
+    pub personality: Option<BotPersonality>,
+    pub kills: u32,
+    pub deaths: u32,
+    pub eco_score: u32,
+    /// Pending evolution gate (level 5/10/15 awaiting a choice).
+    pub pending_evolution: Option<u8>,
+    /// Last movement input applied this tick (human input or bot steering).
+    pub last_input: PlayerInputCmd,
+    /// Credit purchases inside the match consume from this authoritative value.
+    pub input_seq: u32,
+    pub viewport: (f32, f32),
+}
+
+/// Player-visible pip unlocks (grove/law/tech 0..=3).
+pub type UnlockedPips = green_tech_protocol::UnlockedPipsDto;
+/// Player cosmetic loadout.
+pub type EquippedCosmetics = green_tech_protocol::EquippedCosmeticsDto;
+
+/// A tick of live movement input (from a human or a bot's AI).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerInputCmd {
+    pub player_id: PlayerId,
+    pub seq: u32,
+    pub move_x: f32,
+    pub move_y: f32,
+    pub sprint: bool,
+    pub aim_angle: f32,
+}
+
+impl From<PlayerInputCmd> for green_tech_protocol::InputCmd {
+    fn from(cmd: PlayerInputCmd) -> Self {
+        green_tech_protocol::InputCmd {
+            player_id: cmd.player_id,
+            seq: cmd.seq,
+            move_x: cmd.move_x,
+            move_y: cmd.move_y,
+            sprint: cmd.sprint,
+            aim_angle: cmd.aim_angle,
+        }
+    }
+}
+
+/// Bot AI working memory.
+#[derive(Debug, Clone)]
+pub struct BotBrain {
+    pub personality: BotPersonality,
+    /// Home tile (quadrant claim for Farmers, roam anchor for others).
+    pub home_tile: (u16, u16),
+    /// Current movement goal tile.
+    pub goal_tile: Option<(u16, u16)>,
+    /// Cached A* path toward the goal.
+    pub path: Vec<(u16, u16)>,
+    pub path_index: usize,
+    /// Tick of the last successful re-path.
+    pub last_repath_tick: u64,
+    /// Decision tick (throttled to ~10 Hz).
+    pub last_decision_tick: u64,
+    /// Cooldowns for bot actions (build/plant/chop/evolve/buy pip).
+    pub build_cooldown: f32,
+    pub plant_cooldown: f32,
+    pub chop_cooldown: f32,
+    /// Countdown before respawning.
+    pub respawn_in: f32,
+    /// Preferred branch order when buying pips.
+    pub pip_preferences: [green_tech_protocol::TechBranch; 3],
+}
+
+impl BotBrain {
+    pub fn new(personality: BotPersonality, home_tile: (u16, u16)) -> Self {
+        let pip_preferences = match personality {
+            BotPersonality::Farmer => [
+                green_tech_protocol::TechBranch::Grove,
+                green_tech_protocol::TechBranch::Tech,
+                green_tech_protocol::TechBranch::Law,
+            ],
+            BotPersonality::EcoGuardian => [
+                green_tech_protocol::TechBranch::Law,
+                green_tech_protocol::TechBranch::Grove,
+                green_tech_protocol::TechBranch::Tech,
+            ],
+            BotPersonality::Raider => [
+                green_tech_protocol::TechBranch::Tech,
+                green_tech_protocol::TechBranch::Grove,
+                green_tech_protocol::TechBranch::Law,
+            ],
+        };
+        BotBrain {
+            personality,
+            home_tile,
+            goal_tile: None,
+            path: Vec::new(),
+            path_index: 0,
+            last_repath_tick: 0,
+            last_decision_tick: 0,
+            build_cooldown: 0.0,
+            plant_cooldown: 0.0,
+            chop_cooldown: 0.0,
+            respawn_in: 0.0,
+            pip_preferences,
+        }
+    }
+}
+
+/// The one entity enum covering every body in the world.
+#[derive(Debug, Clone)]
+pub enum EntityBody {
+    Sprout {
+        owner: PlayerId,
+        is_bot: bool,
+        sprout_class: SproutClass,
+        level: u8,
+        facing: Direction,
+        melee_cooldown: f32,
+        ability_cooldown: f32,
+        /// moveBy knockback impulse, applied over `KNOCKBACK_TICKS`.
+        knockback: Option<Knockback>,
+        hotbar_cooldowns: [f32; 5],
+        brain: Option<BotBrain>,
+        /// Sprout melees cleave slightly (AoE stomp for Gaia Titan).
+        aoe_stomp: bool,
+    },
+    Tree {
+        owner: Option<PlayerId>,
+        stage: TreeStage,
+        age: f32,
+        /// Countdown displayed above saplings (whole seconds, 60..0).
+        growth_total: f32,
+        /// Ancient trees regrow instead of dying: remaining seconds.
+        regrow_in: Option<f32>,
+    },
+    Structure {
+        owner: PlayerId,
+        slot: HotbarSlot,
+        /// Station spawn cadence / turret fire cadence accumulator.
+        action_timer: f32,
+        /// Officers alive attributed to a station.
+        spawned_officers: u8,
+    },
+    PoliceOfficer {
+        owner: PlayerId,
+        station_id: EntityId,
+        fire_cooldown: f32,
+        facing: Direction,
+    },
+    Lumberjack {
+        kind: EntityKind,
+        /// A* cached path (throttled re-path).
+        path: Vec<(u16, u16)>,
+        path_index: usize,
+        last_repath_tick: u64,
+        attack_cooldown: f32,
+        /// CEO summons brutes at half HP (one-shot flag).
+        boss_summoned: bool,
+        /// Dashed charge state for Bulldozer Mechs.
+        charge_target: Option<(f32, f32)>,
+        /// Flame-trail / smog ranged attack cadence.
+        ranged_cooldown: f32,
+    },
+    Rock {},
+    OvergrowthPatch {},
+}
+
+/// Legacy `moveBy` knockback: an impulse vector applied over 6 ticks
+/// (`200ms`), from `reference/green-tech/sprites/lumberjack.js`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knockback {
+    pub vx: f32,
+    pub vy: f32,
+    pub ticks_remaining: u32,
+    pub total_ticks: u32,
+}
+
+/// A live projectile.
+#[derive(Debug, Clone, Copy)]
+pub struct Projectile {
+    pub id: EntityId,
+    pub owner: PlayerId,
+    pub kind: ProjectileKind,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub damage: u16,
+    /// Lifetime in seconds (range limit).
+    pub life: f32,
+    pub radius: f32,
+    /// Cryo / slow / poison payload.
+    pub slow: Option<(f32, f32)>,
+    /// AoE blast radius (Seed Mortar).
+    pub aoe_radius: Option<f32>,
+    /// Shot by a lumberjack-faction entity.
+    pub hostile: bool,
+    /// Sprouts a sapling on impact (Seed Mortar).
+    pub sprout_sapling: bool,
+    /// Twin-laser / burst visual flag.
+    pub color: &'static str,
+}
+
+impl Projectile {
+    pub fn speed(&self) -> f32 {
+        (self.vx * self.vx + self.vy * self.vy).sqrt()
+    }
+}
+
+/// One entity in the world (slot-arena entry).
+#[derive(Debug, Clone)]
+pub struct Entity {
+    pub id: EntityId,
+    pub kind: EntityKind,
+    pub x: f32,
+    pub y: f32,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub statuses: Statuses,
+    pub body: EntityBody,
+    /// Angle for turrets & directional rendering (radians).
+    pub angle: f32,
+    /// Attacker entity id credited with the kill on lethal damage.
+    pub last_hit_by: Option<EntityId>,
+    /// Energy shield HP (LAW pip 3 Eco-Rangers, Gaia-tier effects).
+    pub shield: u16,
+}
+
+impl Entity {
+    pub fn is_dead(&self) -> bool {
+        self.hp == 0
+    }
+
+    /// Applies shield-then-HP damage. Returns `true` when HP reached zero.
+    pub fn take_damage(&mut self, raw: u16) -> bool {
+        let mut dmg = raw.max(1).min(u16::MAX);
+        if self.shield > 0 {
+            let absorbed = self.shield.min(dmg);
+            self.shield -= absorbed;
+            dmg -= absorbed;
+        }
+        if dmg == 0 {
+            return false;
+        }
+        if dmg >= self.hp {
+            self.hp = 0;
+            true
+        } else {
+            self.hp -= dmg;
+            false
+        }
+    }
+
+    pub fn facing(&self) -> Direction {
+        match &self.body {
+            EntityBody::Sprout { facing, .. } => *facing,
+            EntityBody::PoliceOfficer { facing, .. } => *facing,
+            _ => Direction::Front,
+        }
+    }
+
+    /// Entity body collision radius in world units.
+    pub fn radius(&self) -> f32 {
+        use green_tech_protocol::EntityKind::*;
+        match self.kind {
+            Sprout => SPROUT_RADIUS,
+            PoliceOfficer => POLICE_RADIUS,
+            RegularLumberjack | ChainsawBrute | BulldozerMech | CeoPolluterBoss
+            | MegaLumberjack => LUMBERJACK_RADIUS,
+            Rock => TILE_SIZE * 0.5,
+            _ => TILE_SIZE * 0.5,
+        }
+    }
+
+    /// Does this entity block tile-based movement?
+    pub fn blocks_tiles(&self) -> bool {
+        use green_tech_protocol::EntityKind::*;
+        matches!(
+            self.kind,
+            Rock | Tree
+                | PoliceStation
+                | SwatBarracks
+                | EcoRangerOutpost
+                | SolarPanel
+                | VineWall
+                | PoisonThornWall
+                | EcoTurret
+                | SeedMortar
+        )
+    }
+
+    /// Tile position of the entity.
+    pub fn tile(&self) -> (u16, u16) {
+        crate::grid::tile_of(self.x, self.y)
+    }
+}
+
+impl EntityBody {
+    /// Owner player id, if any.
+    pub fn owner(&self) -> Option<PlayerId> {
+        match self {
+            EntityBody::Sprout { owner, .. } => Some(*owner),
+            EntityBody::Tree { owner, .. } => *owner,
+            EntityBody::Structure { owner, .. } => Some(*owner),
+            EntityBody::PoliceOfficer { owner, .. } => Some(*owner),
+            _ => None,
+        }
+    }
+}
+
+/// Creation helper: fresh entity shell.
+pub(crate) fn new_entity(
+    id: EntityId,
+    kind: EntityKind,
+    x: f32,
+    y: f32,
+    hp: u16,
+    body: EntityBody,
+) -> Entity {
+    Entity {
+        id,
+        kind,
+        x,
+        y,
+        hp,
+        max_hp: hp,
+        statuses: Statuses::idle(),
+        body,
+        angle: 0.0,
+        last_hit_by: None,
+        shield: 0,
+    }
+}
+
+/// Cumulative telemetry tracked across the whole simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorldMetrics {
+    pub trees_planted: u32,
+    pub trees_harvested: u32,
+    pub trees_chopped_by_lumberjacks: u32,
+    pub structures_built: u32,
+    pub lumberjacks_killed: u32,
+    pub sprout_kills: u32,
+    pub level_ups: u32,
+    pub tech_pips_bought: u32,
+    pub evolutions_picked: u32,
+    pub projectiles_fired: u32,
+    pub boss_kills: u32,
+    pub era_resets: u32,
+}
+
+/// Events emitted by one `World::step` for HUD/kill-feed/sound rendering.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepEvents {
+    pub events: Vec<green_tech_protocol::GameEventDto>,
+    /// Players that leveled past an evolution gate this tick.
+    pub evolution_prompts: Vec<PlayerId>,
+}
+
+impl StepEvents {
+    pub fn new() -> Self {
+        StepEvents {
+            events: Vec::new(),
+            evolution_prompts: Vec::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.evolution_prompts.is_empty()
+    }
+}
+
+impl Default for StepEvents {
+    fn default() -> Self {
+        Self::new()
+    }
+}

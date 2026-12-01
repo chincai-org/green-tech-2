@@ -1,0 +1,211 @@
+//! Escalating Lumberjack wave director (`DESIGN.md` §5.2): spawns Regular
+//! Lumberjacks, Chainsaw Brutes, Bulldozer Mechs, the CEO Polluter Boss, and
+//! the Mega-Lumberjack based on match time, carbon, and temperature.
+
+use green_tech_protocol::{EntityKind, TILE_SIZE};
+
+use crate::config::*;
+use crate::rng::Rng;
+
+/// Spawn criteria for each escalation tier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaveDirector {
+    /// Match time (seconds).
+    pub time_secs: f32,
+    /// Counts of live lumberjack-faction entities by kind.
+    pub counts: [u32; 5],
+    /// Seconds until the next periodic CEO spawn check.
+    pub next_ceo_check: f32,
+    /// Mega-Lumberjack wave in progress.
+    pub mega_wave_active: bool,
+}
+
+pub const LJ_REGULAR: usize = 0;
+pub const LJ_BRUTE: usize = 1;
+pub const LJ_BULLDOZER: usize = 2;
+pub const LJ_CEO: usize = 3;
+pub const LJ_MEGA: usize = 4;
+
+impl WaveDirector {
+    pub fn new() -> Self {
+        WaveDirector {
+            time_secs: 0.0,
+            counts: [0; 5],
+            next_ceo_check: 240.0, // "every 4 minutes" (DESIGN.md §5.2)
+            mega_wave_active: false,
+        }
+    }
+
+    pub fn count(&self, kind: EntityKind) -> u32 {
+        match kind {
+            EntityKind::RegularLumberjack => self.counts[LJ_REGULAR],
+            EntityKind::ChainsawBrute => self.counts[LJ_BRUTE],
+            EntityKind::BulldozerMech => self.counts[LJ_BULLDOZER],
+            EntityKind::CeoPolluterBoss => self.counts[LJ_CEO],
+            EntityKind::MegaLumberjack => self.counts[LJ_MEGA],
+            _ => 0,
+        }
+    }
+
+    /// Which escalation spawns are due right now, given climate state.
+    /// Returns a deterministic (sorted) list of kinds to spawn this second.
+    pub fn desired_spawns(&self, carbon: f32, temperature: f32, rng: &mut Rng) -> Vec<EntityKind> {
+        let mut spawns = Vec::new();
+
+        // Regular Lumberjacks: "always (2-16 active based on time & carbon)".
+        let target_regular = regular_target(self.time_secs, carbon);
+        if self.counts[LJ_REGULAR] < target_regular {
+            let deficit = (target_regular - self.counts[LJ_REGULAR]).min(3);
+            for i in 0..deficit {
+                if i == 0 || rng.next_f32() < 0.75 {
+                    spawns.push(EntityKind::RegularLumberjack);
+                }
+            }
+        }
+
+        // Chainsaw Brutes: match time > 2m OR carbon > 550.
+        if (self.time_secs > 120.0 || carbon > 550.0) && self.counts[LJ_BRUTE] < brute_cap(carbon) {
+            spawns.push(EntityKind::ChainsawBrute);
+        }
+
+        // Bulldozer Mechs: match time > 5m OR carbon > 700.
+        if (self.time_secs > 300.0 || carbon > 700.0) && self.counts[LJ_BULLDOZER] < 3 {
+            spawns.push(EntityKind::BulldozerMech);
+        }
+
+        // CEO Polluter Boss: Acid Rain (>= 23.5C) or every 4 minutes.
+        let acid = temperature >= 23.5;
+        let periodic = self.next_ceo_check <= 0.0;
+        if (acid || periodic) && self.counts[LJ_CEO] == 0 {
+            spawns.push(EntityKind::CeoPolluterBoss);
+        }
+
+        // Mega-Lumberjack: Mega Alert (>= 26.0C), one at a time.
+        let mega_alert = temperature >= 26.0;
+        if mega_alert && self.counts[LJ_MEGA] == 0 {
+            spawns.push(EntityKind::MegaLumberjack);
+            // Boss wave includes 6 brutes (DESIGN.md §2.5).
+            for _ in 0..MEGA_BOSS_BRUTES {
+                if self.counts[LJ_BRUTE] < brute_cap(carbon) + MEGA_BOSS_BRUTES as u32 {
+                    spawns.push(EntityKind::ChainsawBrute);
+                }
+            }
+        }
+
+        spawns
+    }
+
+    /// Advances the director's internal timers (call once per simulated
+    /// second).
+    pub fn tick_second(&mut self, temperature: f32) {
+        self.time_secs += 1.0;
+        self.next_ceo_check -= 1.0;
+        if self.next_ceo_check <= -1.0 {
+            self.next_ceo_check = 240.0;
+        }
+        self.mega_wave_active = temperature >= 26.0;
+    }
+
+    pub fn observe_count(&mut self, kind: EntityKind, delta: i32) {
+        let slot = match kind {
+            EntityKind::RegularLumberjack => LJ_REGULAR,
+            EntityKind::ChainsawBrute => LJ_BRUTE,
+            EntityKind::BulldozerMech => LJ_BULLDOZER,
+            EntityKind::CeoPolluterBoss => LJ_CEO,
+            EntityKind::MegaLumberjack => LJ_MEGA,
+            _ => return,
+        };
+        let c = self.counts[slot] as i64 + delta as i64;
+        self.counts[slot] = c.clamp(0, i64::from(u32::MAX)) as u32;
+    }
+}
+
+/// Regular Lumberjack target count: 2 base, scaling with time & carbon up to
+/// the 16 cap (`DESIGN.md` §5.2).
+pub fn regular_target(time_secs: f32, carbon: f32) -> u32 {
+    let time_component = (time_secs / 5.0) as u32;
+    let carbon_component = ((carbon - 400.0).max(0.0) / 50.0) as u32;
+    (MIN_REGULAR_LUMBERJACKS + time_component + carbon_component).min(MAX_REGULAR_LUMBERJACKS)
+}
+
+/// Brute cap scaling with carbon.
+fn brute_cap(carbon: f32) -> u32 {
+    (2 + ((carbon - 500.0).max(0.0) / 100.0) as u32).min(10)
+}
+
+/// Picks a spawn position near the map perimeter/quadrants (deterministic).
+pub fn spawn_position(rng: &mut Rng) -> (f32, f32) {
+    let edge = rng.next_range(0, 3);
+    let along = rng.next_range(
+        (TILE_SIZE * 24.0) as i64,
+        (WORLD_SIZE - TILE_SIZE * 24.0) as i64,
+    ) as f32;
+    let margin = TILE_SIZE * 36.0;
+    match edge {
+        0 => (along, margin),
+        1 => (along, WORLD_SIZE - margin),
+        2 => (margin, along),
+        _ => (WORLD_SIZE - margin, along),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regular_target_escalates_and_caps() {
+        assert_eq!(regular_target(0.0, 400.0), 2);
+        assert!(regular_target(600.0, 500.0) > 2);
+        assert_eq!(regular_target(100_000.0, 1000.0), MAX_REGULAR_LUMBERJACKS);
+    }
+
+    #[test]
+    fn director_spawns_bosses_at_thresholds() {
+        let mut rng = Rng::new(7);
+        let director = WaveDirector::new();
+        // Cold, early: only regulars.
+        let spawns = director.desired_spawns(400.0, 18.0, &mut rng);
+        assert!(spawns.iter().all(|&k| k == EntityKind::RegularLumberjack));
+
+        // Mega alert temperature: Mega-Lumberjack + at least 6 boss-wave brutes.
+        let spawns = director.desired_spawns(600.0, 26.5, &mut rng);
+        assert!(spawns.contains(&EntityKind::MegaLumberjack));
+        assert!(
+            spawns
+                .iter()
+                .filter(|&&k| k == EntityKind::ChainsawBrute)
+                .count()
+                >= MEGA_BOSS_BRUTES as usize
+        );
+    }
+
+    #[test]
+    fn brute_spawn_needs_time_or_carbon() {
+        let mut rng = Rng::new(11);
+        let director = WaveDirector::new();
+        let early = director.desired_spawns(400.0, 18.0, &mut rng);
+        assert!(!early.contains(&EntityKind::ChainsawBrute));
+        let late = director.desired_spawns(600.0, 22.0, &mut rng);
+        assert!(late.contains(&EntityKind::ChainsawBrute));
+    }
+
+    #[test]
+    fn ceo_spawns_periodically() {
+        let mut rng = Rng::new(3);
+        let mut director = WaveDirector::new();
+        director.next_ceo_check = 0.0;
+        let spawns = director.desired_spawns(500.0, 22.0, &mut rng);
+        assert!(spawns.contains(&EntityKind::CeoPolluterBoss));
+    }
+
+    #[test]
+    fn spawn_positions_stay_inside_world() {
+        let mut rng = Rng::new(5);
+        for _ in 0..100 {
+            let (x, y) = spawn_position(&mut rng);
+            assert!(x >= 0.0 && x <= WORLD_SIZE);
+            assert!(y >= 0.0 && y <= WORLD_SIZE);
+        }
+    }
+}
