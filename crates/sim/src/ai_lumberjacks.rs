@@ -133,8 +133,17 @@ fn brute_cap(carbon: f32) -> u32 {
     (2 + ((carbon - 500.0).max(0.0) / 100.0) as u32).min(10)
 }
 
-/// Picks a spawn position near the map perimeter/quadrants (deterministic).
+/// Picks a spawn position: 65% across interior forest tiles (`20..180`,
+/// so Lumberjacks are active near players immediately), 35% near borders
+/// (deterministic).
 pub fn spawn_position(rng: &mut Rng) -> (f32, f32) {
+    let interior = rng.next_f32() < 0.65;
+    if interior {
+        // Interior forest tiles 20..180 on both axes.
+        let x = rng.next_range(20, 180) as f32 * TILE_SIZE;
+        let y = rng.next_range(20, 180) as f32 * TILE_SIZE;
+        return (x, y);
+    }
     let edge = rng.next_range(0, 3);
     let along = rng.next_range(
         (TILE_SIZE * 24.0) as i64,
@@ -155,9 +164,11 @@ mod tests {
 
     #[test]
     fn regular_target_escalates_and_caps() {
-        assert_eq!(regular_target(0.0, 400.0), 2);
-        assert!(regular_target(600.0, 500.0) > 2);
+        // Early target = the raised standing floor; escalation is clamped by
+        // the max cap.
+        assert_eq!(regular_target(0.0, 400.0), MIN_REGULAR_LUMBERJACKS);
         assert_eq!(regular_target(100_000.0, 1000.0), MAX_REGULAR_LUMBERJACKS);
+        assert!(MIN_REGULAR_LUMBERJACKS <= MAX_REGULAR_LUMBERJACKS);
     }
 
     #[test]

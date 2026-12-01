@@ -23,14 +23,14 @@ Before delegating or writing code, understand the 4 foundational documents in th
 
 You must strictly enforce this exact model routing across all `subagent` tool calls to maximize speed, quality, and quota preservation:
 
-| Role / Tier | Exact `model` Parameter | Target Agent(s) | Quota & Usage Policy |
+| Role / Tier | Exact `model` Parameter (`bifrost/` or `omniroute/` prefix, or bare ID) | Target Agent(s) | Quota & Usage Policy |
 | :--- | :--- | :--- | :--- |
-| **Tier 1: Master Orchestrator** | `omniroute/vertex/gemini-4-argon` | Main parent session (`you`), `oracle` (only if critical) | Owns the master state machine, phase transitions, integration verification, and conflict resolution. Never waste main-session turns writing boilerplate when `ilmucode` workers can do it in parallel. |
-| **Tier 2: Heavy Workers, Scouts, Researchers & Code Reviewers** | `omniroute/ilmucode/ilmu-glm-5.3` *(or `omniroute/ilmucode/ilmu-glm-5.3-flash` for rapid file scouting)* | `worker`, `coder`, `implementer`, `reviewer`, `researcher`, `scout` | **1.3 Billion Token Budget.** Use liberally! Always pass `model: "omniroute/ilmucode/ilmu-glm-5.3"` explicitly in every `subagent` call because user global defaults in `~/.pi/agent/settings.json` may point `worker` or `scout` elsewhere. |
-| **Tier 3: Milestone Council / Sparse Design Critic** | `omniroute/tokenharbor/deepseek-v4.1-flash` | `advisor` or read-only `reviewer` | **Strict $2.00 Total Quota Cap.** NEVER use for scouting, coding, or routine per-step checks. Invoke **at most 3 times total** across the entire build: (1) Post-Phase 2 Sim/Balance Audit, (2) Post-Phase 4 Auth/Economy Security Audit, and (3) Final Phase 7 Release Gate Audit. |
+| **Tier 1: Master Orchestrator** | `vertex/gemini-4-argon` *(e.g. `bifrost/vertex/gemini-4-argon` or `omniroute/vertex/gemini-4-argon`)* | Main parent session (`you`), `oracle` (only if critical) | Owns the master state machine, phase transitions, integration verification, and conflict resolution. Never waste main-session turns writing boilerplate when `ilmucode` workers can do it in parallel. |
+| **Tier 2: Heavy Workers, Scouts, Researchers & Code Reviewers** | `ilmucode/ilmu-glm-5.3` *(or `ilmucode/ilmu-glm-5.3-flash`, under `bifrost/` or `omniroute/`)* | `worker`, `coder`, `implementer`, `reviewer`, `researcher`, `scout` | **1.3 Billion Token Budget.** Use liberally! Always pass `model: "ilmucode/ilmu-glm-5.3"` (or prefixed with the active provider `bifrost/` or `omniroute/`) explicitly in every `subagent` call because user global defaults in `~/.pi/agent/settings.json` may point `worker` or `scout` elsewhere. |
+| **Tier 3: Milestone Council / Sparse Design Critic** | `tokenharbor/deepseek-v4.1-flash` *(under `bifrost/` or `omniroute/`)* | `advisor` or read-only `reviewer` | **Strict $2.00 Total Quota Cap.** NEVER use for scouting, coding, or routine per-step checks. Invoke **at most 3 times total** across the entire build: (1) Post-Phase 2 Sim/Balance Audit, (2) Post-Phase 4 Auth/Economy Security Audit, and (3) Final Phase 7 Release Gate Audit. |
 
 ### Mandatory `subagent` Call Rule
-Because `~/.pi/agent/settings.json` maps `scout` to `deepseek-v4.1-flash` and `worker` to `gemini-4-argon` by default, **you MUST explicitly pass `model: "omniroute/ilmucode/ilmu-glm-5.3"` (or `omniroute/ilmucode/ilmu-glm-5.3-flash`) on every worker, scout, researcher, and routine reviewer call.** Never omit the `model` field on a subagent call!
+Because `~/.pi/agent/settings.json` maps `scout` to `deepseek-v4.1-flash` and `worker` to `gemini-4-argon` by default, **you MUST explicitly pass `model: "ilmucode/ilmu-glm-5.3"` (or `bifrost/ilmucode/ilmu-glm-5.3` / `omniroute/ilmucode/ilmu-glm-5.3`) on every worker, scout, researcher, and routine reviewer call.** Never omit the `model` field on a subagent call!
 
 ---
 
@@ -80,7 +80,7 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
   - `cargo test -p green-tech-sim` passes:
     1. `golden_determinism_test`: Two worlds with identical seeds and input streams produce identical state hashes after 1,000 ticks.
     2. `headless_bot_arena_3000_ticks`: 24 AI Sprout bots + Lumberjack director run for 3,000 ticks (100 simulated seconds) in < 2 seconds wall-clock time (>1,500 TPS headless speed), asserting: zero panics, trees planted > 50, structures built > 15, lumberjacks killed > 10, level-ups > 5, and carbon/temperature stay within valid bounds.
-  - **Milestone Audit #1 (`omniroute/tokenharbor/deepseek-v4.1-flash`):** Run a single read-only reviewer child to audit `crates/sim` gameplay balance and edge cases.
+  - **Milestone Audit #1 (`tokenharbor/deepseek-v4.1-flash` via `bifrost` or `omniroute`):** Run a single read-only reviewer child to audit `crates/sim` gameplay balance and edge cases.
 
 ### Phase 3: Authoritative Rust Server, SQLite WAL, Google OAuth & In-Game Store (`crates/server`)
 - **Deliverables:**
@@ -100,7 +100,7 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
     1. Guest login, Dev-Google login, and Guest-to-Google account upgrade preserving Carbon Credits and cosmetics.
     2. Sandbox purchase checkout, idempotency replay test (sending the same `idem_key` twice credits the item/wallet once), declined test card handling, and equipping cosmetics into the active WebSocket player entity.
     3. Full WebSocket connect -> join -> move/chop/plant -> receive authoritative snapshot round-trip.
-  - **Milestone Audit #2 (`omniroute/tokenharbor/deepseek-v4.1-flash`):** Run one read-only security & ledger audit on `crates/server`.
+  - **Milestone Audit #2 (`tokenharbor/deepseek-v4.1-flash` via `bifrost` or `omniroute`):** Run one read-only security & ledger audit on `crates/server`.
 
 ### Phase 4: Masterpiece HTML5 Canvas Client, Original UI Completion & WebAudio (`client/`)
 - **Deliverables:**
@@ -130,5 +130,5 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
 ### Phase 6: Gameplay Polish, Balance Tuning & Final Council Sign-Off
 - **Deliverables:**
   - Run `cargo test --workspace --release` and confirm 100% green tests and zero compiler warnings.
-  - Run **Milestone Audit #3 (`omniroute/tokenharbor/deepseek-v4.1-flash`)** to verify every requirement in `SPEC.md` and `DESIGN.md` is met with zero placeholders or `TODO`s.
+  - Run **Milestone Audit #3 (`tokenharbor/deepseek-v4.1-flash` via `bifrost` or `omniroute`)** to verify every requirement in `SPEC.md` and `DESIGN.md` is met with zero placeholders or `TODO`s.
   - Commit clean, production-ready code to git.

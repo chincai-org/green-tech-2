@@ -73,7 +73,56 @@ impl World {
                 tile_x,
                 tile_y,
             } => {
-                let _ = self.spawn_structure(player_id, slot, tile_x, tile_y);
+                let (target_x, target_y) = grid::tile_center(tile_x, tile_y);
+                let (player_x, player_y) = self
+                    .players
+                    .get(&player_id)
+                    .and_then(|p| p.entity_id)
+                    .and_then(|eid| self.entity(eid))
+                    .map(|e| (e.x, e.y))
+                    .unwrap_or((target_x, target_y));
+                let is_bot = self
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.is_bot)
+                    .unwrap_or(false);
+                match self.spawn_structure(player_id, slot, tile_x, tile_y) {
+                    Ok(_) => {
+                        self.pending_events.push(GameEventDto::SoundCue {
+                            cue: if slot == HotbarSlot::Slot1Sapling {
+                                "plant".into()
+                            } else {
+                                "upgrade".into()
+                            },
+                        });
+                        self.pending_events.push(GameEventDto::ParticleBurst {
+                            x: target_x,
+                            y: target_y,
+                            particle: "leaves".into(),
+                            count: 10,
+                            color: "#2ecc71".into(),
+                        });
+                    }
+                    Err(reason) => {
+                        if !is_bot {
+                            let text = match reason {
+                                "insufficient_wood" | "grove_pips_required" => "Need more Wood!",
+                                "insufficient_biomass" | "no_upgrade_cost" => "Need more Biomass!",
+                                "too_far" => "Too far away!",
+                                "tile_occupied" => "Tile occupied!",
+                                "cooldown_active" => "Cooldown!",
+                                "cap_reached" => "Cap reached!",
+                                _ => "Cannot build here!",
+                            };
+                            self.pending_events.push(GameEventDto::FloatingText {
+                                x: player_x,
+                                y: player_y,
+                                text: text.into(),
+                                color: "#ff6b6b".into(),
+                            });
+                        }
+                    }
+                }
             }
             ClientMsg::UseAbility { world_x, world_y } => {
                 self.perform_use_ability(player_id, world_x, world_y);
@@ -225,8 +274,8 @@ impl World {
             return;
         }
 
-        // Find the best melee target within extended reach.
-        let reach = MELEE_REACH * 1.5;
+        // Find the best melee target within extended reach (~2.5 tiles).
+        let reach = MELEE_REACH * 2.2;
         let aoe = matches!(class, SproutClass::GaiaTitan);
         let mut targets: Vec<(EntityId, EntityKind, f32, f32)> = Vec::new();
         for &id in &self.grid.query_radius(px, py, reach + TILE_SIZE) {
@@ -285,6 +334,13 @@ impl World {
                         text: format!("-{melee_dmg}"),
                         color: "#ffffff".into(),
                     });
+                    self.pending_events.push(GameEventDto::ParticleBurst {
+                        x: tx,
+                        y: ty,
+                        particle: "sparks".into(),
+                        count: 8,
+                        color: "#ff6b6b".into(),
+                    });
                 }
             }
         }
@@ -299,7 +355,8 @@ impl World {
         }
     }
 
-    /// Chops `tree_id` with `player`; full harvest yield on destruction.
+    /// Chops `tree_id` with `player`: every hit grants partial wood, XP,
+    /// and juice; the killing hit pays the full-harvest bonus.
     fn chop_tree(&mut self, tree_id: EntityId, player: &Player) {
         let (stage, x, y) = match self.entity(tree_id) {
             Some(e) => match e.body {
@@ -315,11 +372,44 @@ impl World {
             .entity_mut(tree_id)
             .map(|e| e.take_damage(melee_dmg))
             .unwrap_or(false);
+
+        // Per-hit partial yield: every hit pays, not just the killing blow.
+        let hit_wood = (wood / 4).max(2);
+        let hit_bio = if stage == TreeStage::Mature
+            || stage == TreeStage::AncientWorldTree
+            || stage == TreeStage::GoldenEcoShrine
+        {
+            1
+        } else {
+            0
+        };
+        if let Some(p) = self.players.get_mut(&player.player_id) {
+            economy::grant(p, hit_wood, hit_bio);
+        }
+        self.grant_xp_to(player.player_id, (XP_HARVEST / 4).max(3));
+        self.pending_events.push(GameEventDto::FloatingText {
+            x,
+            y,
+            text: format!("+{hit_wood} \u{1fab5}"),
+            color: "#f5c542".into(),
+        });
+        self.pending_events.push(GameEventDto::ParticleBurst {
+            x,
+            y,
+            particle: "wood_chips".into(),
+            count: 8,
+            color: "#8b5a2b".into(),
+        });
+        self.pending_events
+            .push(GameEventDto::SoundCue { cue: "chop".into() });
+
         if !killed {
             return;
         }
+
+        // Killing blow: full-harvest bonus.
         if let Some(p) = self.players.get_mut(&player.player_id) {
-            economy::grant(p, wood, biomass);
+            economy::grant(p, wood / 2, biomass);
         }
         self.metrics.trees_harvested += 1;
         self.grant_xp_to(player.player_id, XP_HARVEST);
@@ -334,14 +424,13 @@ impl World {
             self.climate.tree_died();
             self.remove_entity(tree_id);
         }
-        self.pending_events.push(GameEventDto::FloatingText {
+        self.pending_events.push(GameEventDto::ParticleBurst {
             x,
             y,
-            text: format!("+{wood} wood"),
-            color: "#7c521d".into(),
+            particle: "wood_chips".into(),
+            count: 16,
+            color: "#8b5a2b".into(),
         });
-        self.pending_events
-            .push(GameEventDto::SoundCue { cue: "chop".into() });
     }
 
     /// Harvests an overgrowth patch for instant biomass.
@@ -914,8 +1003,40 @@ impl World {
 
         // 2. Rebuild the occupancy grid from live bodies.
         self.grid.rebuild_from(self.entities.iter().flatten().map(|e| (e.id, e.x, e.y)));
+        self.lumberjack_cache = self
+            .entities_iter()
+            .filter(|e| e.kind.is_lumberjack_faction())
+            .map(|e| (e.x, e.y))
+            .collect();
 
         self.tick += 1;
+
+        // Respawn countdowns tick for ALL dead players (humans and bots),
+        // every tick, independent of the bot decision cadence.
+        let respawn_ready: Vec<PlayerId> = {
+            let dead: Vec<PlayerId> = self
+                .respawn_timers
+                .keys()
+                .filter(|pid| {
+                    self.players
+                        .get(*pid)
+                        .map(|p| p.entity_id.is_none())
+                        .unwrap_or(false)
+                })
+                .copied()
+                .collect();
+            dead.into_iter()
+                .filter_map(|pid| {
+                    let t = self.respawn_timers.get_mut(&pid)?;
+                    *t -= DT;
+                    (*t <= 0.0).then_some(pid)
+                })
+                .collect()
+        };
+        for pid in respawn_ready {
+            self.respawn_timers.remove(&pid);
+            self.spawn_sprout(pid);
+        }
 
         self.step_bots();
         self.step_sprouts();
@@ -956,17 +1077,10 @@ impl World {
             None => return,
         };
 
-        // Respawn countdown.
-        if p.entity_id.is_none() {
-            let t = self.respawn_timers.entry(pid).or_insert(0.0);
-            *t -= BOT_DECISION_INTERVAL_TICKS as f32 * DT;
-            if *t <= 0.0 {
-                self.respawn_timers.remove(&pid);
-                self.spawn_sprout(pid);
-            }
+        // (Respawn countdowns are ticked for all players inside `step`.)
+        let Some(eid) = p.entity_id else {
             return;
-        }
-        let eid = p.entity_id.unwrap();
+        };
         let Some(e) = self.entity(eid) else { return };
         let (px, py) = (e.x, e.y);
 
@@ -1625,12 +1739,12 @@ impl World {
     }
 
     fn nearest_lumberjack(&self, x: f32, y: f32, range: f32) -> Option<(f32, f32)> {
-        self.entities_iter()
-            .filter(|e| e.kind.is_lumberjack_faction())
-            .map(|e| (e, dist(x, y, e.x, e.y)))
-            .filter(|(_, d)| *d <= range)
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(e, _)| (e.x, e.y))
+        self.lumberjack_cache
+            .iter()
+            .map(|&(lx, ly)| (lx, ly, dist(x, y, lx, ly)))
+            .filter(|&(_, _, d)| d <= range)
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(lx, ly, _)| (lx, ly))
     }
 
     fn step_police_officers(&mut self) {
@@ -2123,12 +2237,49 @@ impl World {
         events: &[GameEventDto],
     ) -> Option<ServerMsg> {
         let p = self.players.get(&player_id)?;
-        let eid = p.entity_id?;
-        let Some(self_entity) = self.entity(eid) else {
-            return None;
+        let (vw, vh) = (
+            viewport_w.max(1600.0) * 0.75,
+            viewport_h.max(1000.0) * 0.75,
+        );
+        // Dead players (entity_id == None) still get a full snapshot centered
+        // on the world middle with hp 0, so the client never freezes on death.
+        let (eid, sx, sy, hp, max_hp, ability_cd) = match p
+            .entity_id
+            .and_then(|eid| self.entity(eid))
+        {
+            Some(self_entity) => {
+                let (sx, sy) = (self_entity.x, self_entity.y);
+                let ability_cd = match &self_entity.body {
+                    EntityBody::Sprout {
+                        ability_cooldown,
+                        sprout_class,
+                        hotbar_cooldowns,
+                        ..
+                    } => (
+                        *ability_cooldown,
+                        sprout_class.ability_cooldown_secs(),
+                        *hotbar_cooldowns,
+                    ),
+                    _ => (0.0, 1.0, [0.0; 5]),
+                };
+                (
+                    p.entity_id.unwrap_or(0),
+                    sx,
+                    sy,
+                    self_entity.hp,
+                    self_entity.max_hp,
+                    ability_cd,
+                )
+            }
+            None => (
+                0,
+                WORLD_SIZE * 0.5,
+                WORLD_SIZE * 0.5,
+                0,
+                100,
+                (0.0, 1.0, [0.0; 5]),
+            ),
         };
-        let (sx, sy) = (self_entity.x, self_entity.y);
-        let (vw, vh) = (viewport_w.max(400.0) * 0.6, viewport_h.max(400.0) * 0.6);
 
         let mut entities: Vec<EntitySnapshotDto> = Vec::new();
         for &id in &self
@@ -2186,9 +2337,10 @@ impl World {
             let sapling_countdown = match &e.body {
                 EntityBody::Tree {
                     stage: TreeStage::Sapling,
+                    age,
                     growth_total,
                     ..
-                } => Some(growth_total.ceil() as u8),
+                } => Some((growth_total - age).max(0.0).ceil() as u8),
                 _ => None,
             };
             entities.push(EntitySnapshotDto {
@@ -2239,13 +2391,6 @@ impl World {
             })
             .collect();
 
-        let ability_cd = match &self_entity.body {
-            EntityBody::Sprout {
-                ability_cooldown, sprout_class, hotbar_cooldowns, ..
-            } => (*ability_cooldown, sprout_class.ability_cooldown_secs(), *hotbar_cooldowns),
-            _ => (0.0, 1.0, [0.0; 5]),
-        };
-
         let active_bounty = self
             .bounties
             .iter()
@@ -2275,8 +2420,8 @@ impl World {
                 player_id,
                 entity_id: eid,
                 display_name: p.display_name.clone(),
-                hp: self_entity.hp,
-                max_hp: self_entity.max_hp,
+                hp,
+                max_hp,
                 energy: p.energy.round().clamp(0.0, 100.0) as u8,
                 max_energy: 100,
                 wood: p.wood,

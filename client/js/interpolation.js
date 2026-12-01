@@ -1,24 +1,45 @@
 // Snapshot buffer: smooth entity interpolation between 30 TPS server
-// snapshots + client-side movement prediction for the local player.
+// snapshots + continuous 60 FPS local movement prediction for the local
+// player with soft reconciliation toward the authoritative server position.
 
-const RENDER_DELAY_MS = 100; // one server tick + network jitter buffer
+// Interpolation delay for REMOTE entities only; the local player renders from
+// its own predicted position every frame, so this no longer adds input lag.
+const RENDER_DELAY_MS = 85; // ~2.5 server ticks of jitter buffer for remote entities
 const MAX_SNAPSHOTS = 12;
+// Entity kinds that block Sprout movement (must mirror `EntityKind::blocks_tiles`
+// for the client-side prediction, minus choppable Trees).
+const BLOCKING_KINDS = new Set([
+  "Rock",
+  "PoliceStation",
+  "SwatBarracks",
+  "EcoRangerOutpost",
+  "SolarPanel",
+  "VineWall",
+  "PoisonThornWall",
+  "EcoTurret",
+  "SeedMortar",
+]);
+const PREDICT_RADIUS = 20; // local prediction collision radius
+const PREDICT_MIN = 20;    // world clamp low (matches spec task)
+const PREDICT_MAX = 12780; // world clamp high
+const BLOCKER_RADIUS = 32; // TILE_SIZE / 2 default body radius
 
 export class SnapshotBuffer {
   constructor() {
     this.snapshots = []; // { recvMs, snap }
-    this.pending = [];   // local player predicted inputs, { seq, x, y }
     this.selfEntityId = null;
-    this.selfPos = null; // last authoritative local position
+    this.localPos = null;       // continuous 60 FPS predicted local position
+    this.localFacing = null;    // instant client-side facing direction
+    this.serverSelfPos = null;  // authoritative position co-advanced at 60 FPS
     this.lastSeq = 0;
     this.lastAckSeq = 0;
   }
 
   reset() {
     this.snapshots = [];
-    this.pending = [];
     this.selfEntityId = null;
-    this.selfPos = null;
+    this.localPos = null;
+    this.serverSelfPos = null;
     this.lastSeq = 0;
     this.lastAckSeq = 0;
   }
@@ -31,29 +52,90 @@ export class SnapshotBuffer {
     if (this.snapshots.length >= MAX_SNAPSHOTS) this.snapshots.shift();
     this.snapshots.push({ recvMs: performance.now(), snap });
     this.lastAckSeq = snap.last_input_seq ?? this.lastAckSeq;
-    // Reconcile local prediction: drop acked inputs; keep authoritative pos.
     if (this.selfEntityId) {
       const self = (snap.entities || []).find((e) => e.id === this.selfEntityId);
-      if (self) this.selfPos = { x: self.x, y: self.y };
+      if (self) {
+        this.serverSelfPos = { x: self.x, y: self.y };
+        // Snap the predicted position on spawn/teleport/large divergence;
+        // small gaps are absorbed smoothly by the reconciliation pull.
+        if (
+          !this.localPos ||
+          Math.hypot(self.x - this.localPos.x, self.y - this.localPos.y) > 220
+        ) {
+          this.localPos = { x: self.x, y: self.y };
+        }
+      }
     }
-    this.pending = this.pending.filter((p) => p.seq > this.lastAckSeq);
     return snap;
   }
 
-  /** Local-player prediction: apply player input ahead of the server ack. */
-  pushLocalInput(seq, x, y, vx, vy, dt) {
-    const moveX = vx * dt, moveY = vy * dt;
-    const base = this.pending.length
-      ? this.pending[this.pending.length - 1]
-      : this.selfPos;
-    if (!base) return;
-    const next = {
-      seq,
-      x: Math.max(0, Math.min(12800 - 1, base.x + moveX)),
-      y: Math.max(0, Math.min(12800 - 1, base.y + moveY)),
-    };
-    this.pending.push(next);
-    this.lastSeq = seq;
+  /**
+   * Continuous local prediction: advance the local player by (mx, my) * speed
+   * over dt seconds, slide-collide against blocking entities in the latest
+   * snapshot, then softly reconcile toward the authoritative server position.
+   * Called EVERY 60 FPS frame from main.js.
+   */
+  stepLocalPrediction(mx, my, speed, dt) {
+    if (!this.localPos) return;
+    if (!this.serverSelfPos) {
+      this.serverSelfPos = { x: this.localPos.x, y: this.localPos.y };
+    }
+    if (mx !== 0 || my !== 0) {
+      this.localFacing = Math.abs(mx) > Math.abs(my)
+        ? (mx > 0 ? "Right" : "Left")
+        : (my > 0 ? "Front" : "Back");
+    }
+    const stepX = mx * speed * dt;
+    const stepY = my * speed * dt;
+    let nx = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.x + stepX));
+    let ny = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.y + stepY));
+    // Co-advance serverSelfPos at the same velocity between 30Hz snapshots so
+    // reconciliation never pulls toward a stationary 30Hz staircase!
+    this.serverSelfPos.x = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.x + stepX));
+    this.serverSelfPos.y = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.y + stepY));
+
+    // Axis-separated slide collision against latest-snapshot blockers.
+    const blockers = this._latestBlockers();
+    if (blockers.length) {
+      if (!this._circleBlocked(nx, this.localPos.y, blockers)) this.localPos.x = nx;
+      if (!this._circleBlocked(this.localPos.x, ny, blockers)) this.localPos.y = ny;
+    } else {
+      this.localPos.x = nx;
+      this.localPos.y = ny;
+    }
+    // Smoothly absorb any true server/client drift without 30Hz ripple.
+    const errX = this.serverSelfPos.x - this.localPos.x;
+    const errY = this.serverSelfPos.y - this.localPos.y;
+    const errDist = Math.hypot(errX, errY);
+    if (errDist > 0.5) {
+      const pull = (mx === 0 && my === 0)
+        ? Math.min(1, 12 * dt)
+        : Math.min(1, 8 * dt);
+      this.localPos.x = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.x + errX * pull));
+      this.localPos.y = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.y + errY * pull));
+    }
+  }
+
+  /** Blocking entity positions from the newest snapshot, excluding self. */
+  _latestBlockers() {
+    const snap = this.latestSnapshot();
+    if (!snap) return [];
+    const out = [];
+    for (const e of snap.entities || []) {
+      if (e.id === this.selfEntityId) continue;
+      if (BLOCKING_KINDS.has(e.kind)) out.push({ x: e.x, y: e.y, r: BLOCKER_RADIUS });
+    }
+    return out;
+  }
+
+  _circleBlocked(x, y, blockers) {
+    for (const b of blockers) {
+      const minDist = PREDICT_RADIUS + b.r;
+      const dx = x - b.x;
+      const dy = y - b.y;
+      if (dx * dx + dy * dy < minDist * minDist) return true;
+    }
+    return false;
   }
 
   _lerp(a, b, t) {
@@ -63,13 +145,13 @@ export class SnapshotBuffer {
   /**
    * Interpolated render state at wall-clock `now`:
    * { tick, self_state, climate, projectiles, entities, events }
-   * Entity positions lerp between the two snapshots surrounding the render
-   * delay window; the local player uses prediction when possible.
+   * Remote entities are interpolated with a 60 ms render delay; the local
+   * player ALWAYS renders at its continuously predicted position.
    */
   getRenderState(now = performance.now()) {
     const buf = this.snapshots;
     if (buf.length === 0) return null;
-    if (buf.length === 1) return this._withLerpedEntities(buf[0].snap, 1.0);
+    if (buf.length === 1) return this._withSelfOverride(buf[0].snap);
 
     const targetMs = now - RENDER_DELAY_MS;
     let older = null, newer = null;
@@ -80,10 +162,13 @@ export class SnapshotBuffer {
       older = buf[0];
       newer = buf[1] ?? null;
     }
-    if (!newer) return this._withLerpedEntities(older.snap, 1.0);
+    if (!newer) {
+      older = buf[buf.length - 2];
+      newer = buf[buf.length - 1];
+    }
 
     const span = Math.max(1, newer.recvMs - older.recvMs);
-    const t = Math.max(0, Math.min(1, (targetMs - older.recvMs) / span));
+    const t = Math.max(0, Math.min(1.12, (targetMs - older.recvMs) / span));
 
     const prevById = new Map();
     for (const e of older.snap.entities || []) prevById.set(e.id, e);
@@ -97,24 +182,7 @@ export class SnapshotBuffer {
       };
     });
 
-    // Local player prediction override.
-    if (this.selfEntityId && this.pending.length && this.selfPos) {
-      const pred = this.pending[this.pending.length - 1];
-      const idx = entities.findIndex((e) => e.id === this.selfEntityId);
-      if (idx >= 0) entities[idx] = { ...entities[idx], x: pred.x, y: pred.y };
-      else {
-        entities.push({
-          id: this.selfEntityId,
-          x: pred.x,
-          y: pred.y,
-          kind: "Sprout",
-          hp: 1,
-          max_hp: 1,
-        });
-      }
-    }
-
-    return {
+    return this._applyLocalPlayer({
       tick: this._lerp(older.snap.tick, newer.snap.tick, t),
       last_input_seq: newer.snap.last_input_seq,
       self_state: newer.snap.self_state,
@@ -122,18 +190,44 @@ export class SnapshotBuffer {
       entities,
       projectiles: newer.snap.projectiles || [],
       events: newer.snap.events || [],
-    };
+    });
   }
 
-  /** Single-snapshot fallback with one-tick extrapolation via velocity. */
-  _withLerpedEntities(snap, _t) {
-    return { ...snap, entities: snap.entities || [] };
+  /** Force the local player entity onto the predicted position. */
+  _applyLocalPlayer(state) {
+    if (this.selfEntityId == null || !this.localPos) return state;
+    const idx = (state.entities || []).findIndex((e) => e.id === this.selfEntityId);
+    if (idx >= 0) {
+      state.entities[idx] = {
+        ...state.entities[idx],
+        x: this.localPos.x,
+        y: this.localPos.y,
+        facing: this.localFacing || state.entities[idx].facing,
+      };
+    } else {
+      state.entities.push({
+        id: this.selfEntityId,
+        kind: "Sprout",
+        x: this.localPos.x,
+        y: this.localPos.y,
+        hp: 1,
+        max_hp: 1,
+      });
+    }
+    return state;
+  }
+
+  /** Single-snapshot fallback, still pinned to the predicted local position. */
+  _withSelfOverride(snap) {
+    return this._applyLocalPlayer({ ...snap, entities: (snap.entities || []).slice() });
   }
 
   latestSelfPos() {
-    return this.selfPos
-      ? { ...this.selfPos }
-      : { x: 6400, y: 6400 };
+    return this.localPos
+      ? { ...this.localPos }
+      : this.serverSelfPos
+        ? { ...this.serverSelfPos }
+        : { x: 6400, y: 6400 };
   }
 
   latestSnapshot() {

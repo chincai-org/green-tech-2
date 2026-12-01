@@ -15,8 +15,9 @@ const PING_MS = 2000;
 const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
 // Keys 1-5 + legacy T (slot 0), P (slot 1), R (slot 3) from reference/green-tech.
 const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1, KeyR: 3 };
-const SPRINT_SPEED = 300, WALK_SPEED = 180;
+const SPRINT_SPEED = 320, WALK_SPEED = 210;
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+const CHOP_FIRE_INTERVAL_MS = 260; // hold-to-chop auto-fire cadence
 
 class Game {
   constructor() {
@@ -37,6 +38,8 @@ class Game {
     this.keys = new Set();
     this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 };
     this.selectedSlot = null;
+    this.mouseDown = false;
+    this.lastActionFire = 0;
     this.inputSeq = 0;
     this.lastInputSent = 0;
     this.lastPing = 0;
@@ -133,12 +136,21 @@ class Game {
   _bindInput() {
     addEventListener("keydown", (e) => this._keyDown(e));
     addEventListener("keyup", (e) => this.keys.delete(e.code));
+    // Modal inputs must never trigger gameplay hotkeys.
+    addEventListener("blur", () => this.keys.clear());
     addEventListener("mousemove", (e) => this._mouseMove(e));
-    this.renderer.canvas.addEventListener("mousedown", (e) => this._click(e));
+    this.renderer.canvas.addEventListener("mousedown", (e) => this._mouseDown(e));
+    addEventListener("mouseup", (e) => this._mouseUp(e));
+    this.renderer.canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      this.selectSlot(null);
+    });
     addEventListener("resize", () => this.net.sendViewport(innerWidth, innerHeight));
   }
 
   _keyDown(e) {
+    // Ignore gameplay hotkeys while typing in modal inputs.
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName)) return;
     this.keys.add(e.code);
     if (e.code === "Space") {
       e.preventDefault();
@@ -146,9 +158,14 @@ class Game {
       this.audio.playCue("ability");
       return;
     }
-    if (e.code === "KeyE") { // primary action toward cursor
-      this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
-      this.audio.playCue("chop");
+    if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame()
+      if (!e.repeat) {
+        this.lastActionFire = performance.now();
+        const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
+        this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
+        this.renderer.triggerSwing?.(aim);
+        this.audio.playCue("chop");
+      }
       return;
     }
     if (e.code === "KeyC") this.net.sendEmote(EMOTES[(Math.random() * EMOTES.length) | 0]);
@@ -165,11 +182,27 @@ class Game {
     this.mouse.worldY = w.y;
   }
 
-  _click(e) {
+  _mouseDown(e) {
+    if (e.button !== 0) return;
+    this.mouseDown = true;
     const w = this.renderer.screenToWorld(e.clientX, e.clientY);
+    this._primaryAction(w.x, w.y);
+  }
+
+  _mouseUp(e) {
+    if (e.button === 0) this.mouseDown = false;
+  }
+
+  /** Primary action at world (x, y): chop/place/aim effects. */
+  _primaryAction(x, y) {
     if (this.selectedSlot != null) {
-      this.net.sendPlaceStructure(slotName(this.selectedSlot), Math.floor(w.x / 64), Math.floor(w.y / 64));
-    } else { this.net.sendPrimaryAction(w.x, w.y); this.audio.playCue("chop"); }
+      this.net.sendPlaceStructure(slotName(this.selectedSlot), Math.floor(x / 64), Math.floor(y / 64));
+    } else {
+      const aim = Math.atan2(y - this.camera.y, x - this.camera.x);
+      this.net.sendPrimaryAction(x, y);
+      this.renderer.triggerSwing?.(aim);
+      this.audio.playCue("chop");
+    }
   }
 
   selectSlot(slot) {
@@ -191,18 +224,32 @@ class Game {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
 
+    const { mx, my } = this._moveVec();
+    const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const speed = sprint ? SPRINT_SPEED : WALK_SPEED;
+
+    // Continuous local prediction every 60 FPS frame.
+    if (this.joined) this.snapshots.stepLocalPrediction(mx, my, speed, dt);
+
     if (this.joined && now - this.lastInputSent >= 1000 / TICK_SEND_HZ) {
-      const { mx, my } = this._moveVec();
-      const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-      if (mx || my) {
-        const speed = sprint ? SPRINT_SPEED : WALK_SPEED;
-        this.snapshots.pushLocalInput(this.inputSeq + 1, 0, 0, mx * speed, my * speed, 1 / TICK_SEND_HZ);
-      }
       const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
       this.inputSeq++;
       this.net.sendInput(this.inputSeq, mx, my, sprint, aim);
       this.lastInputSent = now;
     }
+
+    // Hold-to-chop: auto-fire the primary action while a mouse button or E
+    // is held and no hotbar slot is selected for placement.
+    if (this.joined && this.selectedSlot == null &&
+        (this.mouseDown || this.keys.has("KeyE")) &&
+        now - this.lastActionFire >= CHOP_FIRE_INTERVAL_MS) {
+      this.lastActionFire = now;
+      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
+      this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
+      this.renderer.triggerSwing?.(aim);
+      this.audio.playCue("chop");
+    }
+
     if (this.joined && now - this.lastPing >= PING_MS) {
       this.lastPing = now;
       this.net.sendPing();
@@ -210,12 +257,16 @@ class Game {
 
     const state = this.snapshots.getRenderState(now);
     if (state) {
-      const selfId = this.selfState?.entity_id;
-      const self = selfId != null ? (state.entities || []).find((e) => e.id === selfId) : null;
-      const target = self ?? this.snapshots.latestSelfPos();
-      this.camera.x += (target.x - this.camera.x) * Math.min(1, 10 * dt);
-      this.camera.y += (target.y - this.camera.y) * Math.min(1, 10 * dt);
+      // Camera locked to the predicted local position: no relative jitter.
+      const localPos = this.snapshots.latestSelfPos();
+      this.camera.x = localPos.x;
+      this.camera.y = localPos.y;
       this.renderer.setCamera(this.camera.x, this.camera.y);
+      const w = this.renderer.screenToWorld(this.mouse.x, this.mouse.y);
+      this.mouse.worldX = w.x;
+      this.mouse.worldY = w.y;
+      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
+      this.renderer.setAim?.(aim);
       this.hud.update(this.selfState, this.climate, this.selectedSlot, state.entities || []);
       this._climateAmbient();
     }

@@ -20,6 +20,7 @@ const CLIMATE_LABEL = {
   ClimateCatastrophe: "🚨 CLIMATE CATASTROPHE 🚨",
 };
 const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
+const CONTROLS_LINE = "WASD Move · Shift Sprint · Hold Click / E Chop & Attack · 1–5 Build (Right-Click Cancel) · Space Ability · B Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 const el = (id) => document.getElementById(id);
 
@@ -34,23 +35,54 @@ export class HudController {
     this.onSelectSlot = onSelectSlot; this.onBuyTechPip = onBuyTechPip;
     this.onSelectEvolution = onSelectEvolution; this.onPlaceBounty = onPlaceBounty;
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
-
+    this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
-      box.addEventListener("click", () => this.setSelectedSlot(Number(box.dataset.slot)));
-    }
+      box.addEventListener("click", () => this.setSelectedSlot(Number(box.dataset.slot))); }
     for (const pip of document.querySelectorAll(".box")) {
-      pip.addEventListener("click", () => this.onBuyTechPip?.(pip.dataset.branch));
-    }
+      pip.addEventListener("click", () => this.onBuyTechPip?.(pip.dataset.branch)); }
     // Side-box collapse toggle (open by default like the original).
     const sideBox = el("side-box-container");
     sideBox.classList.add("open");
     el("side-box-button").addEventListener("click", () => {
       const willOpen = !sideBox.classList.contains("open");
       sideBox.classList.toggle("open", willOpen);
-      sideBox.classList.toggle("closed", !willOpen);
-    });
+      sideBox.classList.toggle("closed", !willOpen); });
     if (this.onToggleMenu) el("menu-button").addEventListener("click", this.onToggleMenu);
   }
+
+  _buildControlsGuide() {
+    // Compact top-center pill: static controls line + live objective line.
+    if (el("controls-guide")) return;
+    const guide = document.createElement("div");
+    guide.id = "controls-guide";
+    const controls = document.createElement("div");
+    controls.className = "guide-controls";
+    controls.textContent = CONTROLS_LINE;
+    const objective = document.createElement("div");
+    objective.className = "guide-objective";
+    objective.textContent = "🌱 Chop trees to gather wood";
+    guide.append(controls, objective);
+    document.body.appendChild(guide); this._objectiveEl = objective;
+  }
+
+  _objectiveLine(s) {
+    if (!s) return null;
+    const p = s.unlocked_pips ?? { grove: 0, law: 0, tech: 0 };
+    const anyPip = (p.grove || 0) + (p.law || 0) + (p.tech || 0) > 0;
+    if (s.wood < 2) return "🌱 Hold Click or E near trees to chop wood";
+    if (s.wood < 25) return "🪵 Keep chopping — aim for 25 wood to build";
+    if (s.wood >= 70 && s.biomass >= 30) return "🔫 [5] Place an Eco-Turret to defend your grove";
+    if (s.wood >= 50) return "🚓 [2] Build a Police Station or [3] Solar Panel near your trees";
+    if (s.wood >= 25) return "☀️ [3] Place a Solar Panel (25🪵 10🌿) to earn passive credits";
+    if (s.level >= 5) return anyPip ? "🌟 Press Space to use your class ability — survive the Lumberjacks!"
+      : "🌟 Spend Carbon Credits on a GROVE/LAW/TECH pip in the right panel";
+    return s.xp > 0 ? "⭐ Reach Lv.5 to evolve your class — keep chopping and fighting" : "🌱 Chop trees and fight Lumberjacks to earn XP";
+  }
+
+  _updateControlsGuide(selfState) {
+    if (!this._objectiveEl) return;
+    const line = this._objectiveLine(selfState);
+    if (line && line !== this._objectiveEl.textContent) this._objectiveEl.textContent = line; }
 
   update(selfState, climateState, selectedSlot, entities) {
     if (!selfState) return;
@@ -59,7 +91,6 @@ export class HudController {
       Math.min(100, (selfState.wood / 999) * 100));
     this._setBar("carbon-emmision", `${Math.round(climateState?.carbon ?? 500)}/1000`,
       "Carbon emission", ((climateState?.carbon ?? 500) / 1000) * 100);
-
     const tempC = climateState?.temperature ?? 22;
     const eventName = climateState?.active_event ?? "Cool";
     el("temp").dataset.number = `${tempC.toFixed(1)}°C`;
@@ -74,7 +105,6 @@ export class HudController {
     healthBar.dataset.label = "Health";
     healthBar.style.setProperty("--health-color", `hsl(${(hpPct * 120).toFixed(0)}, 55%, 40%)`);
     healthBar.style.setProperty("--width", (hpPct * 100).toFixed(1));
-
     this._setBar("energy-bar", `${selfState.energy}/${selfState.max_energy}`,
       "Energy 🔋", (selfState.energy / Math.max(1, selfState.max_energy)) * 100);
 
@@ -85,16 +115,15 @@ export class HudController {
     xpBar.dataset.number = `Lv.${selfState.level} (${selfState.xp}/${selfState.next_level_xp} XP)`;
     xpBar.dataset.label = this._className(selfState);
     xpBar.style.setProperty("--width", xpPct.toFixed(1));
-
     this._updateHotbar(selfState);
+    this._updateControlsGuide(selfState);
     this._updatePips(selfState.unlocked_pips);
     this._updateClassShowcase(selfState);
     this._updateBossBanner(entities);
     if (selectedSlot !== undefined && selectedSlot !== this.selectedSlot) {
       const prevSlot = this.selectedSlot;
       this.selectedSlot = selectedSlot;
-      this._paintSlot(prevSlot); this._paintSlot(selectedSlot);
-    }
+      this._paintSlot(prevSlot); this._paintSlot(selectedSlot); }
   }
 
   _className(selfState) {
@@ -132,8 +161,7 @@ export class HudController {
       const unlocked = counts[branch] ?? 0;
       for (let i = 1; i <= 3; i++) {
         const box = document.querySelector(`.box[data-branch="${branch}"][data-pip="${i}"]`);
-        if (box) box.classList.toggle("unlocked", i <= unlocked);
-      }
+        if (box) box.classList.toggle("unlocked", i <= unlocked); }
     }
   }
 
@@ -213,12 +241,24 @@ export class HudController {
 
   pushEvent(ev) {
     if (!ev) return;
+    if (ev.type === "notice") { this._showNotice(ev.message ?? String(ev)); return; }
+    if (ev.type === "boss") { this._showNotice(ev.kind ? `⚠ Boss incoming: ${ev.kind}` : "⚠ Boss incoming!"); return; }
+
     if (ev.type === "kill_feed" || (ev.killer !== undefined && ev.victim !== undefined)) {
       this._pushKillLine(ev);
     } else if (ev.type === "climate_banner" || ev.event !== undefined) {
       this._showClimateBanner(ev);
     }
   }
+  _showNotice(message) {
+    const feed = el("kill-feed");
+    if (!feed) return;
+    const line = document.createElement("div");
+    line.className = "feed-line notice-line";
+    line.textContent = `ℹ️ ${message}`;
+    feed.appendChild(line);
+    while (feed.children.length > 6) feed.removeChild(feed.firstChild);
+    setTimeout(() => line.remove(), 6000); }
   _pushKillLine(ev) {
     const feed = el("kill-feed");
     const line = document.createElement("div");

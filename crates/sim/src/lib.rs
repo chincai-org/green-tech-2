@@ -90,6 +90,10 @@ pub struct World {
     climate_second_accum: f32,
     /// Respawn countdowns for players whose Sprout died.
     respawn_timers: BTreeMap<PlayerId, f32>,
+    /// Per-tick cache of Lumberjack-faction positions (rebuilt at the top of
+    /// `step`) so structure/officer/bot targeting is O(live_lumberjacks),
+    /// not a full entity-arena scan per caller.
+    lumberjack_cache: Vec<(f32, f32)>,
 }
 
 impl pathfind::PathEnv for World {
@@ -146,6 +150,7 @@ impl World {
             bounties: Vec::new(),
             climate_second_accum: 0.0,
             respawn_timers: BTreeMap::new(),
+            lumberjack_cache: Vec::new(),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -647,8 +652,8 @@ impl World {
             false,
             None,
             initial_credits as f32,
-            START_WOOD,
-            START_BIOMASS,
+            HUMAN_START_WOOD,
+            HUMAN_START_BIOMASS,
             unlocked_pips,
             cosmetics,
             supporter_badge,
@@ -656,6 +661,70 @@ impl World {
         let eid = self
             .spawn_sprout(pid)
             .expect("free tile for human spawn");
+        // Human starter content: scatter nearby wild trees, overgrowth, and
+        // a couple of Regular Lumberjacks so the screen is immediately alive.
+        let (px, py) = self
+            .entity(eid)
+            .map(|e| (e.x, e.y))
+            .expect("human sprout entity");
+        let (ctx, cty) = grid::tile_of(px, py);
+        for i in 0..7 {
+            let (min_d, max_d) = if i < 2 { (1, 2) } else { (2, 7) };
+            let ox = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let oy = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
+            let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
+            let mature = self.rng.next_f32() < 0.6;
+            let stage = if mature {
+                TreeStage::Mature
+            } else {
+                TreeStage::Young
+            };
+            let age = if mature {
+                TREE_MATURE_AGE_SECS + 5.0
+            } else {
+                6.0
+            };
+            if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, 4) {
+                let (x, y) = grid::tile_center(tx, ty);
+                self.alloc_entity(
+                    EntityKind::Tree,
+                    x,
+                    y,
+                    stage.hp(),
+                    EntityBody::Tree {
+                        owner: None,
+                        stage,
+                        age,
+                        growth_total: 0.0,
+                        regrow_in: None,
+                    },
+                );
+            }
+        }
+        for _ in 0..3 {
+            let ox = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let oy = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
+            let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
+            if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, 4) {
+                let (x, y) = grid::tile_center(tx, ty);
+                self.alloc_entity(
+                    EntityKind::OvergrowthPatch,
+                    x,
+                    y,
+                    30,
+                    EntityBody::OvergrowthPatch {},
+                );
+            }
+        }
+        for _ in 0..2 {
+            let angle = self.rng.next_f32() * std::f32::consts::TAU;
+            let (dx, dy) = angle.sin_cos();
+            let r = (self.rng.next_range(9, 13) as f32) * TILE_SIZE;
+            let (x, y) = grid::clamp_to_world(px + dx * r, py + dy * r, LUMBERJACK_RADIUS);
+            self.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
+        }
         (pid, eid)
     }
 

@@ -59,6 +59,9 @@ pub const BIOMASS_CAP: u16 = 999;
 pub const START_WOOD: u16 = 50;
 /// Starting biomass for a new Sprout.
 pub const START_BIOMASS: u16 = 20;
+/// Human players start with a richer kit (instant build options).
+pub const HUMAN_START_WOOD: u16 = 120;
+pub const HUMAN_START_BIOMASS: u16 = 40;
 /// Starting energy (`DESIGN.md` §2.1).
 pub const START_ENERGY: u8 = 100;
 /// Credits earned per second per living sequestration point of the player's
@@ -287,9 +290,9 @@ pub const LUMBERJACK_RADIUS: f32 = TILE_SIZE * 0.45;
 /// A* search range (tiles) for the Lumberjack faction.
 pub const LUMBERJACK_PATHFIND_RANGE_TILES: i32 = 50;
 /// Minimum simultaneous regular Lumberjacks ("always" present).
-pub const MIN_REGULAR_LUMBERJACKS: u32 = 2;
+pub const MIN_REGULAR_LUMBERJACKS: u32 = 30;
 /// Maximum simultaneous regular Lumberjacks (time & carbon escalation cap).
-pub const MAX_REGULAR_LUMBERJACKS: u32 = 16;
+pub const MAX_REGULAR_LUMBERJACKS: u32 = 40;
 /// Knockback: moveBy impulse decayed over this many ticks (`SPEC.md` §4.2).
 pub const KNOCKBACK_TICKS: u32 = 6;
 /// Knockback impulse magnitude relative to displacement (legacy `1.5×`).
@@ -329,11 +332,11 @@ pub const SQRT_2: f32 = std::f32::consts::SQRT_2;
 
 /// Initial neutral Rocks scattered across the map (scaled from legacy 20 on a
 /// 100×100 grid to 200×200).
-pub const INITIAL_ROCK_COUNT: u32 = 80;
+pub const INITIAL_ROCK_COUNT: u32 = 220;
 /// Initial neutral tree clusters seed the carbon economy.
-pub const INITIAL_WILD_TREE_COUNT: u32 = 240;
+pub const INITIAL_WILD_TREE_COUNT: u32 = 750;
 /// Overgrowth patches that grant biomass to the first harvester.
-pub const INITIAL_OVERGROWTH_COUNT: u32 = 24;
+pub const INITIAL_OVERGROWTH_COUNT: u32 = 200;
 /// Overgrowth biomass yield.
 pub const OVERGROWTH_BIOMASS_YIELD: u16 = 15;
 /// Overgrowth XP.

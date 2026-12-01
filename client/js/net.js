@@ -156,9 +156,14 @@ export class NetClient {
   }
 
   sendPlaceStructure(slot, tile_x, tile_y) {
+    // Accept either a 0..4 slot index or an exact protocol variant string
+    // (main.js passes `slotName(selectedSlot)`, e.g. "Slot2PoliceStation").
+    const resolved = typeof slot === "number"
+      ? (HOTBAR_SLOT_NAMES[slot] ?? HOTBAR_SLOT_NAMES[0])
+      : (HOTBAR_SLOT_NAMES.includes(slot) ? slot : HOTBAR_SLOT_NAMES[0]);
     this._send({
       type: "place_structure",
-      slot: HOTBAR_SLOT_NAMES[slot] ?? HOTBAR_SLOT_NAMES[0],
+      slot: resolved,
       tile_x,
       tile_y,
     });
@@ -169,7 +174,11 @@ export class NetClient {
   }
 
   sendBuyTechPip(branch) {
-    this._send({ type: "buy_tech_pip", branch: TECH_BRANCH_NAMES[branch] ?? branch });
+    // Accept either a 0..2 branch index or "Grove" | "Law" | "Tech".
+    const resolved = typeof branch === "number"
+      ? (TECH_BRANCH_NAMES[branch] ?? branch)
+      : (TECH_BRANCH_NAMES.includes(branch) ? branch : TECH_BRANCH_NAMES[0]);
+    this._send({ type: "buy_tech_pip", branch: resolved });
   }
 
   sendSelectEvolution(target_class) {
