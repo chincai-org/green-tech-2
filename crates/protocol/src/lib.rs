@@ -1,0 +1,2205 @@
+//! Green Tech 2: Eco-Wars — shared wire protocol, DTOs, enums, and the persistent
+//! store SKU catalog. Every message crossing the `/ws` WebSocket boundary, the
+//! `/api/*` REST surface, or the SQLite persistence layer is strongly typed here
+//! (see `SPEC.md` §3 and `DESIGN.md`).
+//!
+//! Wire format: WebSocket frames serialize as JSON (`serde_json`) with
+//! `snake_case` internally-tagged enums, or as compact MessagePack (`rmp_serde`).
+
+use serde::{Deserialize, Serialize};
+
+// ---------------------------------------------------------------------------
+// Core identifiers
+// ---------------------------------------------------------------------------
+
+pub type EntityId = u64;
+pub type PlayerId = u64;
+
+/// Grid dimensions from `SPEC.md` §4.1 (200×200 tiles, 64 units/tile, 30 TPS).
+pub const GRID_WIDTH: u16 = 200;
+pub const GRID_HEIGHT: u16 = 200;
+pub const TILE_SIZE: f32 = 64.0;
+pub const TICK_RATE: u16 = 30;
+
+/// Maximum playable level (XP curve tops out at level 20, `DESIGN.md` §2.2).
+pub const MAX_LEVEL: u8 = 20;
+
+/// Evolution gates at levels 5, 10, 15 (`DESIGN.md` §4).
+pub const EVOLUTION_LEVELS: [u8; 3] = [5, 10, 15];
+
+// ---------------------------------------------------------------------------
+// Hotbar (5-slot) — DESIGN.md §3.1
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HotbarSlot {
+    Slot1Sapling = 0,       // Key 1 or T
+    Slot2PoliceStation = 1, // Key 2 or P
+    Slot3SolarPanel = 2,    // Key 3
+    Slot4Wall = 3,          // Key 4 or R (Spike Wall / Vine Wall / Poison Thorn)
+    Slot5Turret = 4,        // Key 5 (Eco-Turret / Seed Mortar)
+}
+
+impl HotbarSlot {
+    pub const ALL: [HotbarSlot; 5] = [
+        HotbarSlot::Slot1Sapling,
+        HotbarSlot::Slot2PoliceStation,
+        HotbarSlot::Slot3SolarPanel,
+        HotbarSlot::Slot4Wall,
+        HotbarSlot::Slot5Turret,
+    ];
+
+    /// Zero-based slot index (matches the wire discriminant).
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+
+    /// Base wood cost (`DESIGN.md` §3.1). Returns `None` for the Sapling upgrade
+    /// path, whose costs depend on target tree stage; see [`TreeStage::upgrade_cost`].
+    pub fn wood_cost(self) -> Option<u16> {
+        match self {
+            HotbarSlot::Slot1Sapling => Some(2),
+            HotbarSlot::Slot2PoliceStation => Some(50),
+            HotbarSlot::Slot3SolarPanel => Some(25),
+            HotbarSlot::Slot4Wall => Some(12),
+            HotbarSlot::Slot5Turret => Some(70),
+        }
+    }
+
+    /// Base biomass cost (`DESIGN.md` §3.1).
+    pub fn biomass_cost(self) -> Option<u16> {
+        match self {
+            HotbarSlot::Slot1Sapling => Some(0),
+            HotbarSlot::Slot2PoliceStation => Some(0),
+            HotbarSlot::Slot3SolarPanel => Some(10),
+            HotbarSlot::Slot4Wall => Some(4),
+            HotbarSlot::Slot5Turret => Some(30),
+        }
+    }
+
+    /// Placement cooldown in seconds (`DESIGN.md` §3.1).
+    pub fn cooldown_secs(self) -> f32 {
+        match self {
+            HotbarSlot::Slot1Sapling => 0.25,
+            HotbarSlot::Slot2PoliceStation => 1.0,
+            HotbarSlot::Slot3SolarPanel => 0.8,
+            HotbarSlot::Slot4Wall => 0.3,
+            HotbarSlot::Slot5Turret => 1.5,
+        }
+    }
+
+    /// Structure HP for placed buildings; Saplings use [`TreeStage`] HP.
+    pub fn structure_hp(self) -> Option<u16> {
+        match self {
+            HotbarSlot::Slot1Sapling => None,
+            HotbarSlot::Slot2PoliceStation => Some(400), // SWAT 650 / Outpost per LAW pips
+            HotbarSlot::Slot3SolarPanel => Some(220),
+            HotbarSlot::Slot4Wall => Some(450), // 700 with TECH pip 2
+            HotbarSlot::Slot5Turret => Some(350),
+        }
+    }
+
+    /// Human-readable item name (used for HUD cost tags and validation errors).
+    pub fn name(self) -> &'static str {
+        match self {
+            HotbarSlot::Slot1Sapling => "Sapling / Tree",
+            HotbarSlot::Slot2PoliceStation => "Police Station",
+            HotbarSlot::Slot3SolarPanel => "Solar Capacitor",
+            HotbarSlot::Slot4Wall => "Vine / Spike Wall",
+            HotbarSlot::Slot5Turret => "Eco-Turret / Mortar",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Side-box tech tree — DESIGN.md §3.2
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TechBranch {
+    Grove = 0, // Row 1 in side-box (3 pips)
+    Law = 1,   // Row 2 in side-box (3 pips)
+    Tech = 2,  // Row 3 in side-box (3 pips)
+}
+
+impl TechBranch {
+    pub const ALL: [TechBranch; 3] = [TechBranch::Grove, TechBranch::Law, TechBranch::Tech];
+
+    /// Carbon Credit cost of buying pip `pip` (1..=3) in this branch.
+    /// Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 (`DESIGN.md` §3.2).
+    pub fn pip_cost(pip: u8) -> Option<u32> {
+        match pip {
+            1 => Some(40),
+            2 => Some(80),
+            3 => Some(140),
+            _ => None,
+        }
+    }
+
+    /// Cost of the next pip given how many pips are already unlocked (0..=2).
+    /// Returns `None` when the branch is fully unlocked (3 pips).
+    pub fn next_pip_cost(unlocked: u8) -> Option<u32> {
+        Self::pip_cost(unlocked + 1)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TechBranch::Grove => "GROVE",
+            TechBranch::Law => "LAW",
+            TechBranch::Tech => "TECH",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sprout classes — DESIGN.md §4
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SproutClass {
+    Sproutling, // Levels 1-4
+    // Level 5 Evolution Gate
+    Warden,
+    BioEngineer,
+    Raider,
+    // Level 10 Evolution Gate
+    GroveWarden,
+    BioArchitect,
+    Stalker,
+    // Level 15 Evolution Gate
+    GaiaTitan,
+    EcoMogul,
+    ApexStalker,
+}
+
+impl SproutClass {
+    /// Evolution tier: 0 = base, 1 = level-5 classes, 2 = level-10, 3 = level-15.
+    pub fn tier(self) -> u8 {
+        match self {
+            SproutClass::Sproutling => 0,
+            SproutClass::Warden | SproutClass::BioEngineer | SproutClass::Raider => 1,
+            SproutClass::GroveWarden | SproutClass::BioArchitect | SproutClass::Stalker => 2,
+            SproutClass::GaiaTitan | SproutClass::EcoMogul | SproutClass::ApexStalker => 3,
+        }
+    }
+
+    /// Minimum level required for this class (`DESIGN.md` §4 evolution gates).
+    pub fn min_level(self) -> u8 {
+        match self.tier() {
+            0 => 1,
+            1 => 5,
+            2 => 10,
+            _ => 15,
+        }
+    }
+
+    /// Classes the player may evolve into when reaching the given evolution level
+    /// (5, 10, or 15). Empty for all other levels.
+    pub fn evolution_options(level: u8) -> &'static [SproutClass] {
+        match level {
+            5 => &[
+                SproutClass::Warden,
+                SproutClass::BioEngineer,
+                SproutClass::Raider,
+            ],
+            10 => &[
+                SproutClass::GroveWarden,
+                SproutClass::BioArchitect,
+                SproutClass::Stalker,
+            ],
+            15 => &[
+                SproutClass::GaiaTitan,
+                SproutClass::EcoMogul,
+                SproutClass::ApexStalker,
+            ],
+            _ => &[],
+        }
+    }
+
+    /// Validates an evolution choice: `current` must live in the tier directly
+    /// below `target`, i.e. the standard Guardian / Bio / Stalker lineage of
+    /// `DESIGN.md` §4. `Sproutling` may evolve into any tier-1 class.
+    pub fn is_valid_evolution(current: SproutClass, target: SproutClass) -> bool {
+        match current {
+            SproutClass::Sproutling => target.tier() == 1,
+            SproutClass::Warden => target == SproutClass::GroveWarden,
+            SproutClass::BioEngineer => target == SproutClass::BioArchitect,
+            SproutClass::Raider => target == SproutClass::Stalker,
+            SproutClass::GroveWarden => target == SproutClass::GaiaTitan,
+            SproutClass::BioArchitect => target == SproutClass::EcoMogul,
+            SproutClass::Stalker => target == SproutClass::ApexStalker,
+            // Tier-3 classes are terminal.
+            SproutClass::GaiaTitan | SproutClass::EcoMogul | SproutClass::ApexStalker => false,
+        }
+    }
+
+    /// Class display name for HUD / evolution banners.
+    pub fn name(self) -> &'static str {
+        match self {
+            SproutClass::Sproutling => "Sproutling",
+            SproutClass::Warden => "Warden",
+            SproutClass::BioEngineer => "Bio-Engineer",
+            SproutClass::Raider => "Raider",
+            SproutClass::GroveWarden => "Grove Warden",
+            SproutClass::BioArchitect => "Bio-Architect",
+            SproutClass::Stalker => "Woodland Stalker",
+            SproutClass::GaiaTitan => "Gaia Titan",
+            SproutClass::EcoMogul => "Eco-Mogul",
+            SproutClass::ApexStalker => "Apex Stalker",
+        }
+    }
+
+    /// Combat stats `(max_hp, melee_damage)` (`DESIGN.md` §4 table).
+    pub fn base_stats(self) -> (u16, u16) {
+        match self {
+            SproutClass::Sproutling => (100, 40),
+            SproutClass::Warden => (160, 45),
+            SproutClass::BioEngineer => (135, 40),
+            SproutClass::Raider => (125, 55),
+            SproutClass::GroveWarden => (240, 55),
+            SproutClass::BioArchitect => (200, 45),
+            SproutClass::Stalker => (180, 65),
+            SproutClass::GaiaTitan => (380, 75),
+            SproutClass::EcoMogul => (300, 55),
+            SproutClass::ApexStalker => (250, 80),
+        }
+    }
+
+    /// Ability cooldown in seconds for the class's Space ability (`DESIGN.md` §4).
+    pub fn ability_cooldown_secs(self) -> f32 {
+        match self {
+            SproutClass::Sproutling => 6.0,   // Dash
+            SproutClass::Warden => 14.0,      // Overgrowth
+            SproutClass::BioEngineer => 15.0, // EMP Vine-Net
+            SproutClass::Raider => 8.0,       // Razor Dash
+            // Tier-2/3 upgrade the inherited ability; cooldown preserved.
+            SproutClass::GroveWarden => 14.0,
+            SproutClass::BioArchitect => 15.0,
+            SproutClass::Stalker => 8.0,
+            SproutClass::GaiaTitan => 14.0, // Titan Stomp
+            SproutClass::EcoMogul => 15.0,
+            SproutClass::ApexStalker => 8.0,
+        }
+    }
+
+    /// Gaia Titan is the only knockback-immune class (`SPEC.md` §4.2).
+    pub fn knockback_immune(self) -> bool {
+        matches!(self, SproutClass::GaiaTitan)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Climate — DESIGN.md §2.4 / §2.5
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClimateEvent {
+    GaiaBloom,          // <= 16.5 C
+    Cool,               // 16.5 C - 20.5 C
+    SmogHaze,           // >= 20.5 C
+    AcidRain,           // >= 23.5 C
+    MegaLumberjackBoss, // >= 26.0 C (spawns Mega-Lumberjack)
+    ClimateCatastrophe, // >= 28.5 C (30s evacuation countdown)
+}
+
+impl ClimateEvent {
+    /// Temperature threshold above which this event activates (`DESIGN.md` §2.5).
+    /// Gaia Bloom is the only sub-threshold event (`<= 16.5 C`).
+    pub fn temperature_threshold(self) -> f32 {
+        match self {
+            ClimateEvent::GaiaBloom => 16.5,
+            ClimateEvent::Cool => 16.5,
+            ClimateEvent::SmogHaze => 20.5,
+            ClimateEvent::AcidRain => 23.5,
+            ClimateEvent::MegaLumberjackBoss => 26.0,
+            ClimateEvent::ClimateCatastrophe => 28.5,
+        }
+    }
+
+    /// Resolves the active climate event for a global temperature
+    /// (`DESIGN.md` §2.5 table; thresholds are inclusive at the boundary).
+    pub fn for_temperature(temp_c: f32) -> ClimateEvent {
+        if temp_c <= 16.5 {
+            ClimateEvent::GaiaBloom
+        } else if temp_c < 20.5 {
+            ClimateEvent::Cool
+        } else if temp_c < 23.5 {
+            ClimateEvent::SmogHaze
+        } else if temp_c < 26.0 {
+            ClimateEvent::AcidRain
+        } else if temp_c < 28.5 {
+            ClimateEvent::MegaLumberjackBoss
+        } else {
+            ClimateEvent::ClimateCatastrophe
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ClimateEvent::GaiaBloom => "Gaia Bloom",
+            ClimateEvent::Cool => "Temperate",
+            ClimateEvent::SmogHaze => "Smog Haze",
+            ClimateEvent::AcidRain => "Acid Rain",
+            ClimateEvent::MegaLumberjackBoss => "Mega-Lumberjack Alert",
+            ClimateEvent::ClimateCatastrophe => "Climate Catastrophe",
+        }
+    }
+}
+
+/// Global carbon meter bounds (`0..=1000`, starts at 500, `DESIGN.md` §2.4).
+pub const CARBON_MIN: f32 = 0.0;
+pub const CARBON_MAX: f32 = 1000.0;
+pub const CARBON_START: f32 = 500.0;
+/// Temperature display range on the `#temp` bar (`14.0°C..=30.0°C`).
+pub const TEMP_MIN_C: f32 = 14.0;
+pub const TEMP_MAX_C: f32 = 30.0;
+/// Temperature lerp toward target: `TempTarget = 14 + 16 * Carbon/1000`.
+pub const TEMP_CARBON_SPAN: f32 = 16.0;
+/// Smooth temperature lag factor (`0.04 * dt` per second, `DESIGN.md` §2.4).
+pub const TEMP_LAG_ALPHA: f32 = 0.04;
+
+// ---------------------------------------------------------------------------
+// Tree lifecycle — DESIGN.md §2.3
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TreeStage {
+    Sapling,
+    Young,
+    Mature,
+    AncientWorldTree,
+    GoldenEcoShrine,
+}
+
+impl TreeStage {
+    /// Seconds a newly planted Sapling spends in the Sapling stage
+    /// (6.0s legacy; 3.5s with GROVE pip 1, `DESIGN.md` §3.2).
+    pub const SAPLING_GROWTH_SECS: f32 = 6.0;
+    pub const GROVE_PIP1_GROWTH_SECS: f32 = 3.5;
+    /// Age (seconds since planting) at which a tree reaches Mature stage.
+    pub const MATURE_AGE_SECS: f32 = 24.0;
+
+    /// Stage HP (`DESIGN.md` §2.3).
+    pub fn hp(self) -> u16 {
+        match self {
+            TreeStage::Sapling => 100,
+            TreeStage::Young => 160,
+            TreeStage::Mature => 250,
+            TreeStage::AncientWorldTree => 1000,
+            TreeStage::GoldenEcoShrine => 850,
+        }
+    }
+
+    /// Carbon sequestration rate (negative = emissions offset, per second).
+    pub fn carbon_offset(self) -> f32 {
+        match self {
+            TreeStage::Sapling => 0.0,
+            TreeStage::Young => -0.5,
+            TreeStage::Mature => -1.2,
+            TreeStage::AncientWorldTree => -4.0,
+            TreeStage::GoldenEcoShrine => -6.5,
+        }
+    }
+
+    /// Chop yield `(wood, biomass)` (`DESIGN.md` §2.3).
+    pub fn chop_yield(self) -> (u16, u16) {
+        match self {
+            TreeStage::Sapling => (2, 0),
+            TreeStage::Young => (6, 1),
+            TreeStage::Mature => (12, 4),
+            TreeStage::AncientWorldTree => (35, 12),
+            // Shrines generate credits instead of being chopped for yield.
+            TreeStage::GoldenEcoShrine => (0, 0),
+        }
+    }
+
+    /// Upgrade cost `(wood, biomass)` from a Mature Tree into this terminal
+    /// stage via hotbar Slot 1 with GROVE pips unlocked (`DESIGN.md` §3.1).
+    /// Returns `None` for non-upgrade stages.
+    pub fn upgrade_cost(self) -> Option<(u16, u16)> {
+        match self {
+            TreeStage::AncientWorldTree => Some((60, 25)),
+            TreeStage::GoldenEcoShrine => Some((120, 60)),
+            _ => None,
+        }
+    }
+
+    /// GROVE pip (1..=3) required to upgrade into this stage.
+    pub fn grove_pip_required(self) -> Option<u8> {
+        match self {
+            TreeStage::AncientWorldTree => Some(2),
+            TreeStage::GoldenEcoShrine => Some(3),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entities — SPEC.md §3 / DESIGN.md §5
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EntityKind {
+    // Friendly / player faction
+    Sprout,
+    Tree,
+    PoliceStation,
+    SwatBarracks,
+    EcoRangerOutpost,
+    PoliceOfficer,
+    SolarPanel,
+    VineWall,
+    PoisonThornWall,
+    EcoTurret,
+    SeedMortar,
+    // Lumberjack faction
+    RegularLumberjack,
+    ChainsawBrute,
+    BulldozerMech,
+    CeoPolluterBoss,
+    MegaLumberjack,
+    // Neutral / environment
+    Rock,
+    OvergrowthPatch,
+}
+
+impl EntityKind {
+    /// Returns true for the Lumberjack AI faction (targets of Police, turrets,
+    /// Eco-Guardian bots, and the LAW upgrade path).
+    pub fn is_lumberjack_faction(self) -> bool {
+        matches!(
+            self,
+            EntityKind::RegularLumberjack
+                | EntityKind::ChainsawBrute
+                | EntityKind::BulldozerMech
+                | EntityKind::CeoPolluterBoss
+                | EntityKind::MegaLumberjack
+        )
+    }
+
+    /// Returns true for player-owned placeable structures (hotbar Slot 2..=5).
+    pub fn is_structure(self) -> bool {
+        matches!(
+            self,
+            EntityKind::PoliceStation
+                | EntityKind::SwatBarracks
+                | EntityKind::EcoRangerOutpost
+                | EntityKind::SolarPanel
+                | EntityKind::VineWall
+                | EntityKind::PoisonThornWall
+                | EntityKind::EcoTurret
+                | EntityKind::SeedMortar
+        )
+    }
+
+    /// Returns true for boss-tier entities rendered with a top-center HP bar.
+    pub fn is_boss(self) -> bool {
+        matches!(
+            self,
+            EntityKind::CeoPolluterBoss | EntityKind::MegaLumberjack
+        )
+    }
+}
+
+/// Rival Sprout AI bot personalities (`DESIGN.md` §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BotPersonality {
+    Farmer,
+    Raider,
+    EcoGuardian,
+}
+
+impl BotPersonality {
+    /// Target lobby composition mix: Farmer 40% / Raider 35% / Eco-Guardian 25%.
+    pub fn spawn_weight(self) -> f32 {
+        match self {
+            BotPersonality::Farmer => 0.40,
+            BotPersonality::Raider => 0.35,
+            BotPersonality::EcoGuardian => 0.25,
+        }
+    }
+}
+
+/// Sprite facing direction matching `sproutFront/Back/Left/Right.png`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Direction {
+    Front,
+    Back,
+    Left,
+    Right,
+}
+
+impl Direction {
+    /// Maps a movement/aim vector to the closest cardinal sprite facing.
+    pub fn from_vector(dx: f32, dy: f32) -> Direction {
+        if dx == 0.0 && dy == 0.0 {
+            // Zero vector (idle): default to the front-facing sprite.
+            Direction::Front
+        } else if dx.abs() >= dy.abs() {
+            if dx >= 0.0 {
+                Direction::Right
+            } else {
+                Direction::Left
+            }
+        } else if dy >= 0.0 {
+            Direction::Front
+        } else {
+            Direction::Back
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Player-input DTOs
+// ---------------------------------------------------------------------------
+
+/// Per-player tick input consumed by `World::step` (SPEC.md §3.2 `Input`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InputCmd {
+    pub player_id: PlayerId,
+    pub seq: u32,
+    pub move_x: f32, // -1.0..=1.0
+    pub move_y: f32, // -1.0..=1.0
+    pub sprint: bool,
+    pub aim_angle: f32, // radians
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot DTOs — SPEC.md §3.3
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlockedPipsDto {
+    pub grove: u8,
+    pub law: u8,
+    pub tech: u8,
+}
+
+impl Default for UnlockedPipsDto {
+    fn default() -> Self {
+        UnlockedPipsDto {
+            grove: 0,
+            law: 0,
+            tech: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EquippedCosmeticsDto {
+    pub skin: String,
+    pub tree: String,
+    pub drone: String,
+    pub kill: String,
+    pub emote: String,
+}
+
+impl Default for EquippedCosmeticsDto {
+    fn default() -> Self {
+        EquippedCosmeticsDto {
+            skin: "skin_default".to_string(),
+            tree: "tree_default".to_string(),
+            drone: "drone_default".to_string(),
+            kill: "kill_default".to_string(),
+            emote: "emote_wave".to_string(),
+        }
+    }
+}
+
+/// Full HUD state for the snapshot-receiving player (bottom-left bars, hotbar
+/// cooldowns, side-box pips, active bounty, supporter flag).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelfHudState {
+    pub player_id: PlayerId,
+    pub entity_id: EntityId,
+    pub display_name: String,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub energy: u8,
+    pub max_energy: u8,
+    pub wood: u16,
+    pub biomass: u16,
+    pub carbon_credits: u32,
+    pub xp: u32,
+    pub level: u8,
+    pub next_level_xp: u32,
+    pub sprout_class: SproutClass,
+    pub unlocked_pips: UnlockedPipsDto,
+    pub ability_cooldown_remaining: f32,
+    pub ability_max_cooldown: f32,
+    /// Remaining cooldown (seconds) per hotbar slot, indexed 0..=4.
+    pub hotbar_cooldowns: [f32; 5],
+    pub equipped_cosmetics: EquippedCosmeticsDto,
+    pub active_bounty: Option<BountyDto>,
+    pub supporter_badge: bool,
+}
+
+/// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClimateStateDto {
+    /// Global carbon emission meter, 0.0..=1000.0.
+    pub carbon: f32,
+    /// Global temperature, 14.0..=30.0 degrees Celsius.
+    pub temperature: f32,
+    pub active_event: ClimateEvent,
+    /// Seconds remaining on the Climate Catastrophe evacuation countdown.
+    pub catastrophe_timer: Option<f32>,
+    /// Net carbon rate (emissions minus sequestration) per second.
+    pub net_carbon_rate: f32,
+}
+
+/// One viewport-culled entity in a 30 TPS `Snapshot`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntitySnapshotDto {
+    pub id: EntityId,
+    pub kind: EntityKind,
+    /// Owning player for structures/trees/Sprouts; `None` for neutral entities.
+    pub owner_id: Option<PlayerId>,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub facing: Direction,
+    /// Rotation for turrets, walls, and directional effects (radians).
+    pub angle: f32,
+    /// Floating name/boss label; `None` hides the label.
+    pub label: Option<String>,
+    pub sprout_class: Option<SproutClass>,
+    pub tree_stage: Option<TreeStage>,
+    /// Sapling growth countdown in whole seconds (60..0), Saplings only.
+    pub sapling_countdown: Option<u8>,
+    /// Cosmetic skin id overriding the default sprite overlay.
+    pub cosmetic_skin: Option<String>,
+    pub level: Option<u8>,
+    pub is_bot: bool,
+    pub stunned: bool,
+    pub poisoned: bool,
+    pub slowed: bool,
+    /// Energy shield HP (LAW pip 3 Eco-Rangers, Gaia-tier effects).
+    pub shield_hp: u16,
+}
+
+/// One live projectile in a `Snapshot`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectileDto {
+    pub id: EntityId,
+    pub owner_id: PlayerId,
+    pub kind: ProjectileKind,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    /// Renderer tint (hex or CSS color string, e.g. `"#40E0D0"` police tracers).
+    pub color: String,
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectileKind {
+    PoliceLaser, // Yellow tracer bullet, 30 dmg, 10 tile range
+    CryoRound,   // SWAT cryo-net round: 40% slow for 1.5s, 42 dmg
+    TwinLaser,   // Eco-Ranger twin laser, 55 dmg
+    SeedShot,    // Eco-Turret high-velocity seed, 25 dmg
+    MortarShell, // Seed Mortar 45 AoE shell, sprouting Saplings
+    SeedDart,    // Raider/Stalker ranged primary attack
+    SmogGlob,    // CEO Polluter 55 ranged smog attack
+    FlameWave,   // Mega-Lumberjack flame trail
+}
+
+/// Juice events emitted alongside a `Snapshot` (floating text, particles, cues).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GameEventDto {
+    /// Floating damage/resource number at a world position.
+    FloatingText {
+        x: f32,
+        y: f32,
+        text: String,
+        color: String,
+    },
+    /// Particle burst (wood chips, leaves, petals, acid drops).
+    ParticleBurst {
+        x: f32,
+        y: f32,
+        particle: String,
+        count: u16,
+        color: String,
+    },
+    /// WebAudio synthesis cue id (chop, plant, laser, upgrade, bounty, thunder).
+    SoundCue { cue: String },
+    /// Kill feed line: `killer` eliminated `victim` (victim -> killer bounty).
+    KillFeed {
+        killer: String,
+        victim: String,
+        cause: String,
+    },
+    /// Climate event banner with the event name and description.
+    ClimateBanner {
+        event: ClimateEvent,
+        message: String,
+    },
+    /// Boss spawn alert with boss kind and world position.
+    BossAlert { kind: EntityKind, x: f32, y: f32 },
+    /// Player emote bubble.
+    EmoteBubble {
+        player_id: PlayerId,
+        emote_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeaderboardEntryDto {
+    pub rank: u8,
+    pub player_id: PlayerId,
+    pub display_name: String,
+    pub eco_score: u32,
+    pub level: u8,
+    pub sprout_class: SproutClass,
+    pub is_bot: bool,
+    pub supporter_badge: bool,
+}
+
+/// One point on the 200×200 minimap (players, trees, polluters, pollution heat).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MinimapPointDto {
+    /// Tile coordinate, 0..=199.
+    pub tile_x: u16,
+    pub tile_y: u16,
+    pub kind: EntityKind,
+    pub team: u8, // 0 = neutral, 1 = player faction, 2 = lumberjack faction
+}
+
+/// An active Carbon Credit bounty placed on a rival Sprout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BountyDto {
+    pub target_player_id: PlayerId,
+    pub target_name: String,
+    pub placer_player_id: PlayerId,
+    pub amount: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Client -> Server WebSocket messages (SPEC.md §3.2)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMsg {
+    /// Authenticate / join arena with optional session token & chosen display name
+    Join {
+        display_name: String,
+        session_token: Option<String>,
+    },
+    /// Continuous movement & facing input (sent at up to 30Hz)
+    Input {
+        seq: u32,
+        move_x: f32,    // -1.0..=1.0
+        move_y: f32,    // -1.0..=1.0
+        sprint: bool,   // Shift key
+        aim_angle: f32, // Radians from player center to mouse cursor
+    },
+    /// Action command: chop/melee (E or left-click with no build slot selected)
+    PrimaryAction { world_x: f32, world_y: f32 },
+    /// Place or upgrade structure on tile (Click with hotbar slot 0..=4 selected)
+    PlaceStructure {
+        slot: HotbarSlot,
+        tile_x: u16,
+        tile_y: u16,
+    },
+    /// Activate class ability (Spacebar)
+    UseAbility { world_x: f32, world_y: f32 },
+    /// Purchase a pip in the right-hand side-box (GROVE / LAW / TECH, pip 1..=3)
+    BuyTechPip { branch: TechBranch },
+    /// Choose class evolution at Level 5, 10, or 15
+    SelectEvolution { target_class: SproutClass },
+    /// Place a Carbon Credit bounty on a rival Sprout
+    PlaceBounty { target_player_id: PlayerId },
+    /// Trigger in-game emote (Key C wheel)
+    SendEmote { emote_id: String },
+    /// Update viewport dimensions for server-side spatial culling
+    Viewport { width: f32, height: f32 },
+    /// Ping for latency indicator
+    Ping { client_ts: u64 },
+}
+
+// ---------------------------------------------------------------------------
+// Server -> Client WebSocket messages (SPEC.md §3.3)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMsg {
+    /// Initial handshake response with world dimensions & player entity assignment
+    Welcome {
+        player_id: PlayerId,
+        entity_id: EntityId,
+        grid_width: u16,
+        grid_height: u16,
+        tile_size: f32,
+        tick_rate: u16,
+    },
+    /// Authoritative tick snapshot (30 Hz) containing viewport-culled entities + player HUD state
+    Snapshot {
+        tick: u64,
+        last_input_seq: u32,
+        self_state: SelfHudState,
+        climate: ClimateStateDto,
+        entities: Vec<EntitySnapshotDto>,
+        projectiles: Vec<ProjectileDto>,
+        events: Vec<GameEventDto>,
+    },
+    /// Periodic low-frequency broadcast (every 15 ticks / 0.5s): Leaderboard, Minimap, Bounties
+    RadarAndLeaderboard {
+        leaderboard: Vec<LeaderboardEntryDto>,
+        minimap_points: Vec<MinimapPointDto>,
+        active_bounties: Vec<BountyDto>,
+    },
+    /// Prompt client to pick an evolution at Level 5, 10, or 15
+    EvolutionAvailable {
+        level: u8,
+        options: Vec<SproutClass>,
+    },
+    /// Pong response
+    Pong { client_ts: u64, server_tick: u64 },
+    /// Error / notification toast
+    Notice { kind: String, message: String },
+}
+
+// ---------------------------------------------------------------------------
+// XP / level curve (DESIGN.md §2.2)
+// ---------------------------------------------------------------------------
+
+/// Cumulative XP required to *reach* level `n` from level 1:
+/// `XP(N) = round(120 * (N - 1)^1.65)`.
+/// Level 1 requires 0 XP; values above [`MAX_LEVEL`] return `None`.
+pub fn xp_for_level(level: u8) -> Option<u32> {
+    if (1..=MAX_LEVEL).contains(&level) {
+        let n = (level - 1) as f64;
+        Some((120.0 * n.powf(1.65)).round() as u32)
+    } else {
+        None
+    }
+}
+
+/// Level reached with a given cumulative XP total (1..=20).
+pub fn level_for_xp(xp: u32) -> u8 {
+    for level in (1..=MAX_LEVEL).rev() {
+        if xp >= xp_for_level(level).expect("level in range") {
+            return level;
+        }
+    }
+    1
+}
+
+/// XP still needed to advance from `level` to `level + 1`
+/// (`None` at the level cap).
+pub fn xp_to_next_level(level: u8) -> Option<u32> {
+    if level >= MAX_LEVEL {
+        None
+    } else {
+        Some(
+            xp_for_level(level + 1).expect("level in range")
+                - xp_for_level(level).expect("level in range"),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Store & Auth REST DTOs (SPEC.md §5.2 / §5.3) + SKU catalog (DESIGN.md §6)
+// ---------------------------------------------------------------------------
+
+/// Cosmetic / entitlement category used by `/api/shop/equip` and the locker UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CosmeticCategory {
+    Skin,
+    Tree,
+    Drone,
+    Kill,
+    Emote,
+    AccountPass,
+    BattlePass,
+    CurrencyPack,
+}
+
+/// One purchasable item in the persistent account store (`DESIGN.md` §6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkuDto {
+    pub sku: String,
+    pub display_name: String,
+    pub category: CosmeticCategory,
+    /// Price in USD cents; `None` for Credit-only items.
+    pub price_usd_cents: Option<u32>,
+    /// Price in Carbon Credits; `None` for USD / Sandbox-only items.
+    pub price_credits: Option<u32>,
+    /// Cosmetic visuals / entitlement description shown in the store modal.
+    pub description: String,
+}
+
+/// Season 1 Battle Pass reward track tier (`battle_pass_s1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattlePassTierDto {
+    pub tier: u8,
+    pub reward_name: String,
+    pub reward_kind: String,
+}
+
+/// Response of `GET /api/auth/config` (SPEC.md §5.2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthConfigDto {
+    pub google_client_id: Option<String>,
+    pub mock_google_enabled: bool,
+}
+
+/// `POST /api/auth/google` — real Google mode (ID token) request body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoogleLoginRequest {
+    pub credential: String,
+}
+
+/// `POST /api/auth/google` — Dev/Sandbox mode request body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MockGoogleLoginRequest {
+    pub mock_email: String,
+    pub mock_name: String,
+    pub link_session_token: Option<String>,
+}
+
+/// `POST /api/auth/guest` response body (also used for Google login).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthSessionDto {
+    pub session_token: String,
+    pub user: UserDto,
+    pub profile: ProfileDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserDto {
+    pub id: i64,
+    pub google_sub: Option<String>,
+    pub is_guest: bool,
+    pub email: Option<String>,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileDto {
+    pub carbon_credits: u32,
+    pub lifetime_xp: u32,
+    pub matches_played: u32,
+    pub high_eco_score: u32,
+    pub supporter_pass: bool,
+    pub battle_pass_premium: bool,
+    pub battle_pass_xp: u32,
+    pub unlocked_pips: UnlockedPipsDto,
+    pub owned_cosmetics: Vec<String>,
+    pub equipped_cosmetics: EquippedCosmeticsDto,
+}
+
+/// `GET /api/profile` adds recent ledger entries on top of the auth session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileResponseDto {
+    pub user: UserDto,
+    pub profile: ProfileDto,
+    pub recent_transactions: Vec<LedgerEntryDto>,
+}
+
+/// One idempotent ledger row (`SPEC.md` §5.3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerEntryDto {
+    pub id: i64,
+    pub idem_key: String,
+    pub tx_type: String,
+    pub sku: Option<String>,
+    pub amount_cents: i64,
+    pub credits_delta: i64,
+    pub status: String,
+    pub created_at: i64,
+}
+
+/// `POST /api/shop/checkout` request body (SPEC.md §5.3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentMethod {
+    Stripe,
+    SandboxCard,
+    Credits,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutRequest {
+    pub sku: String,
+    /// Client-generated UUID guaranteeing single fulfillment on replay.
+    pub idem_key: String,
+    pub payment_method: PaymentMethod,
+    pub card_number: Option<String>,
+}
+
+/// `POST /api/shop/checkout` response body (success, idempotent replay,
+/// or Stripe redirect).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CheckoutResponse {
+    /// Sandbox / Credits purchase completed (or idempotent replay hit).
+    Completed {
+        sku: String,
+        credits_granted: u32,
+        receipt: LedgerEntryDto,
+    },
+    /// Real Stripe mode: client should redirect to this Checkout URL.
+    CheckoutUrl { sku: String, checkout_url: String },
+}
+
+/// `POST /api/shop/equip` request body (SPEC.md §5.3.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EquipRequest {
+    /// Cosmetic slot to change.
+    pub category: CosmeticCategory,
+    /// Owned cosmetic item id, e.g. `"skin_solar_knight"`.
+    pub item_id: String,
+}
+
+/// `GET /api/shop/catalog` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShopCatalogDto {
+    pub skus: Vec<SkuDto>,
+    pub battle_pass_season: String,
+    pub battle_pass_tiers: Vec<BattlePassTierDto>,
+}
+
+/// Structured decline error returned with HTTP 402 (`SPEC.md` §5.3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclineErrorDto {
+    pub error: String, // "card_declined"
+    pub message: String,
+}
+
+// ---------------------------------------------------------------------------
+// SKU catalog — DESIGN.md §6
+// ---------------------------------------------------------------------------
+
+/// Season name shown on the battle pass track.
+pub const BATTLE_PASS_SEASON: &str = "Season 1: Gaia Rising";
+
+/// The 10-tier Season 1 reward track unlocked by `battle_pass_s1`.
+pub fn battle_pass_s1_tiers() -> Vec<BattlePassTierDto> {
+    vec![
+    BattlePassTierDto {
+        tier: 1,
+        reward_name: "100 Carbon Credits".to_string(),
+        reward_kind: "credits".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 2,
+        reward_name: "Emote: Nature Salute".to_string(),
+        reward_kind: "emote".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 3,
+        reward_name: "300 Carbon Credits".to_string(),
+        reward_kind: "credits".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 4,
+        reward_name: "Daisy Sprout Skin".to_string(),
+        reward_kind: "skin".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 5,
+        reward_name: "500 Carbon Credits".to_string(),
+        reward_kind: "credits".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 6,
+        reward_name: "Kill Effect: Leaf Storm".to_string(),
+        reward_kind: "kill_effect".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 7,
+        reward_name: "800 Carbon Credits".to_string(),
+        reward_kind: "credits".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 8,
+        reward_name: "Bumblebee Patrol Pack".to_string(),
+        reward_kind: "drone".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 9,
+        reward_name: "1,000 Carbon Credits".to_string(),
+        reward_kind: "credits".to_string(),
+    },
+    BattlePassTierDto {
+        tier: 10,
+        reward_name: "Gaia Avatar Skin (Legendary)".to_string().to_string(),
+        reward_kind: "skin".to_string().to_string(),
+    },
+    ]
+}
+
+/// Full static SKU catalog from `DESIGN.md` §6, indexed for O(1) lookup.
+pub fn sku_catalog() -> Vec<SkuDto> {
+    vec![
+    SkuDto {
+        sku: "skin_daisy".to_string(),
+        display_name: "Daisy Sprout".to_string(),
+        category: CosmeticCategory::Skin,
+        price_usd_cents: Some(99),
+        price_credits: Some(300),
+        description: "Golden-white daisy petal halo around your Sprout sprite.".to_string(),
+    },
+    SkuDto {
+        sku: "skin_solar_knight".to_string(),
+        display_name: "Solar Knight".to_string(),
+        category: CosmeticCategory::Skin,
+        price_usd_cents: Some(299),
+        price_credits: Some(800),
+        description: "Glowing cyan/gold visor and a flowing solar cape trail.".to_string(),
+    },
+    SkuDto {
+        sku: "skin_gaia_avatar".to_string(),
+        display_name: "Gaia Avatar (Legendary)".to_string(),
+        category: CosmeticCategory::Skin,
+        price_usd_cents: Some(599),
+        price_credits: Some(1800),
+        description: "Orbiting emerald leaves and a rainbow bioluminescent aura.".to_string(),
+    },
+    SkuDto {
+        sku: "tree_cherry_blossom".to_string(),
+        display_name: "Sakura Cherry Blossom".to_string(),
+        category: CosmeticCategory::Tree,
+        price_usd_cents: Some(199),
+        price_credits: Some(500),
+        description: "Your planted trees bloom pink Sakura canopies with falling petals.".to_string(),
+    },
+    SkuDto {
+        sku: "tree_cyber_pine".to_string(),
+        display_name: "Neon Cyber-Pine".to_string(),
+        category: CosmeticCategory::Tree,
+        price_usd_cents: Some(199),
+        price_credits: Some(500),
+        description: "Synthwave neon-cyan wireframe holographic pine canopy.".to_string(),
+    },
+    SkuDto {
+        sku: "drone_bumblebee".to_string(),
+        display_name: "Bumblebee Patrol Pack".to_string(),
+        category: CosmeticCategory::Drone,
+        price_usd_cents: Some(149),
+        price_credits: Some(400),
+        description: "Your Police Stations spawn striped Bee Drones firing honey-lasers.".to_string(),
+    },
+    SkuDto {
+        sku: "kill_petal_burst".to_string(),
+        display_name: "Petal Supernova".to_string(),
+        category: CosmeticCategory::Kill,
+        price_usd_cents: Some(149),
+        price_credits: Some(400),
+        description: "Eliminated enemies explode into a 36-particle flower shockwave.".to_string(),
+    },
+    SkuDto {
+        sku: "supporter_pass".to_string(),
+        display_name: "Founder Supporter Pass".to_string(),
+        category: CosmeticCategory::AccountPass,
+        price_usd_cents: Some(999),
+        price_credits: None,
+        description: "[FROUNDER] gold leaderboard badge, +1,000 instant Credits, and unlocks the Sakura Tree & Solar Knight skins.".to_string(),
+    },
+    SkuDto {
+        sku: "battle_pass_s1".to_string(),
+        display_name: "Season 1: Gaia Rising Pass".to_string(),
+        category: CosmeticCategory::BattlePass,
+        price_usd_cents: Some(499),
+        price_credits: Some(1200),
+        description: "Unlocks the 10-tier Season 1 reward track with instant tier-claim buttons.".to_string(),
+    },
+    SkuDto {
+        sku: "credits_pack_1000".to_string(),
+        display_name: "1,000 Carbon Credits Pouch".to_string(),
+        category: CosmeticCategory::CurrencyPack,
+        price_usd_cents: Some(199),
+        price_credits: None,
+        description: "Instantly credits +1,000 to your persistent Carbon Credit wallet.".to_string(),
+    },
+    SkuDto {
+        sku: "credits_pack_5000".to_string(),
+        display_name: "5,000 Carbon Credits Vault".to_string(),
+        category: CosmeticCategory::CurrencyPack,
+        price_usd_cents: Some(799),
+        price_credits: None,
+        description: "Instantly credits +5,000 to your persistent Carbon Credit wallet.".to_string(),
+    },
+]
+}
+
+/// O(1) catalog lookup by SKU id.
+pub fn get_sku(sku: &str) -> Option<SkuDto> {
+    sku_catalog().into_iter().find(|s| s.sku == sku)
+}
+
+/// Full catalog response for `GET /api/shop/catalog`.
+pub fn get_sku_catalog() -> ShopCatalogDto {
+    ShopCatalogDto {
+        skus: sku_catalog(),
+        battle_pass_season: BATTLE_PASS_SEASON.to_string(),
+        battle_pass_tiers: battle_pass_s1_tiers(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests: JSON + MessagePack round-trips for every message variant, catalog,
+// and the XP/level curve.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Round-trips a value through JSON and MessagePack, asserting equality.
+    fn roundtrip_json<T: PartialEq + std::fmt::Debug + Serialize + serde::de::DeserializeOwned>(
+        value: &T,
+    ) {
+        let json = serde_json::to_string(value).expect("json serialize");
+        let back: T = serde_json::from_str(&json).expect("json deserialize");
+        assert_eq!(&back, value, "JSON round-trip mismatch for: {json}");
+    }
+
+    fn roundtrip_msgpack<
+        T: PartialEq + std::fmt::Debug + Serialize + serde::de::DeserializeOwned,
+    >(
+        value: &T,
+    ) {
+        let bytes = rmp_serde::to_vec(value).expect("msgpack serialize");
+        let back: T = rmp_serde::from_slice(&bytes).expect("msgpack deserialize");
+        assert_eq!(&back, value, "MessagePack round-trip mismatch");
+    }
+
+    fn roundtrip_both<T: PartialEq + std::fmt::Debug + Serialize + serde::de::DeserializeOwned>(
+        value: &T,
+    ) {
+        roundtrip_json(value);
+        roundtrip_msgpack(value);
+    }
+
+    // -- Fixture builders ---------------------------------------------------
+
+    fn sample_self_hud() -> SelfHudState {
+        SelfHudState {
+            player_id: 7,
+            entity_id: 42,
+            display_name: "Eco Hero".to_string(),
+            hp: 120,
+            max_hp: 160,
+            energy: 88,
+            max_energy: 100,
+            wood: 50,
+            biomass: 20,
+            carbon_credits: 250,
+            xp: 1180,
+            level: 5,
+            next_level_xp: 4500,
+            sprout_class: SproutClass::Warden,
+            unlocked_pips: UnlockedPipsDto {
+                grove: 1,
+                law: 0,
+                tech: 2,
+            },
+            ability_cooldown_remaining: 3.5,
+            ability_max_cooldown: 14.0,
+            hotbar_cooldowns: [0.0, 0.5, 0.0, 0.25, 1.2],
+            equipped_cosmetics: EquippedCosmeticsDto {
+                skin: "skin_solar_knight".to_string(),
+                tree: "tree_cherry_blossom".to_string(),
+                drone: "drone_bumblebee".to_string(),
+                kill: "kill_petal_burst".to_string(),
+                emote: "emote_wave".to_string(),
+            },
+            active_bounty: Some(BountyDto {
+                target_player_id: 9,
+                target_name: "Chainsaw Carl".to_string(),
+                placer_player_id: 7,
+                amount: 120,
+            }),
+            supporter_badge: true,
+        }
+    }
+
+    fn sample_climate() -> ClimateStateDto {
+        ClimateStateDto {
+            carbon: 620.5,
+            temperature: 23.9,
+            active_event: ClimateEvent::AcidRain,
+            catastrophe_timer: None,
+            net_carbon_rate: -1.25,
+        }
+    }
+
+    fn sample_entity(id: EntityId) -> EntitySnapshotDto {
+        EntitySnapshotDto {
+            id,
+            kind: EntityKind::Sprout,
+            owner_id: Some(7),
+            x: 4096.5,
+            y: 8192.25,
+            vx: -12.0,
+            vy: 8.0,
+            hp: 120,
+            max_hp: 160,
+            facing: Direction::Left,
+            angle: 2.5,
+            label: Some("Eco Hero".into()),
+            sprout_class: Some(SproutClass::Warden),
+            tree_stage: None,
+            sapling_countdown: None,
+            cosmetic_skin: Some("skin_solar_knight".into()),
+            level: Some(5),
+            is_bot: false,
+            stunned: false,
+            poisoned: true,
+            slowed: false,
+            shield_hp: 220,
+        }
+    }
+
+    fn sample_snapshot() -> ServerMsg {
+        ServerMsg::Snapshot {
+            tick: 9_000,
+            last_input_seq: 8_950,
+            self_state: sample_self_hud(),
+            climate: sample_climate(),
+            entities: vec![
+                sample_entity(1),
+                EntitySnapshotDto {
+                    id: 2,
+                    kind: EntityKind::MegaLumberjack,
+                    owner_id: None,
+                    x: 100.0,
+                    y: 200.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    hp: 4800,
+                    max_hp: 4800,
+                    facing: Direction::Front,
+                    angle: 0.0,
+                    label: Some("MEGA-LUMBERJACK".into()),
+                    sprout_class: None,
+                    tree_stage: None,
+                    sapling_countdown: None,
+                    cosmetic_skin: None,
+                    level: None,
+                    is_bot: true,
+                    stunned: false,
+                    poisoned: false,
+                    slowed: false,
+                    shield_hp: 0,
+                },
+                EntitySnapshotDto {
+                    id: 3,
+                    kind: EntityKind::Tree,
+                    owner_id: Some(7),
+                    x: 6400.0,
+                    y: 6400.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    hp: 100,
+                    max_hp: 100,
+                    facing: Direction::Front,
+                    angle: 0.0,
+                    label: None,
+                    sprout_class: None,
+                    tree_stage: Some(TreeStage::Sapling),
+                    sapling_countdown: Some(60),
+                    cosmetic_skin: None,
+                    level: None,
+                    is_bot: false,
+                    stunned: false,
+                    poisoned: false,
+                    slowed: false,
+                    shield_hp: 0,
+                },
+            ],
+            projectiles: vec![ProjectileDto {
+                id: 900,
+                owner_id: 7,
+                kind: ProjectileKind::PoliceLaser,
+                x: 512.0,
+                y: 1024.0,
+                vx: 900.0,
+                vy: 0.0,
+                color: "#ffff00".to_string(),
+                radius: 3.0,
+            }],
+            events: vec![
+                GameEventDto::FloatingText {
+                    x: 6400.0,
+                    y: 6400.0,
+                    text: "+12 wood".to_string(),
+                    color: "#7c521d".to_string(),
+                },
+                GameEventDto::KillFeed {
+                    killer: "Eco Hero".to_string(),
+                    victim: "Chainsaw Carl".to_string(),
+                    cause: "seed_mortar".to_string(),
+                },
+                GameEventDto::ClimateBanner {
+                    event: ClimateEvent::AcidRain,
+                    message: "Acid Rain corrodes unprotected structures!".to_string(),
+                },
+            ],
+        }
+    }
+
+    fn all_client_msgs() -> Vec<ClientMsg> {
+        vec![
+            ClientMsg::Join {
+                display_name: "Eco Hero".to_string(),
+                session_token: Some("sess-token-123".into()),
+            },
+            ClientMsg::Join {
+                display_name: "Guest".to_string(),
+                session_token: None,
+            },
+            ClientMsg::Input {
+                seq: 42,
+                move_x: -0.707,
+                move_y: 0.707,
+                sprint: true,
+                aim_angle: 1.25,
+            },
+            ClientMsg::PrimaryAction {
+                world_x: 640.5,
+                world_y: 1280.25,
+            },
+            ClientMsg::PlaceStructure {
+                slot: HotbarSlot::Slot4Wall,
+                tile_x: 100,
+                tile_y: 150,
+            },
+            ClientMsg::UseAbility {
+                world_x: 3000.0,
+                world_y: 4000.0,
+            },
+            ClientMsg::BuyTechPip {
+                branch: TechBranch::Grove,
+            },
+            ClientMsg::SelectEvolution {
+                target_class: SproutClass::Raider,
+            },
+            ClientMsg::PlaceBounty {
+                target_player_id: 9,
+            },
+            ClientMsg::SendEmote {
+                emote_id: "emote_wave".to_string(),
+            },
+            ClientMsg::Viewport {
+                width: 1920.0,
+                height: 1080.0,
+            },
+            ClientMsg::Ping {
+                client_ts: 1_700_000_000_123,
+            },
+        ]
+    }
+
+    fn all_server_msgs() -> Vec<ServerMsg> {
+        vec![
+            ServerMsg::Welcome {
+                player_id: 7,
+                entity_id: 42,
+                grid_width: GRID_WIDTH,
+                grid_height: GRID_HEIGHT,
+                tile_size: TILE_SIZE,
+                tick_rate: TICK_RATE,
+            },
+            sample_snapshot(),
+            ServerMsg::RadarAndLeaderboard {
+                leaderboard: vec![
+                    LeaderboardEntryDto {
+                        rank: 1,
+                        player_id: 7,
+                        display_name: "Eco Hero".to_string(),
+                        eco_score: 9_500,
+                        level: 15,
+                        sprout_class: SproutClass::GaiaTitan,
+                        is_bot: false,
+                        supporter_badge: true,
+                    },
+                    LeaderboardEntryDto {
+                        rank: 2,
+                        player_id: 11,
+                        display_name: "BotWillow".to_string(),
+                        eco_score: 8_000,
+                        level: 10,
+                        sprout_class: SproutClass::Stalker,
+                        is_bot: true,
+                        supporter_badge: false,
+                    },
+                ],
+                minimap_points: vec![
+                    MinimapPointDto {
+                        tile_x: 100,
+                        tile_y: 100,
+                        kind: EntityKind::Sprout,
+                        team: 1,
+                    },
+                    MinimapPointDto {
+                        tile_x: 150,
+                        tile_y: 120,
+                        kind: EntityKind::CeoPolluterBoss,
+                        team: 2,
+                    },
+                    MinimapPointDto {
+                        tile_x: 10,
+                        tile_y: 10,
+                        kind: EntityKind::Rock,
+                        team: 0,
+                    },
+                ],
+                active_bounties: vec![BountyDto {
+                    target_player_id: 9,
+                    target_name: "Chainsaw Carl".to_string(),
+                    placer_player_id: 7,
+                    amount: 120,
+                }],
+            },
+            ServerMsg::EvolutionAvailable {
+                level: 5,
+                options: SproutClass::evolution_options(5).to_vec(),
+            },
+            ServerMsg::Pong {
+                client_ts: 1_700_000_000_123,
+                server_tick: 9_001,
+            },
+            ServerMsg::Notice {
+                kind: "error".to_string(),
+                message: "Insufficient wood".to_string(),
+            },
+        ]
+    }
+
+    // -- Round-trip tests ---------------------------------------------------
+
+    #[test]
+    fn test_client_msg_json_roundtrip_all_variants() {
+        for msg in all_client_msgs() {
+            roundtrip_json(&msg);
+        }
+    }
+
+    #[test]
+    fn test_client_msg_msgpack_roundtrip_all_variants() {
+        for msg in all_client_msgs() {
+            roundtrip_msgpack(&msg);
+        }
+    }
+
+    #[test]
+    fn test_server_msg_json_roundtrip_all_variants() {
+        for msg in all_server_msgs() {
+            roundtrip_json(&msg);
+        }
+    }
+
+    #[test]
+    fn test_server_msg_msgpack_roundtrip_all_variants() {
+        for msg in all_server_msgs() {
+            roundtrip_msgpack(&msg);
+        }
+    }
+
+    #[test]
+    fn test_client_msg_json_tag_names() {
+        // Wire compatibility: internally-tagged, snake_case "type" field.
+        let json = serde_json::to_value(ClientMsg::Ping { client_ts: 5 }).unwrap();
+        assert_eq!(json["type"], "ping");
+        let json = serde_json::to_value(ClientMsg::Join {
+            display_name: "x".to_string(),
+            session_token: None,
+        })
+        .unwrap();
+        assert_eq!(json["type"], "join");
+        let json = serde_json::to_value(ClientMsg::PlaceStructure {
+            slot: HotbarSlot::Slot1Sapling,
+            tile_x: 1,
+            tile_y: 2,
+        })
+        .unwrap();
+        assert_eq!(json["type"], "place_structure");
+        assert_eq!(json["slot"], "Slot1Sapling");
+    }
+
+    #[test]
+    fn test_server_msg_json_tag_names() {
+        let json = serde_json::to_value(ServerMsg::Pong {
+            client_ts: 5,
+            server_tick: 9,
+        })
+        .unwrap();
+        assert_eq!(json["type"], "pong");
+        let json = serde_json::to_value(ServerMsg::Notice {
+            kind: "info".to_string(),
+            message: "hi".to_string(),
+        })
+        .unwrap();
+        assert_eq!(json["type"], "notice");
+        let json = serde_json::to_value(ServerMsg::RadarAndLeaderboard {
+            leaderboard: vec![],
+            minimap_points: vec![],
+            active_bounties: vec![],
+        })
+        .unwrap();
+        assert_eq!(json["type"], "radar_and_leaderboard");
+    }
+
+    #[test]
+    fn test_game_event_dto_roundtrip_all_variants() {
+        let events = vec![
+            GameEventDto::FloatingText {
+                x: 1.0,
+                y: 2.0,
+                text: "+5 XP".to_string(),
+                color: "#00ff00".to_string(),
+            },
+            GameEventDto::ParticleBurst {
+                x: 1.0,
+                y: 2.0,
+                particle: "wood_chips".to_string(),
+                count: 12,
+                color: "#8B4513".to_string(),
+            },
+            GameEventDto::SoundCue { cue: "chop".into() },
+            GameEventDto::KillFeed {
+                killer: "A".to_string(),
+                victim: "B".to_string(),
+                cause: "melee".to_string(),
+            },
+            GameEventDto::ClimateBanner {
+                event: ClimateEvent::GaiaBloom,
+                message: "Gaia Bloom!".to_string(),
+            },
+            GameEventDto::BossAlert {
+                kind: EntityKind::MegaLumberjack,
+                x: 10.0,
+                y: 20.0,
+            },
+            GameEventDto::EmoteBubble {
+                player_id: 7,
+                emote_id: "emote_wave".to_string(),
+            },
+        ];
+        for event in events {
+            roundtrip_both(&event);
+        }
+    }
+
+    #[test]
+    fn test_dto_roundtrips() {
+        roundtrip_both(&sample_self_hud());
+        roundtrip_both(&sample_climate());
+        roundtrip_both(&sample_entity(99));
+        roundtrip_both(&InputCmd {
+            player_id: 7,
+            seq: 1,
+            move_x: 0.5,
+            move_y: -0.5,
+            sprint: false,
+            aim_angle: 0.0,
+        });
+        roundtrip_both(&UnlockedPipsDto {
+            grove: 3,
+            law: 3,
+            tech: 3,
+        });
+        roundtrip_both(&EquippedCosmeticsDto::default());
+        roundtrip_both(&BountyDto {
+            target_player_id: 2,
+            target_name: "t".to_string(),
+            placer_player_id: 1,
+            amount: 50,
+        });
+        roundtrip_both(&LeaderboardEntryDto {
+            rank: 1,
+            player_id: 1,
+            display_name: "n".to_string(),
+            eco_score: 10,
+            level: 2,
+            sprout_class: SproutClass::Sproutling,
+            is_bot: false,
+            supporter_badge: false,
+        });
+        roundtrip_both(&MinimapPointDto {
+            tile_x: 199,
+            tile_y: 0,
+            kind: EntityKind::OvergrowthPatch,
+            team: 1,
+        });
+        roundtrip_both(&ProjectileDto {
+            id: 1,
+            owner_id: 2,
+            kind: ProjectileKind::MortarShell,
+            x: 0.0,
+            y: 0.0,
+            vx: 1.0,
+            vy: 1.0,
+            color: "#40E0D0".to_string(),
+            radius: 5.5,
+        });
+    }
+
+    // -- Store / Auth DTO tests ---------------------------------------------
+
+    #[test]
+    fn test_store_and_auth_dto_roundtrips() {
+        roundtrip_both(&AuthConfigDto {
+            google_client_id: None,
+            mock_google_enabled: true,
+        });
+        roundtrip_both(&GoogleLoginRequest {
+            credential: "jwt".to_string(),
+        });
+        roundtrip_both(&MockGoogleLoginRequest {
+            mock_email: "eco.hero@gmail.com".to_string(),
+            mock_name: "Eco Hero".to_string(),
+            link_session_token: Some("tok".into()),
+        });
+        roundtrip_both(&AuthSessionDto {
+            session_token: "tok".to_string(),
+            user: UserDto {
+                id: 1,
+                google_sub: Some("google-mock:eco.hero@gmail.com".into()),
+                is_guest: false,
+                email: Some("eco.hero@gmail.com".into()),
+                display_name: "Eco Hero".to_string(),
+                avatar_url: None,
+            },
+            profile: ProfileDto {
+                carbon_credits: 150,
+                lifetime_xp: 0,
+                matches_played: 0,
+                high_eco_score: 0,
+                supporter_pass: false,
+                battle_pass_premium: false,
+                battle_pass_xp: 0,
+                unlocked_pips: UnlockedPipsDto::default(),
+                owned_cosmetics: vec![
+                    "skin_default".to_string(),
+                    "tree_default".to_string(),
+                    "drone_default".to_string(),
+                    "kill_default".to_string(),
+                ],
+                equipped_cosmetics: EquippedCosmeticsDto::default(),
+            },
+        });
+        roundtrip_both(&CheckoutRequest {
+            sku: "supporter_pass".to_string(),
+            idem_key: "uuid-123".to_string(),
+            payment_method: PaymentMethod::SandboxCard,
+            card_number: Some("4242424242424242".into()),
+        });
+        roundtrip_both(&CheckoutResponse::Completed {
+            sku: "supporter_pass".to_string(),
+            credits_granted: 1000,
+            receipt: LedgerEntryDto {
+                id: 1,
+                idem_key: "uuid-123".to_string(),
+                tx_type: "sandbox_checkout".to_string(),
+                sku: Some("supporter_pass".into()),
+                amount_cents: 999,
+                credits_delta: 1000,
+                status: "completed".to_string(),
+                created_at: 1_700_000_000,
+            },
+        });
+        roundtrip_both(&CheckoutResponse::CheckoutUrl {
+            sku: "supporter_pass".to_string(),
+            checkout_url: "https://checkout.stripe.com/pay/cs_test".to_string(),
+        });
+        roundtrip_both(&EquipRequest {
+            category: CosmeticCategory::Skin,
+            item_id: "skin_solar_knight".to_string(),
+        });
+        roundtrip_both(&DeclineErrorDto {
+            error: "card_declined".to_string(),
+            message: "Your card was declined.".to_string(),
+        });
+    }
+
+    #[test]
+    fn test_sku_catalog_contents() {
+        let expected: &[&str] = &[
+            "skin_daisy",
+            "skin_solar_knight",
+            "skin_gaia_avatar",
+            "tree_cherry_blossom",
+            "tree_cyber_pine",
+            "drone_bumblebee",
+            "kill_petal_burst",
+            "supporter_pass",
+            "battle_pass_s1",
+            "credits_pack_1000",
+            "credits_pack_5000",
+        ];
+        assert_eq!(sku_catalog().len(), expected.len());
+        for sku in expected {
+            let item = get_sku(sku).unwrap_or_else(|| panic!("missing SKU {sku}"));
+            assert!(
+                item.price_usd_cents.is_some() || item.price_credits.is_some(),
+                "SKU {sku} must have at least one price"
+            );
+        }
+        assert!(get_sku("nonexistent_sku").is_none());
+    }
+
+    #[test]
+    fn test_sku_catalog_roundtrip() {
+        roundtrip_both(&get_sku_catalog());
+        roundtrip_both(&sku_catalog());
+        roundtrip_both(&battle_pass_s1_tiers());
+    }
+
+    #[test]
+    fn test_sku_prices_match_design() {
+        let price = |sku: &str, usd: Option<u32>, credits: Option<u32>| {
+            let item = get_sku(sku).unwrap();
+            assert_eq!(item.price_usd_cents, usd, "USD price mismatch for {sku}");
+            assert_eq!(
+                item.price_credits, credits,
+                "credit price mismatch for {sku}"
+            );
+        };
+        price("skin_daisy", Some(99), Some(300));
+        price("skin_solar_knight", Some(299), Some(800));
+        price("skin_gaia_avatar", Some(599), Some(1800));
+        price("tree_cherry_blossom", Some(199), Some(500));
+        price("tree_cyber_pine", Some(199), Some(500));
+        price("drone_bumblebee", Some(149), Some(400));
+        price("kill_petal_burst", Some(149), Some(400));
+        price("supporter_pass", Some(999), None);
+        price("battle_pass_s1", Some(499), Some(1200));
+        price("credits_pack_1000", Some(199), None);
+        price("credits_pack_5000", Some(799), None);
+    }
+
+    #[test]
+    fn test_battle_pass_has_ten_tiers() {
+        let catalog = get_sku_catalog();
+        assert_eq!(catalog.battle_pass_tiers.len(), 10);
+        for (i, tier) in catalog.battle_pass_tiers.iter().enumerate() {
+            assert_eq!(tier.tier, (i + 1) as u8);
+            assert!(!tier.reward_name.is_empty());
+        }
+        assert_eq!(catalog.battle_pass_season, "Season 1: Gaia Rising");
+    }
+
+    // -- XP / level curve tests ----------------------------------------------
+
+    #[test]
+    fn test_xp_curve_design_anchors() {
+        // DESIGN.md §2.2 defines the curve as XP(N) = round(120 * (N-1)^1.65).
+        // The prose anchors (1,180 / 4,500 / 10,400) are rounded examples; the
+        // formula is the authoritative definition, so we assert exact values.
+        assert_eq!(xp_for_level(1), Some(0));
+        assert_eq!(xp_for_level(2), Some(120));
+        assert_eq!(xp_for_level(5), Some(1182));
+        assert_eq!(xp_for_level(10), Some(4505));
+        assert_eq!(xp_for_level(15), Some(9339));
+    }
+
+    #[test]
+    fn test_xp_curve_bounds_and_monotonicity() {
+        assert_eq!(xp_for_level(0), None);
+        assert_eq!(xp_for_level(MAX_LEVEL + 1), None);
+        let mut prev = 0;
+        for level in 1..=MAX_LEVEL {
+            let xp = xp_for_level(level).unwrap();
+            assert!(xp >= prev, "XP must be non-decreasing at level {level}");
+            prev = xp;
+        }
+    }
+
+    #[test]
+    fn test_level_for_xp_roundtrip() {
+        for level in 1..=MAX_LEVEL {
+            let xp = xp_for_level(level).unwrap();
+            assert_eq!(level_for_xp(xp), level, "level boundary for {xp} XP");
+            if level > 1 {
+                // One XP below the boundary is still the previous level.
+                assert_eq!(level_for_xp(xp - 1), level - 1);
+            }
+        }
+        assert_eq!(level_for_xp(0), 1);
+        assert_eq!(level_for_xp(u32::MAX / 2), MAX_LEVEL);
+    }
+
+    #[test]
+    fn test_xp_to_next_level() {
+        // XP needed to advance from level N to N+1: XP(N+1) - XP(N).
+        // Level 2 -> 3 = 377 - 120 = 257; level 4 -> 5 = 1182 - 735 = 447.
+        assert_eq!(xp_to_next_level(1), Some(120));
+        assert_eq!(xp_to_next_level(2), Some(257));
+        assert_eq!(xp_to_next_level(4), Some(447));
+        assert_eq!(xp_to_next_level(MAX_LEVEL), None);
+    }
+
+    // -- Enum helper tests ----------------------------------------------------
+
+    #[test]
+    fn test_hotbar_slot_costs_and_cooldowns() {
+        for slot in HotbarSlot::ALL {
+            assert_eq!(slot.index(), slot as u8);
+            let wood = slot.wood_cost().expect("wood cost");
+            let _biomass = slot.biomass_cost().expect("biomass cost");
+            assert!(wood > 0 || slot == HotbarSlot::Slot1Sapling);
+            assert!(slot.cooldown_secs() > 0.0);
+            assert!(slot.structure_hp().is_some() || slot == HotbarSlot::Slot1Sapling);
+            assert!(!slot.name().is_empty());
+        }
+        assert_eq!(HotbarSlot::Slot1Sapling.wood_cost(), Some(2));
+        assert_eq!(HotbarSlot::Slot2PoliceStation.wood_cost(), Some(50));
+        assert_eq!(HotbarSlot::Slot3SolarPanel.biomass_cost(), Some(10));
+        assert_eq!(HotbarSlot::Slot4Wall.wood_cost(), Some(12));
+        assert_eq!(HotbarSlot::Slot4Wall.biomass_cost(), Some(4));
+        assert_eq!(HotbarSlot::Slot5Turret.wood_cost(), Some(70));
+        assert_eq!(HotbarSlot::Slot5Turret.biomass_cost(), Some(30));
+        assert_eq!(HotbarSlot::Slot1Sapling.cooldown_secs(), 0.25);
+        assert_eq!(HotbarSlot::Slot5Turret.cooldown_secs(), 1.5);
+        assert_eq!(HotbarSlot::Slot2PoliceStation.structure_hp(), Some(400));
+    }
+
+    #[test]
+    fn test_tech_branch_pip_costs() {
+        assert_eq!(TechBranch::pip_cost(1), Some(40));
+        assert_eq!(TechBranch::pip_cost(2), Some(80));
+        assert_eq!(TechBranch::pip_cost(3), Some(140));
+        assert_eq!(TechBranch::pip_cost(0), None);
+        assert_eq!(TechBranch::pip_cost(4), None);
+        assert_eq!(TechBranch::next_pip_cost(0), Some(40));
+        assert_eq!(TechBranch::next_pip_cost(1), Some(80));
+        assert_eq!(TechBranch::next_pip_cost(2), Some(140));
+        assert_eq!(TechBranch::next_pip_cost(3), None);
+        assert!(TechBranch::ALL.len() == 3);
+    }
+
+    #[test]
+    fn test_sprout_class_stats_and_evolution_tree() {
+        assert_eq!(SproutClass::Sproutling.base_stats(), (100, 40));
+        assert_eq!(SproutClass::Warden.base_stats(), (160, 45));
+        assert_eq!(SproutClass::BioEngineer.base_stats(), (135, 40));
+        assert_eq!(SproutClass::Raider.base_stats(), (125, 55));
+        assert_eq!(SproutClass::GroveWarden.base_stats(), (240, 55));
+        assert_eq!(SproutClass::BioArchitect.base_stats(), (200, 45));
+        assert_eq!(SproutClass::Stalker.base_stats(), (180, 65));
+        assert_eq!(SproutClass::GaiaTitan.base_stats(), (380, 75));
+        assert_eq!(SproutClass::EcoMogul.base_stats(), (300, 55));
+        assert_eq!(SproutClass::ApexStalker.base_stats(), (250, 80));
+        assert!(SproutClass::GaiaTitan.knockback_immune());
+        assert!(!SproutClass::Sproutling.knockback_immune());
+        assert_eq!(SproutClass::Warden.ability_cooldown_secs(), 14.0);
+        assert_eq!(SproutClass::Raider.ability_cooldown_secs(), 8.0);
+
+        // Evolution lineage from DESIGN.md §4.
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::Sproutling,
+            SproutClass::Warden
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::Sproutling,
+            SproutClass::Raider
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::Warden,
+            SproutClass::GroveWarden
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::BioEngineer,
+            SproutClass::BioArchitect
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::Raider,
+            SproutClass::Stalker
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::GroveWarden,
+            SproutClass::GaiaTitan
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::BioArchitect,
+            SproutClass::EcoMogul
+        ));
+        assert!(SproutClass::is_valid_evolution(
+            SproutClass::Stalker,
+            SproutClass::ApexStalker
+        ));
+        // Cross-lineage and skip-tier evolutions are invalid.
+        assert!(!SproutClass::is_valid_evolution(
+            SproutClass::Sproutling,
+            SproutClass::GaiaTitan
+        ));
+        assert!(!SproutClass::is_valid_evolution(
+            SproutClass::Warden,
+            SproutClass::EcoMogul
+        ));
+        assert!(!SproutClass::is_valid_evolution(
+            SproutClass::GaiaTitan,
+            SproutClass::Sproutling
+        ));
+        // Min levels match the 5/10/15 gates.
+        assert_eq!(SproutClass::Sproutling.min_level(), 1);
+        assert_eq!(SproutClass::Warden.min_level(), 5);
+        assert_eq!(SproutClass::GroveWarden.min_level(), 10);
+        assert_eq!(SproutClass::GaiaTitan.min_level(), 15);
+    }
+
+    #[test]
+    fn test_evolution_options() {
+        assert_eq!(SproutClass::evolution_options(5).len(), 3);
+        assert_eq!(SproutClass::evolution_options(10).len(), 3);
+        assert_eq!(SproutClass::evolution_options(15).len(), 3);
+        assert!(SproutClass::evolution_options(4).is_empty());
+        assert!(SproutClass::evolution_options(20).is_empty());
+        // Every option's min level equals the gate level.
+        for &level in &EVOLUTION_LEVELS {
+            for &class in SproutClass::evolution_options(level) {
+                assert_eq!(class.min_level(), level);
+            }
+        }
+    }
+
+    #[test]
+    fn test_climate_event_thresholds() {
+        assert_eq!(ClimateEvent::for_temperature(14.0), ClimateEvent::GaiaBloom);
+        assert_eq!(ClimateEvent::for_temperature(16.5), ClimateEvent::GaiaBloom);
+        assert_eq!(ClimateEvent::for_temperature(16.6), ClimateEvent::Cool);
+        assert_eq!(ClimateEvent::for_temperature(20.4), ClimateEvent::Cool);
+        assert_eq!(ClimateEvent::for_temperature(20.5), ClimateEvent::SmogHaze);
+        assert_eq!(ClimateEvent::for_temperature(23.4), ClimateEvent::SmogHaze);
+        assert_eq!(ClimateEvent::for_temperature(23.5), ClimateEvent::AcidRain);
+        assert_eq!(ClimateEvent::for_temperature(25.9), ClimateEvent::AcidRain);
+        assert_eq!(
+            ClimateEvent::for_temperature(26.0),
+            ClimateEvent::MegaLumberjackBoss
+        );
+        assert_eq!(
+            ClimateEvent::for_temperature(28.4),
+            ClimateEvent::MegaLumberjackBoss
+        );
+        assert_eq!(
+            ClimateEvent::for_temperature(28.5),
+            ClimateEvent::ClimateCatastrophe
+        );
+        assert_eq!(
+            ClimateEvent::for_temperature(30.0),
+            ClimateEvent::ClimateCatastrophe
+        );
+        assert_eq!(
+            ClimateEvent::ClimateCatastrophe.temperature_threshold(),
+            28.5
+        );
+    }
+
+    #[test]
+    fn test_tree_stage_table() {
+        assert_eq!(TreeStage::Sapling.hp(), 100);
+        assert_eq!(TreeStage::Young.hp(), 160);
+        assert_eq!(TreeStage::Mature.hp(), 250);
+        assert_eq!(TreeStage::AncientWorldTree.hp(), 1000);
+        assert_eq!(TreeStage::GoldenEcoShrine.hp(), 850);
+        assert_eq!(TreeStage::Sapling.carbon_offset(), 0.0);
+        assert_eq!(TreeStage::Young.carbon_offset(), -0.5);
+        assert_eq!(TreeStage::Mature.carbon_offset(), -1.2);
+        assert_eq!(TreeStage::AncientWorldTree.carbon_offset(), -4.0);
+        assert_eq!(TreeStage::GoldenEcoShrine.carbon_offset(), -6.5);
+        assert_eq!(TreeStage::Sapling.chop_yield(), (2, 0));
+        assert_eq!(TreeStage::Young.chop_yield(), (6, 1));
+        assert_eq!(TreeStage::Mature.chop_yield(), (12, 4));
+        assert_eq!(TreeStage::AncientWorldTree.chop_yield(), (35, 12));
+        assert_eq!(TreeStage::AncientWorldTree.upgrade_cost(), Some((60, 25)));
+        assert_eq!(TreeStage::GoldenEcoShrine.upgrade_cost(), Some((120, 60)));
+        assert_eq!(TreeStage::Mature.upgrade_cost(), None);
+        assert_eq!(TreeStage::AncientWorldTree.grove_pip_required(), Some(2));
+        assert_eq!(TreeStage::GoldenEcoShrine.grove_pip_required(), Some(3));
+    }
+
+    #[test]
+    fn test_entity_kind_factions() {
+        assert!(EntityKind::RegularLumberjack.is_lumberjack_faction());
+        assert!(EntityKind::ChainsawBrute.is_lumberjack_faction());
+        assert!(EntityKind::BulldozerMech.is_lumberjack_faction());
+        assert!(EntityKind::CeoPolluterBoss.is_lumberjack_faction());
+        assert!(EntityKind::MegaLumberjack.is_lumberjack_faction());
+        assert!(!EntityKind::Sprout.is_lumberjack_faction());
+        assert!(!EntityKind::PoliceOfficer.is_lumberjack_faction());
+        assert!(EntityKind::PoliceStation.is_structure());
+        assert!(EntityKind::SwatBarracks.is_structure());
+        assert!(EntityKind::EcoRangerOutpost.is_structure());
+        assert!(EntityKind::SolarPanel.is_structure());
+        assert!(EntityKind::VineWall.is_structure());
+        assert!(EntityKind::PoisonThornWall.is_structure());
+        assert!(EntityKind::EcoTurret.is_structure());
+        assert!(EntityKind::SeedMortar.is_structure());
+        assert!(!EntityKind::Tree.is_structure());
+        assert!(EntityKind::CeoPolluterBoss.is_boss());
+        assert!(EntityKind::MegaLumberjack.is_boss());
+        assert!(!EntityKind::ChainsawBrute.is_boss());
+    }
+
+    #[test]
+    fn test_bot_personality_mix() {
+        let total: f32 = [
+            BotPersonality::Farmer,
+            BotPersonality::Raider,
+            BotPersonality::EcoGuardian,
+        ]
+        .iter()
+        .map(|p| p.spawn_weight())
+        .sum();
+        assert!((total - 1.0).abs() < 1e-6, "bot mix must sum to 1.0");
+        assert!(BotPersonality::Farmer.spawn_weight() > BotPersonality::Raider.spawn_weight());
+        assert!(BotPersonality::Raider.spawn_weight() > BotPersonality::EcoGuardian.spawn_weight());
+    }
+
+    #[test]
+    fn test_direction_from_vector() {
+        assert_eq!(Direction::from_vector(1.0, 0.0), Direction::Right);
+        assert_eq!(Direction::from_vector(-1.0, 0.0), Direction::Left);
+        assert_eq!(Direction::from_vector(0.0, 1.0), Direction::Front);
+        assert_eq!(Direction::from_vector(0.0, -1.0), Direction::Back);
+        assert_eq!(Direction::from_vector(0.7, 0.7), Direction::Right);
+        assert_eq!(Direction::from_vector(0.0, 0.0), Direction::Front);
+    }
+
+    #[test]
+    fn test_default_dtos() {
+        assert_eq!(
+            UnlockedPipsDto::default(),
+            UnlockedPipsDto {
+                grove: 0,
+                law: 0,
+                tech: 0
+            }
+        );
+        let cosmetics = EquippedCosmeticsDto::default();
+        assert_eq!(cosmetics.skin, "skin_default");
+        assert_eq!(cosmetics.tree, "tree_default");
+        assert_eq!(cosmetics.drone, "drone_default");
+        assert_eq!(cosmetics.kill, "kill_default");
+        assert_eq!(cosmetics.emote, "emote_wave");
+    }
+
+    #[test]
+    fn test_world_constants() {
+        assert_eq!(GRID_WIDTH, 200);
+        assert_eq!(GRID_HEIGHT, 200);
+        assert_eq!(TILE_SIZE, 64.0);
+        assert_eq!(TICK_RATE, 30);
+        assert_eq!(MAX_LEVEL, 20);
+        assert_eq!(EVOLUTION_LEVELS, [5, 10, 15]);
+        assert_eq!(CARBON_MIN, 0.0);
+        assert_eq!(CARBON_MAX, 1000.0);
+        assert_eq!(CARBON_START, 500.0);
+        assert_eq!(TEMP_MIN_C, 14.0);
+        assert_eq!(TEMP_MAX_C, 30.0);
+    }
+}

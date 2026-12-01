@@ -1,0 +1,11 @@
+[package]
+name = "green-tech-protocol"
+description = "Shared serde wire protocol, DTOs, and SKU catalog for Green Tech 2: Eco-Wars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rmp-serde = { workspace = true }
