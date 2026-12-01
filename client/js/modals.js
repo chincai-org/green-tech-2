@@ -1,0 +1,255 @@
+// Account / Store / Cosmetics Locker / Battle Pass modal controller.
+// Talks to the server only through the injected NetClient (net.js).
+
+const EQUIP_SLOT_BY_CATEGORY = {
+  skin: "skin", tree: "tree", drone: "drone", kill: "kill", emote: "emote",
+};
+const el = (id) => document.getElementById(id);
+const uuid = () => (crypto.randomUUID && crypto.randomUUID())
+  || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+export class ModalController {
+  constructor(netClient, onProfileUpdated) {
+    this.net = netClient;
+    this.onProfileUpdated = onProfileUpdated;
+    this.authConfig = null;
+    this.modal = el("store-modal");
+    this._toastTimer = null;
+    this._wireTabs();
+    this._wireActions();
+    el("store-close")?.addEventListener("click", () => this.close());
+    this.modal?.addEventListener("click", (e) => { if (e.target === this.modal) this.close(); });
+  }
+
+  async init() {
+    this.authConfig = await this.net.getAuthConfig().catch(() => null);
+    await this.net.getCatalog().catch(() => null);
+    await this.net.ensureSession().catch(() => null);
+    this._applyGoogleMode();
+    this.renderAll();
+  }
+
+  _applyGoogleMode() {
+    const realGoogle = this.authConfig?.data?.google_client_id;
+    const btn = el("btn-google-signin");
+    if (btn) btn.textContent = realGoogle ? "🔵 Google Sign-In" : "🔵 One-Click Google Sign-In";
+    const fields = el("mock-login-fields");
+    if (fields) fields.style.display = realGoogle ? "none" : "flex";
+  }
+
+  renderAll() {
+    this.renderAccountBadge();
+    this.renderAccountTab();
+    this.renderStore();
+    this.renderLocker();
+    this.renderBattlePass();
+  }
+
+  _rerender() {
+    this.renderAll();
+    this.onProfileUpdated?.();
+  }
+
+  renderAccountBadge() {
+    const badge = el("account-badge");
+    if (!badge) return;
+    const user = this.net.user, profile = this.net.profile;
+    if (!user) { badge.textContent = "[GUEST] Sprout · 0 ⚗"; return; }
+    const tag = user.is_guest ? "[GUEST]"
+      : (profile?.supporter_pass ? "[👑 FOUNDER]" : "[GOOGLE]");
+    badge.textContent = `${tag} ${user.display_name} · ${profile?.carbon_credits ?? 0} ⚗`;
+  }
+
+  renderAccountTab() {
+    const info = el("account-info");
+    if (!info) return;
+    const user = this.net.user, profile = this.net.profile;
+    if (!user || !profile) {
+      info.innerHTML = "<em>Not signed in. Play as Guest to start instantly.</em>";
+      return;
+    }
+    const type = user.is_guest ? "🌱 Guest session" : "🔵 Google account";
+    info.innerHTML = `
+      <div><strong>${user.display_name}</strong> — ${type}</div>
+      <div>${user.email ? `📧 ${user.email}` : ""}</div>
+      <div>⚗ Carbon Credits: <strong>${profile.carbon_credits}</strong>
+        · XP (lifetime): ${profile.lifetime_xp}</div>
+      <div>Matches: ${profile.matches_played} · Best Eco Score: ${profile.high_eco_score}</div>
+      <div>${profile.supporter_pass ? "👑 Supporter Pass active" : ""}
+        ${profile.battle_pass_premium ? "· 🎖 Battle Pass premium" : ""}</div>`;
+    if (el("btn-guest-login")) {
+      el("btn-guest-login").style.display = user.is_guest ? "none" : "inline-block";
+    }
+  }
+
+  renderStore() {
+    const grid = el("sku-grid");
+    if (!grid) return;
+    const skus = this.net.catalog?.skus ?? [];
+    grid.innerHTML = "";
+    if (skus.length === 0) { grid.innerHTML = "<em>Catalog unavailable.</em>"; return; }
+    for (const sku of skus) {
+      const card = document.createElement("div");
+      card.className = "sku-card";
+      const usd = sku.price_usd_cents != null
+        ? `$${(sku.price_usd_cents / 100).toFixed(2)} (Sandbox Card)` : "";
+      const credits = sku.price_credits != null ? `${sku.price_credits} ⚗` : "";
+      card.innerHTML = `
+        <h4>${sku.display_name}</h4>
+        <div class="sku-desc">${sku.description}</div>
+        <div class="sku-price">${usd} ${credits}</div>`;
+      const buy = document.createElement("button");
+      buy.className = "btn-buy";
+      buy.textContent = sku.price_usd_cents != null ? "Buy (Sandbox Card)" : "Buy";
+      buy.addEventListener("click", () => this._checkoutSandbox(sku));
+      card.appendChild(buy);
+      if (sku.price_credits != null) {
+        const buyCredits = document.createElement("button");
+        buyCredits.className = "btn-buy btn-credits";
+        buyCredits.textContent = `Buy with ${sku.price_credits} ⚗`;
+        buyCredits.addEventListener("click", () => this._checkoutCredits(sku));
+        card.appendChild(buyCredits);
+      }
+      grid.appendChild(card);
+    }
+  }
+
+  renderLocker() {
+    const grid = el("locker-grid");
+    if (!grid) return;
+    const profile = this.net.profile;
+    const owned = new Set(profile?.owned_cosmetics ?? []);
+    const equipped = profile?.equipped_cosmetics ?? {};
+    const cosmetics = (this.net.catalog?.skus ?? [])
+      .filter((s) => EQUIP_SLOT_BY_CATEGORY[s.category]);
+    grid.innerHTML = "";
+    if (cosmetics.length === 0) {
+      grid.innerHTML = "<em>No cosmetics available — check the Store.</em>";
+      return;
+    }
+    for (const sku of cosmetics) {
+      const isOwned = owned.has(sku.sku);
+      const isEquipped = equipped[EQUIP_SLOT_BY_CATEGORY[sku.category]] === sku.sku;
+      const card = document.createElement("div");
+      card.className = "locker-card";
+      card.innerHTML = `<h4>${sku.display_name}</h4>
+        <div class="sku-desc">${sku.description}</div>`;
+      const btn = document.createElement("button");
+      btn.className = "btn-equip" + (isEquipped ? " equipped" : "");
+      btn.textContent = !isOwned ? "🔒 Locked (buy in Store)"
+        : isEquipped ? "✔ Equipped" : "Equip";
+      btn.disabled = !isOwned;
+      if (isOwned && !isEquipped) btn.addEventListener("click", () => this._equip(sku));
+      card.appendChild(btn);
+      grid.appendChild(card);
+    }
+  }
+
+  renderBattlePass() {
+    const header = el("battlepass-header");
+    const tiersEl = el("battlepass-tiers");
+    if (!header || !tiersEl) return;
+    const cat = this.net.catalog, profile = this.net.profile;
+    if (!cat) { header.textContent = "Battle Pass unavailable."; tiersEl.innerHTML = ""; return; }
+    header.textContent = `${cat.battle_pass_season} — XP ${profile?.battle_pass_xp ?? 0}`
+      + (profile?.battle_pass_premium ? " (Premium 🎖)" : "");
+    tiersEl.innerHTML = "";
+    for (const tier of cat.battle_pass_tiers ?? []) {
+      const div = document.createElement("div");
+      div.className = "bp-tier";
+      div.innerHTML = `<span class="tier-no">Tier ${tier.tier}</span>
+        <div>${tier.reward_name}</div>`;
+      const btn = document.createElement("button");
+      btn.className = "btn-claim";
+      btn.textContent = "Claim";
+      btn.addEventListener("click", async () => {
+        const res = await this.net.claimBattlePassTier(tier.tier).catch(() => null);
+        this._toast(res?.ok ? `Claimed Tier ${tier.tier}!` : "Tier locked or already claimed.");
+        await this.net.getProfile().catch(() => {});
+        this._rerender();
+      });
+      div.appendChild(btn);
+      tiersEl.appendChild(div);
+    }
+  }
+
+  _wireTabs() {
+    for (const btn of document.querySelectorAll(".tab-btn")) {
+      btn.addEventListener("click", () => {
+        for (const b of document.querySelectorAll(".tab-btn")) b.classList.toggle("active", b === btn);
+        for (const p of document.querySelectorAll(".tab-page")) {
+          p.classList.toggle("active", p.dataset.tab === btn.dataset.tab);
+        }
+      });
+    }
+  }
+
+  _wireActions() {
+    el("btn-google-signin")?.addEventListener("click", async () => {
+      const email = el("mock-email")?.value?.trim()
+        || `sprout${Math.floor(Math.random() * 9999)}@gmail.com`;
+      const name = el("mock-name")?.value?.trim() || "Eco Sprout";
+      const res = await this.net.loginGoogleMock(email, name).catch(() => null);
+      this._toast(res?.ok ? `Signed in as ${name} (Google).` : "Google sign-in failed.");
+      this._rerender();
+    });
+    el("btn-guest-login")?.addEventListener("click", async () => {
+      await this.net.loginGuest().catch(() => null);
+      this._rerender();
+    });
+    el("btn-logout")?.addEventListener("click", async () => {
+      await this.net.logout().catch(() => {});
+      this._rerender();
+    });
+  }
+
+  async _checkoutSandbox(sku) {
+    const card = el("sandbox-card")?.value ?? "4242424242424242";
+    const res = await this.net.checkout({
+      sku: sku.sku, idem_key: uuid(),
+      payment_method: "sandbox_card", card_number: card,
+    }).catch(() => null);
+    if (res?.ok) {
+      this._toast(`Purchased ${sku.display_name}! +${res.data?.credits_granted ?? 0} ⚗`);
+    } else {
+      this._toast(`Purchase failed: ${res?.data?.message ?? "Card declined (4000...0002)."}`);
+    }
+    await this.net.getProfile().catch(() => {});
+    this._rerender();
+  }
+
+  async _checkoutCredits(sku) {
+    const res = await this.net.checkout({
+      sku: sku.sku, idem_key: uuid(), payment_method: "credits",
+    }).catch(() => null);
+    this._toast(res?.ok
+      ? `Purchased ${sku.display_name} with credits!` : "Not enough Carbon Credits.");
+    await this.net.getProfile().catch(() => {});
+    this._rerender();
+  }
+
+  async _equip(sku) {
+    const res = await this.net.equipCosmetic(sku.category, sku.sku).catch(() => null);
+    this._toast(res?.ok ? `Equipped ${sku.display_name}.` : "Equip failed — do you own this item?");
+    this._rerender();
+  }
+
+  _toast(message) {
+    let toast = document.querySelector(".store-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.className = "store-toast";
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.display = "block";
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => { toast.style.display = "none"; }, 3500);
+  }
+
+  open() { this.renderAll(); this.modal.classList.remove("hidden"); }
+  close() { this.modal.classList.add("hidden"); }
+  toggle() { this.modal.classList.contains("hidden") ? this.open() : this.close(); }
+}
+
+export { EQUIP_SLOT_BY_CATEGORY };

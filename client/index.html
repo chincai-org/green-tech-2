@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <link rel="stylesheet" href="style.css" />
+        <title>Green Tech 2: Eco-Wars</title>
+    </head>
+    <body id="body">
+        <!-- Full-viewport game canvas (60 FPS renderer) -->
+        <canvas id="game-canvas"></canvas>
+
+        <!-- Top-left stat bars -->
+        <div class="bars">
+            <div
+                id="resources"
+                class="progress-bar stat-color"
+                data-number="50/999"
+                data-label="Wood 🪵 | Biomass 🌿 20 | ⚡ 150"
+            ></div>
+            <div
+                id="carbon-emmision"
+                class="carbon-progress-bar stat-color"
+                data-number="500/1000"
+                data-label="Carbon emission"
+            ></div>
+            <div
+                id="temp"
+                class="progress-bar stat-color"
+                data-number="22.0°C"
+                data-label="Temperate (Cool)"
+            ></div>
+        </div>
+
+        <!-- Bottom-left health / energy / XP bars -->
+        <div class="health-bars allign-to-bottom-left">
+            <div
+                id="health-bar"
+                class="health-bar health-color"
+                data-number="100/100"
+                data-label="Health"
+            ></div>
+            <div
+                id="energy-bar"
+                class="progress-bar stat-color"
+                data-number="100/100"
+                data-label="Energy 🔋"
+            ></div>
+            <div
+                id="xp-bar"
+                class="progress-bar stat-color"
+                data-number="Lv.1 (0/120 XP)"
+                data-label="Sproutling"
+            ></div>
+        </div>
+
+        <!-- Bottom-center 5-slot hotbar -->
+        <div class="inventory-container" id="inventory-container">
+            <div class="inventory-box" data-slot="0">
+                <img class="image-box" src="assets/img/tree.png" alt="Sapling" />
+                <span class="hotkey-badge">1·T</span>
+                <span class="cost-tag">2🪵</span>
+            </div>
+            <div class="inventory-box" data-slot="1">
+                <div class="image-box icon-box">
+                    <svg viewBox="0 0 64 64" aria-label="Police Station">
+                        <rect x="8" y="26" width="48" height="28" fill="#3a4a5a" stroke="#fff" stroke-width="2" />
+                        <rect x="24" y="14" width="16" height="14" fill="#2e3d4d" stroke="#fff" stroke-width="2" />
+                        <rect x="22" y="30" width="20" height="12" rx="3" fill="#40E0D0" />
+                        <circle cx="32" cy="20" r="4" fill="#ff4757" />
+                    </svg>
+                </div>
+                <span class="hotkey-badge">2·P</span>
+                <span class="cost-tag">50🪵</span>
+            </div>
+            <div class="inventory-box" data-slot="2">
+                <div class="image-box icon-box">
+                    <svg viewBox="0 0 64 64" aria-label="Solar Capacitor">
+                        <rect x="10" y="20" width="44" height="24" rx="3" fill="#1d4e6e" stroke="#f7d774" stroke-width="2" />
+                        <path d="M12 40 L32 24 L52 40" stroke="#f7d774" stroke-width="2" fill="none" />
+                        <circle cx="32" cy="12" r="6" fill="#ffd700" />
+                        <line x1="30" y1="44" x2="30" y2="52" stroke="#f7d774" stroke-width="3" />
+                        <line x1="38" y1="44" x2="38" y2="52" stroke="#f7d774" stroke-width="3" />
+                    </svg>
+                </div>
+                <span class="hotkey-badge">3</span>
+                <span class="cost-tag">25🪵 10🌿</span>
+            </div>
+            <div class="inventory-box" data-slot="3">
+                <div class="image-box icon-box">
+                    <svg viewBox="0 0 64 64" aria-label="Vine Wall">
+                        <rect x="18" y="10" width="28" height="44" rx="6" fill="#2e8b57" stroke="#1b5e3b" stroke-width="2" />
+                        <path d="M24 54 C 30 44, 20 38, 28 28 C 34 20, 26 16, 32 10"
+                              stroke="#98fb98" stroke-width="3" fill="none" />
+                        <circle cx="38" cy="20" r="3" fill="#eaffea" />
+                        <circle cx="26" cy="36" r="3" fill="#eaffea" />
+                        <circle cx="40" cy="40" r="3" fill="#eaffea" />
+                    </svg>
+                </div>
+                <span class="hotkey-badge">4·R</span>
+                <span class="cost-tag">12🪵 4🌿</span>
+            </div>
+            <div class="inventory-box" data-slot="4">
+                <div class="image-box icon-box">
+                    <svg viewBox="0 0 64 64" aria-label="Eco-Turret / Mortar">
+                        <circle cx="32" cy="40" r="14" fill="#3a4a5a" stroke="#40E0D0" stroke-width="2" />
+                        <rect x="18" y="50" width="28" height="6" rx="3" fill="#2e3d4d" />
+                        <rect x="36" y="12" width="8" height="24" rx="3" fill="#40E0D0" transform="rotate(35 32 24)" />
+                        <circle cx="32" cy="40" r="4" fill="#ffd700" />
+                    </svg>
+                </div>
+                <span class="hotkey-badge">5</span>
+                <span class="cost-tag">70🪵 30🌿</span>
+            </div>
+        </div>
+
+        <!-- Right-edge collapsible tech tree -->
+        <div class="side-box-container" id="side-box-container">
+            <button id="side-box-button" title="Toggle Tech Tree"></button>
+            <div class="side-box">
+                <div class="big-image" id="class-showcase" title="Sproutling">
+                    <span class="class-emoji">🌱</span>
+                    <span class="class-title">Sproutling</span>
+                    <span class="ability-badge" id="ability-badge" title="Space ability">[Space] Dash</span>
+                </div>
+                <div class="small-image-container" data-branch="Grove">
+                    <div class="box-container" data-branch="Grove">
+                        <div class="box" data-branch="Grove" data-pip="1" title="GROVE pip 1 — 40 credits"></div>
+                        <div class="box" data-branch="Grove" data-pip="2" title="GROVE pip 2 — 80 credits"></div>
+                        <div class="box" data-branch="Grove" data-pip="3" title="GROVE pip 3 — 140 credits"></div>
+                    </div>
+                    <div class="small-image">🌳 GROVE</div>
+                </div>
+                <div class="small-image-container" data-branch="Law">
+                    <div class="box-container" data-branch="Law">
+                        <div class="box" data-branch="Law" data-pip="1" title="LAW pip 1 — 40 credits"></div>
+                        <div class="box" data-branch="Law" data-pip="2" title="LAW pip 2 — 80 credits"></div>
+                        <div class="box" data-branch="Law" data-pip="3" title="LAW pip 3 — 140 credits"></div>
+                    </div>
+                    <div class="small-image">🚓 LAW</div>
+                </div>
+                <div class="small-image-container" data-branch="Tech">
+                    <div class="box-container" data-branch="Tech">
+                        <div class="box" data-branch="Tech" data-pip="1" title="TECH pip 1 — 40 credits"></div>
+                        <div class="box" data-branch="Tech" data-pip="2" title="TECH pip 2 — 80 credits"></div>
+                        <div class="box" data-branch="Tech" data-pip="3" title="TECH pip 3 — 140 credits"></div>
+                    </div>
+                    <div class="small-image">⚡ TECH</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Top-right menu button + account badge -->
+        <div class="menu" id="menu-button" title="Account, Store, Battle Pass">
+            <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 512 512"
+                style="height: 100%; width: 100%"
+            >
+                <path
+                    d="M0 0h512v512H0z"
+                    fill="hsla(0, 0%, 0%, 80%)"
+                    fill-opacity="1"
+                ></path>
+                <g class="" transform="translate(0,0)" style="">
+                    <path
+                        d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"
+                        fill="#fff"
+                        fill-opacity="1"
+                    ></path>
+                </g>
+            </svg>
+        </div>
+        <div id="account-badge" class="account-badge">[GUEST] Sprout · 0 ⚗</div>
+
+        <!-- HUD overlays -->
+        <div id="boss-hp-banner" class="boss-hp-banner hidden">
+            <div id="boss-hp-name" class="boss-hp-name">BOSS</div>
+            <div id="boss-hp-track" class="boss-hp-track">
+                <div id="boss-hp-fill" class="boss-hp-fill"></div>
+            </div>
+        </div>
+        <div id="climate-banner" class="climate-banner hidden"></div>
+        <div id="kill-feed" class="kill-feed"></div>
+        <div id="leaderboard-panel" class="leaderboard-panel">
+            <div class="panel-title">🌍 Top Sprouts</div>
+            <ol id="leaderboard-list" class="leaderboard-list"></ol>
+            <div class="panel-title">💰 Bounty Board</div>
+            <ul id="bounty-list" class="bounty-list"></ul>
+        </div>
+        <div id="minimap-container" class="minimap-container">
+            <canvas id="minimap-canvas" width="200" height="200"></canvas>
+        </div>
+
+        <!-- Level 5/10/15 class evolution modal -->
+        <div id="evolution-modal" class="modal hidden">
+            <div class="modal-content evolution-content">
+                <h2 id="evolution-title">Evolution Available!</h2>
+                <p class="evolution-sub">Choose your path — this choice is permanent.</p>
+                <div id="evolution-cards" class="evolution-cards"></div>
+            </div>
+        </div>
+
+        <!-- Account / Store / Locker / Battle Pass modal -->
+        <div id="store-modal" class="modal hidden">
+            <div class="modal-content store-content">
+                <div class="modal-header">
+                    <h2>Green Tech 2 Hub</h2>
+                    <button id="store-close" class="store-close" title="Close (Esc)">✕</button>
+                </div>
+                <div class="tab-bar">
+                    <button class="tab-btn active" data-tab="account">Account & Google</button>
+                    <button class="tab-btn" data-tab="store">In-Game Store</button>
+                    <button class="tab-btn" data-tab="locker">Cosmetics Locker</button>
+                    <button class="tab-btn" data-tab="battlepass">Season 1 Battle Pass</button>
+                </div>
+
+                <div class="tab-page active" data-tab="account">
+                    <div id="account-info" class="account-info"></div>
+                    <div class="auth-buttons">
+                        <button id="btn-google-signin" class="btn btn-google">
+                            🔵 One-Click Google Sign-In
+                        </button>
+                        <button id="btn-guest-login" class="btn btn-guest">🌱 Play as Guest</button>
+                        <button id="btn-logout" class="btn btn-logout">Sign Out</button>
+                    </div>
+                    <div id="mock-login-fields" class="mock-login-fields">
+                        <input id="mock-email" type="email" placeholder="you@gmail.com" />
+                        <input id="mock-name" type="text" placeholder="Display name" />
+                    </div>
+                </div>
+
+                <div class="tab-page" data-tab="store">
+                    <div class="card-select">
+                        <label>Sandbox Card: </label>
+                        <select id="sandbox-card">
+                            <option value="4242424242424242">4242 4242 4242 4242 (Success)</option>
+                            <option value="4000000000000002">4000 0000 0000 0002 (Decline)</option>
+                        </select>
+                    </div>
+                    <div id="sku-grid" class="sku-grid"></div>
+                </div>
+
+                <div class="tab-page" data-tab="locker">
+                    <div id="locker-grid" class="locker-grid"></div>
+                </div>
+
+                <div class="tab-page" data-tab="battlepass">
+                    <div id="battlepass-header" class="battlepass-header"></div>
+                    <div id="battlepass-tiers" class="battlepass-tiers"></div>
+                </div>
+            </div>
+        </div>
+
+        <script type="module" src="js/main.js"></script>
+    </body>
+</html>

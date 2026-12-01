@@ -1,0 +1,127 @@
+// Pooled particle system: bursts, floating combat text, and screen shake.
+
+const POOL_SIZE = 512;
+const PARTICLE_STYLES = {
+  wood: { color: "#7c521d", gravity: 340, life: 0.7, size: 4 },
+  leaf: { color: "#2e8b57", gravity: 60, life: 1.1, size: 3.5 },
+  petal: { color: "#ffb7c5", gravity: 25, life: 1.6, size: 4 },
+  tracer: { color: "#ffff00", gravity: 0, life: 0.25, size: 2.5 },
+  acid: { color: "#a0ff2e", gravity: 480, life: 0.5, size: 3 },
+  pollen: { color: "#f5e050", gravity: -20, life: 2.0, size: 2.5 },
+  spark: { color: "#ffd700", gravity: 120, life: 0.9, size: 2 },
+  smoke: { color: "#555555", gravity: -30, life: 1.4, size: 6 },
+};
+
+export class ParticleSystem {
+  constructor() {
+    this.pool = [];
+    for (let i = 0; i < POOL_SIZE; i++) {
+      this.pool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, style: null });
+    }
+    this.next = 0;
+    this.texts = [];
+    this.shakeTime = 0;
+    this.shakeDuration = 0;
+    this.shakeIntensity = 0;
+  }
+
+  _acquire() {
+    // Ring allocation: overwrite the oldest slot when the pool saturates.
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const p = this.pool[this.next];
+      this.next = (this.next + 1) % POOL_SIZE;
+      if (!p.active) return p;
+    }
+    return this.pool[this.next]; // reuse
+  }
+
+  addBurst(x, y, kind = "wood", count = 8, color = null, speed = 160) {
+    const style = PARTICLE_STYLES[kind] || PARTICLE_STYLES.spark;
+    for (let i = 0; i < count; i++) {
+      const p = this._acquire();
+      const angle = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const mag = speed * (0.5 + Math.random() * 0.7);
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * mag;
+      p.vy = Math.sin(angle) * mag;
+      p.maxLife = style.life * (0.8 + Math.random() * 0.4);
+      p.life = p.maxLife;
+      p.style = { ...style, color: color || style.color, size: style.size * (0.7 + Math.random() * 0.6) };
+    }
+  }
+
+  addFloatingText(x, y, text, color = "#ffffff") {
+    this.texts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
+    if (this.texts.length > 48) this.texts.shift();
+  }
+
+  triggerShake(intensity = 6, duration = 0.25) {
+    if (intensity >= this.shakeIntensity || this.shakeTime <= 0) {
+      this.shakeIntensity = intensity;
+      this.shakeDuration = duration;
+      this.shakeTime = duration;
+    }
+  }
+
+  update(dt) {
+    for (const p of this.pool) {
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.active = false; continue; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.style) p.vy += p.style.gravity * dt;
+      p.vx *= 1 - 2.0 * dt;
+    }
+    for (let i = this.texts.length - 1; i >= 0; i--) {
+      const t = this.texts[i];
+      t.life -= dt;
+      t.y -= 34 * dt;
+      if (t.life <= 0) this.texts.splice(i, 1);
+    }
+    if (this.shakeTime > 0) this.shakeTime -= dt;
+  }
+
+  shakeOffset() {
+    if (this.shakeTime <= 0) return { x: 0, y: 0 };
+    const decay = this.shakeTime / Math.max(0.001, this.shakeDuration);
+    const amp = this.shakeIntensity * decay;
+    return {
+      x: (Math.random() * 2 - 1) * amp,
+      y: (Math.random() * 2 - 1) * amp,
+    };
+  }
+
+  /** Draw all particles/texts in world space; `ctx` transform is already camera-applied. */
+  draw(ctx) {
+    for (const p of this.pool) {
+      if (!p.active || !p.style) continue;
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.style.color;
+      const s = p.style.size * (0.5 + 0.5 * alpha);
+      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "center";
+    ctx.font = "bold 14px 'Segoe UI', sans-serif";
+    for (const t of this.texts) {
+      const alpha = Math.min(1, t.life / t.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.lineWidth = 3;
+      ctx.strokeText(t.text, t.x, t.y - 40);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x, t.y - 40);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  clear() {
+    for (const p of this.pool) p.active = false;
+    this.texts.length = 0;
+    this.shakeTime = 0;
+  }
+}

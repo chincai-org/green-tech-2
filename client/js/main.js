@@ -1,0 +1,255 @@
+// Main game loop: wires NetClient, SnapshotBuffer, Renderer, ParticleSystem,
+// AudioEngine, HudController, Minimap, and ModalController into the 60 FPS loop.
+
+import { NetClient, slotName } from "./net.js";
+import { SnapshotBuffer } from "./interpolation.js";
+import { Renderer } from "./renderer.js";
+import { ParticleSystem } from "./particles.js";
+import { AudioEngine } from "./audio.js";
+import { HudController } from "./hud.js";
+import { Minimap } from "./minimap.js";
+import { ModalController } from "./modals.js";
+
+const TICK_SEND_HZ = 30;
+const PING_MS = 2000;
+const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
+// Keys 1-5 + legacy T (slot 0), P (slot 1), R (slot 3) from reference/green-tech.
+const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1, KeyR: 3 };
+const SPRINT_SPEED = 300, WALK_SPEED = 180;
+const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+
+class Game {
+  constructor() {
+    this.net = new NetClient();
+    this.snapshots = new SnapshotBuffer();
+    this.renderer = new Renderer("game-canvas");
+    this.particles = new ParticleSystem();
+    this.audio = new AudioEngine();
+    this.hud = new HudController({
+      onSelectSlot: (s) => this.selectSlot(s),
+      onBuyTechPip: (b) => this.net.sendBuyTechPip(b),
+      onSelectEvolution: (c) => this.net.sendSelectEvolution(c),
+      onPlaceBounty: (p) => this.net.sendPlaceBounty(p),
+      onToggleMenu: () => this.modals.toggle(),
+    });
+    this.minimap = new Minimap("minimap-canvas");
+    this.modals = new ModalController(this.net, () => this.onProfileUpdated());
+    this.keys = new Set();
+    this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 };
+    this.selectedSlot = null;
+    this.inputSeq = 0;
+    this.lastInputSent = 0;
+    this.lastPing = 0;
+    this.lastFrame = performance.now();
+    this.selfState = null;
+    this.climate = null;
+    this.camera = { x: 6400, y: 6400 };
+    this.lastSelfHp = null;
+    this.joined = false;
+    this._bindInput();
+    // Live client state for automated end-to-end tests.
+    window.__GT2 = {
+      net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
+      renderer: this.renderer, particles: this.particles, audio: this.audio, game: this,
+    };
+  }
+
+  async start() {
+    await this.net.ensureSession();
+    await this.net.getCatalog().catch(() => {});
+    await this.modals.init().catch(() => {});
+    this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; } });
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  onServerMsg(msg) {
+    switch (msg.type) {
+      case "welcome":
+        this.joined = true;
+        this.snapshots.setSelfEntity(msg.entity_id);
+        break;
+      case "snapshot": this._snapshot(msg); break;
+      case "radar_and_leaderboard":
+        this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
+        this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
+        break;
+      case "evolution_available":
+        this.hud.showEvolutionPrompt(msg.level, msg.options || []);
+        break;
+      case "notice": this.hud.pushEvent({ type: "notice", message: msg.message }); break;
+      default: break;
+    }
+  }
+
+  _snapshot(snap) {
+    this.snapshots.pushSnapshot(snap);
+    this.selfState = snap.self_state ?? this.selfState;
+    this.climate = snap.climate ?? this.climate;
+    for (const ev of snap.events || []) this._gameEvent(ev);
+    if (this.selfState) {
+      if (this.lastSelfHp != null && this.selfState.hp < this.lastSelfHp) {
+        this.particles.triggerShake(5, 0.2);
+        this.audio.playCue("hurt");
+      }
+      this.lastSelfHp = this.selfState.hp;
+    }
+  }
+
+  _gameEvent(ev) {
+    if (!ev) return;
+    switch (ev.type) {
+      case "floating_text":
+        this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff");
+        break;
+      case "particle_burst":
+        this.particles.addBurst(ev.x, ev.y, ev.particle, ev.count || 8, ev.color);
+        if ((ev.count || 8) >= 20) this.particles.triggerShake(4, 0.15);
+        break;
+      case "sound_cue": this.audio.playCue(ev.cue); break;
+      case "kill_feed":
+        this.hud.pushEvent({ type: "kill", killer: ev.killer, victim: ev.victim, cause: ev.cause });
+        this.particles.triggerShake(3, 0.12);
+        break;
+      case "climate_banner":
+        this.hud.pushEvent({ type: "climate", message: ev.message, event: ev.event });
+        if (ev.event === "AcidRain") this.audio.playCue("thunder");
+        break;
+      case "boss_alert":
+        this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
+        this.particles.triggerShake(10, 0.5);
+        break;
+      case "emote_bubble":
+        this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
+        break;
+      default: break;
+    }
+  }
+
+  onProfileUpdated() {
+    // Cosmetics may have changed; refresh the REST profile immediately.
+    this.net.getProfile().catch(() => {});
+  }
+
+  _bindInput() {
+    addEventListener("keydown", (e) => this._keyDown(e));
+    addEventListener("keyup", (e) => this.keys.delete(e.code));
+    addEventListener("mousemove", (e) => this._mouseMove(e));
+    this.renderer.canvas.addEventListener("mousedown", (e) => this._click(e));
+    addEventListener("resize", () => this.net.sendViewport(innerWidth, innerHeight));
+  }
+
+  _keyDown(e) {
+    this.keys.add(e.code);
+    if (e.code === "Space") {
+      e.preventDefault();
+      this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY);
+      this.audio.playCue("ability");
+      return;
+    }
+    if (e.code === "KeyE") { // primary action toward cursor
+      this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
+      this.audio.playCue("chop");
+      return;
+    }
+    if (e.code === "KeyC") this.net.sendEmote(EMOTES[(Math.random() * EMOTES.length) | 0]);
+    if (e.code === "KeyB" || e.code === "Escape") this.modals.toggle();
+    const slot = KEY_TO_SLOT[e.code];
+    if (slot != null) this.selectSlot(slot);
+  }
+
+  _mouseMove(e) {
+    this.mouse.x = e.clientX;
+    this.mouse.y = e.clientY;
+    const w = this.renderer.screenToWorld(e.clientX, e.clientY);
+    this.mouse.worldX = w.x;
+    this.mouse.worldY = w.y;
+  }
+
+  _click(e) {
+    const w = this.renderer.screenToWorld(e.clientX, e.clientY);
+    if (this.selectedSlot != null) {
+      this.net.sendPlaceStructure(slotName(this.selectedSlot), Math.floor(w.x / 64), Math.floor(w.y / 64));
+    } else { this.net.sendPrimaryAction(w.x, w.y); this.audio.playCue("chop"); }
+  }
+
+  selectSlot(slot) {
+    this.selectedSlot = slot;
+    this.hud.setSelectedSlot(slot);
+  }
+
+  _moveVec() {
+    let mx = 0, my = 0;
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) my -= 1;
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) my += 1;
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) mx -= 1;
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) mx += 1;
+    const mag = Math.hypot(mx, my) || 1;
+    return { mx: mx / mag, my: my / mag };
+  }
+
+  frame(now) {
+    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+
+    if (this.joined && now - this.lastInputSent >= 1000 / TICK_SEND_HZ) {
+      const { mx, my } = this._moveVec();
+      const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+      if (mx || my) {
+        const speed = sprint ? SPRINT_SPEED : WALK_SPEED;
+        this.snapshots.pushLocalInput(this.inputSeq + 1, 0, 0, mx * speed, my * speed, 1 / TICK_SEND_HZ);
+      }
+      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
+      this.inputSeq++;
+      this.net.sendInput(this.inputSeq, mx, my, sprint, aim);
+      this.lastInputSent = now;
+    }
+    if (this.joined && now - this.lastPing >= PING_MS) {
+      this.lastPing = now;
+      this.net.sendPing();
+    }
+
+    const state = this.snapshots.getRenderState(now);
+    if (state) {
+      const selfId = this.selfState?.entity_id;
+      const self = selfId != null ? (state.entities || []).find((e) => e.id === selfId) : null;
+      const target = self ?? this.snapshots.latestSelfPos();
+      this.camera.x += (target.x - this.camera.x) * Math.min(1, 10 * dt);
+      this.camera.y += (target.y - this.camera.y) * Math.min(1, 10 * dt);
+      this.renderer.setCamera(this.camera.x, this.camera.y);
+      this.hud.update(this.selfState, this.climate, this.selectedSlot, state.entities || []);
+      this._climateAmbient();
+    }
+
+    this.audio.updateFootsteps(MOVE_KEYS.some((k) => this.keys.has(k)), this.keys.has("ShiftLeft"), dt);
+    this.particles.update(dt);
+    const ghost = this.selectedSlot != null
+      ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot }
+      : null;
+    this.renderer.draw(state, this.particles, this.particles.shakeOffset(), { ghost, bossBar: this._boss(state) });
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  _climateAmbient() {
+    const ev = this.climate?.active_event;
+    if (!ev) return;
+    const at = (fx, fy) => {
+      const p = this.renderer.screenToWorld(fx * innerWidth, fy * innerHeight);
+      return p;
+    };
+    if (ev === "AcidRain" && Math.random() < 0.5) { const p = at(Math.random(), 0); this.particles.addBurst(p.x, p.y, "acid", 1, null, 60); }
+    else if (ev === "GaiaBloom" && Math.random() < 0.08) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "pollen", 1, null, 20); }
+    else if (ev === "SmogHaze" && Math.random() < 0.05) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 10); }
+  }
+
+  _boss(state) {
+    if (!state) return null;
+    for (const e of state.entities || []) {
+      if (e.kind === "MegaLumberjack" || e.kind === "CeoPolluterBoss") return { label: e.label || e.kind, hp: e.hp, maxHp: e.max_hp };
+    }
+    return null;
+  }
+}
+
+// Entrypoint: boot when the DOM is ready (index.html loads this as a module).
+const game = new Game();
+game.start().catch((err) => console.error("GT2 boot failed:", err));
