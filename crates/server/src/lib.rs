@@ -1,8 +1,453 @@
-//! Green Tech 2: Eco-Wars — server application router (Phase 3 target).
-//!
-//! The full HTTP + WebSocket app (`/ws`, `/api/*`, static `client/` serving)
-//! lands in Phase 3; this module only pins the server port default shared with
-//! `.env.example`.
+//! Green Tech 2: Eco-Wars — Axum router, static client serving, and the
+//! Phase 3 integration test suite (`cargo test -p green-tech-server`).
+
+pub mod auth;
+pub mod db;
+pub mod shop;
+pub mod state;
+pub mod ws;
+
+use axum::routing::get;
+use axum::routing::post;
+use axum::Json;
+use axum::Router;
+use serde_json::json;
+use state::AppState;
 
 /// Default HTTP port when `PORT` is unset.
 pub const DEFAULT_PORT: u16 = 3000;
+
+/// Builds the full application router (`/ws`, `/api/*`, static `client/`).
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/ws", get(ws::ws_handler))
+        .route(
+            "/api/health",
+            get(|| async { Json(json!({ "status": "ok" })) }),
+        )
+        .route("/api/auth/config", get(auth::auth_config_handler))
+        .route("/api/auth/guest", post(auth::guest_login_handler))
+        .route("/api/auth/google", post(auth::google_login_handler))
+        .route("/api/auth/logout", post(auth::logout_handler))
+        .route("/api/profile", get(auth::profile_handler))
+        .route("/api/shop/catalog", get(shop::catalog_handler))
+        .route("/api/shop/checkout", post(shop::checkout_handler))
+        .route("/api/shop/sandbox-complete", post(shop::checkout_handler))
+        .route("/api/shop/equip", post(shop::equip_handler))
+        .route(
+            "/api/shop/battle-pass/claim",
+            post(shop::claim_battle_pass_handler),
+        )
+        .route("/api/webhook/stripe", post(shop::stripe_webhook_handler))
+        .fallback_service(tower_http::services::ServeDir::new(
+            &state.config.client_dir,
+        ))
+        .layer(tower_http::cors::CorsLayer::permissive())
+        .with_state(state)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 integration tests (SPEC.md §6.3): auth/ledger/WS round-trip.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use futures_util::SinkExt;
+    use futures_util::StreamExt;
+    use green_tech_protocol::ServerMsg;
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::tungstenite::Message;
+
+    use super::*;
+    use crate::state::AppConfig;
+
+    async fn test_setup() -> (Router, AppState) {
+        let db = db::Database::open_in_memory().expect("in-memory db");
+        let state = AppState::new(db, AppConfig::for_test());
+        let router = build_router(state.clone());
+        ws::spawn_simulation_loop(state.clone());
+        (router, state)
+    }
+
+    async fn post_json(
+        router: &Router,
+        uri: &str,
+        body: serde_json::Value,
+    ) -> (u16, serde_json::Value) {
+        post_json_auth(router, uri, body, None).await
+    }
+
+    async fn post_json_auth(
+        router: &Router,
+        uri: &str,
+        body: serde_json::Value,
+        token: Option<&str>,
+    ) -> (u16, serde_json::Value) {
+        let mut builder = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(tok) = token {
+            builder = builder.header("authorization", format!("Bearer {tok}"));
+        }
+        let res = tower::ServiceExt::oneshot(
+            router.clone(),
+            builder
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = res.status().as_u16();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(json!(null));
+        (status, json)
+    }
+
+    async fn get_profile(router: &Router, token: &str) -> (u16, serde_json::Value) {
+        let res = tower::ServiceExt::oneshot(
+            router.clone(),
+            axum::http::Request::builder()
+                .method("GET")
+                .uri("/api/profile")
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = res.status().as_u16();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(json!(null));
+        (status, json)
+    }
+
+    /// Guest creation -> earning credits & a cosmetic -> guest-to-Google
+    /// account upgrade preserving credits + cosmetics (SPEC.md §6.3.1).
+    #[tokio::test]
+    async fn test_google_oauth_and_guest_upgrade() {
+        let (router, _state) = test_setup().await;
+
+        // Guest login.
+        let (status, guest) = post_json(&router, "/api/auth/guest", json!({})).await;
+        assert_eq!(status, 200, "guest login: {guest}");
+        let token = guest["session_token"].as_str().unwrap().to_string();
+        assert!(guest["user"]["is_guest"].as_bool().unwrap());
+
+        // Earn credits with a sandbox Credit pack purchase.
+        let (status, pack) = post_json_auth(
+            &router,
+            "/api/shop/checkout",
+            json!({
+                "sku": "credits_pack_1000",
+                "idem_key": "guest-upgrade-pack-1",
+                "payment_method": "sandbox_card",
+                "card_number": "4242424242424242"
+            }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 200, "credit pack purchase: {pack}");
+
+        // Buy a cosmetic skin.
+        let (status, skin) = post_json_auth(
+            &router,
+            "/api/shop/checkout",
+            json!({
+                "sku": "skin_solar_knight",
+                "idem_key": "guest-upgrade-skin-1",
+                "payment_method": "sandbox_card",
+                "card_number": "4242424242424242"
+            }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 200, "skin purchase: {skin}");
+
+        let (status, before) = get_profile(&router, &token).await;
+        assert_eq!(status, 200);
+        let credits_before = before["profile"]["carbon_credits"].as_u64().unwrap();
+        let owned_before: Vec<String> = before["profile"]["owned_cosmetics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(owned_before.contains(&"skin_solar_knight".to_string()));
+        assert!(
+            credits_before > 150,
+            "guest earned credits: {credits_before}"
+        );
+
+        // Guest-to-Google upgrade via link_session_token.
+        let (status, upgraded) = post_json(
+            &router,
+            "/api/auth/google",
+            json!({
+                "mock_email": "eco.hero@gmail.com",
+                "mock_name": "Eco Hero",
+                "link_session_token": token
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "google upgrade: {upgraded}");
+        assert_eq!(upgraded["user"]["is_guest"], false);
+        assert!(upgraded["user"]["google_sub"]
+            .as_str()
+            .unwrap()
+            .starts_with("google-mock:"));
+
+        // Credits + cosmetics preserved after the upgrade.
+        let google_token = upgraded["session_token"].as_str().unwrap().to_string();
+        let (status, after) = get_profile(&router, &google_token).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            after["profile"]["carbon_credits"].as_u64().unwrap(),
+            credits_before,
+            "credits preserved across upgrade"
+        );
+        let owned_after: Vec<String> = after["profile"]["owned_cosmetics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(owned_after.contains(&"skin_solar_knight".to_string()));
+    }
+
+    /// Sandbox purchases, idempotency replay (single grant), card decline,
+    /// and equipping cosmetics (SPEC.md §6.3.2).
+    #[tokio::test]
+    async fn test_shop_idempotency_and_decline() {
+        let (router, _state) = test_setup().await;
+
+        // Logged-in buyer.
+        let (_, guest) = post_json(&router, "/api/auth/guest", json!({})).await;
+        let token = guest["session_token"].as_str().unwrap().to_string();
+
+        // Buy supporter_pass + a skin with the success test card.
+        let purchases = [
+            ("supporter_pass", "idem-supporter-pass-1"),
+            ("skin_solar_knight", "idem-skin-solar-knight-1"),
+        ];
+        for (sku, idem) in purchases {
+            let body = json!({
+                "sku": sku,
+                "idem_key": idem,
+                "payment_method": "sandbox_card",
+                "card_number": "4242424242424242"
+            });
+            let (status, first) =
+                post_json_auth(&router, "/api/shop/checkout", body.clone(), Some(&token)).await;
+            assert_eq!(status, 200, "purchase {sku}: {first}");
+
+            // Idempotency: replay the exact same idem_key -> granted ONCE.
+            let (status, replay) =
+                post_json_auth(&router, "/api/shop/checkout", body, Some(&token)).await;
+            assert_eq!(status, 200, "replay {sku}: {replay}");
+        }
+
+        let (status, profile) = get_profile(&router, &token).await;
+        assert_eq!(status, 200);
+        let owned: Vec<String> = profile["profile"]["owned_cosmetics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            owned.iter().filter(|s| *s == "skin_solar_knight").count(),
+            1,
+            "idempotent replay must not double-grant"
+        );
+        assert!(
+            profile["profile"]["supporter_pass"].as_bool().unwrap(),
+            "supporter pass entitlement"
+        );
+
+        // Declined card -> HTTP 402 + structured "card_declined".
+        let (status, decline) = post_json_auth(
+            &router,
+            "/api/shop/checkout",
+            json!({
+                "sku": "skin_solar_knight",
+                "idem_key": "idem-declined-card-1",
+                "payment_method": "sandbox_card",
+                "card_number": "4000000000000002"
+            }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 402, "decline: {decline}");
+        assert_eq!(decline["error"].as_str().unwrap(), "card_declined");
+
+        // Equip the owned skin into the equipped loadout.
+        let (status, equip) = post_json_auth(
+            &router,
+            "/api/shop/equip",
+            json!({
+                "category": "skin",
+                "item_id": "skin_solar_knight"
+            }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 200, "equip: {equip}");
+        let (status, after) = get_profile(&router, &token).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            after["profile"]["equipped_cosmetics"]["skin"]
+                .as_str()
+                .unwrap(),
+            "skin_solar_knight"
+        );
+    }
+
+    /// Live `/ws` gameplay loop: Join -> Input -> PlaceStructure ->
+    /// PrimaryAction -> BuyTechPip, asserting Welcome + Snapshot frames
+    /// (SPEC.md §6.3.3).
+    #[tokio::test]
+    async fn test_websocket_gameplay_loop() {
+        let (_router, state) = test_setup().await;
+        let router = build_router(state.clone());
+        ws::spawn_simulation_loop(state.clone());
+
+        // Bind on an ephemeral port.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router.into_make_service()).await;
+        });
+
+        let (mut ws, _resp) = connect_async(format!("ws://{addr}/ws")).await.unwrap();
+
+        // Join the arena (guest, no session token).
+        let join = ClientMsgJson::join("Test Sprout", None);
+        ws.send(Message::Text(join.clone().into())).await.unwrap();
+
+        // Expect the Welcome handshake frame.
+        let welcome = read_server_msg(&mut ws).await;
+        match &welcome {
+            ServerMsg::Welcome {
+                grid_width,
+                grid_height,
+                tick_rate,
+                ..
+            } => {
+                assert_eq!(*grid_width, 200);
+                assert_eq!(*grid_height, 200);
+                assert_eq!(*tick_rate, 30);
+            }
+            other => panic!("expected Welcome, got {other:?}"),
+        }
+
+        // Movement input.
+        ws.send(Message::Text(
+            ClientMsgJson::input(1, 0.5, -0.5, false, 0.0).into(),
+        ))
+        .await
+        .unwrap();
+
+        // Place a sapling.
+        ws.send(Message::Text(
+            ClientMsgJson::place_structure(green_tech_protocol::HotbarSlot::Slot1Sapling, 100, 100)
+                .into(),
+        ))
+        .await
+        .unwrap();
+
+        // Chop / melee toward the placed sapling tile.
+        ws.send(Message::Text(
+            ClientMsgJson::primary_action(100.0 * 64.0, 100.0 * 64.0).into(),
+        ))
+        .await
+        .unwrap();
+
+        // Buy a GROVE tech pip.
+        ws.send(Message::Text(
+            ClientMsgJson::buy_tech_pip(green_tech_protocol::TechBranch::Grove).into(),
+        ))
+        .await
+        .unwrap();
+
+        // A Snapshot frame must arrive from the 30 TPS loop within a deadline.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut got_snapshot = false;
+        while std::time::Instant::now() < deadline && !got_snapshot {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), read_server_msg(&mut ws))
+                .await
+            {
+                Ok(ServerMsg::Snapshot { .. }) => got_snapshot = true,
+                Ok(_) => continue,
+                Err(_) => panic!("timed out waiting for Snapshot"),
+            }
+        }
+        assert!(got_snapshot, "expected a Snapshot frame from the sim loop");
+
+        let _ = ws.close(None).await;
+        server.abort();
+    }
+
+    /// JSON-text helpers building raw `ClientMsg` wire payloads.
+    struct ClientMsgJson;
+    impl ClientMsgJson {
+        fn join(display_name: &str, session_token: Option<&str>) -> String {
+            serde_json::to_string(&green_tech_protocol::ClientMsg::Join {
+                display_name: display_name.to_string(),
+                session_token: session_token.map(str::to_string),
+            })
+            .unwrap()
+        }
+        fn input(seq: u32, mx: f32, my: f32, sprint: bool, aim: f32) -> String {
+            serde_json::to_string(&green_tech_protocol::ClientMsg::Input {
+                seq,
+                move_x: mx,
+                move_y: my,
+                sprint,
+                aim_angle: aim,
+            })
+            .unwrap()
+        }
+        fn place_structure(
+            slot: green_tech_protocol::HotbarSlot,
+            tile_x: u16,
+            tile_y: u16,
+        ) -> String {
+            serde_json::to_string(&green_tech_protocol::ClientMsg::PlaceStructure {
+                slot,
+                tile_x,
+                tile_y,
+            })
+            .unwrap()
+        }
+        fn primary_action(world_x: f32, world_y: f32) -> String {
+            serde_json::to_string(&green_tech_protocol::ClientMsg::PrimaryAction {
+                world_x,
+                world_y,
+            })
+            .unwrap()
+        }
+        fn buy_tech_pip(branch: green_tech_protocol::TechBranch) -> String {
+            serde_json::to_string(&green_tech_protocol::ClientMsg::BuyTechPip { branch }).unwrap()
+        }
+    }
+
+    async fn read_server_msg(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> ServerMsg {
+        while let Some(Ok(msg)) = ws.next().await {
+            if let Message::Text(t) = msg {
+                if let Ok(m) = serde_json::from_str::<ServerMsg>(&t) {
+                    return m;
+                }
+            }
+        }
+        panic!("socket closed before a ServerMsg arrived");
+    }
+}

@@ -9,12 +9,16 @@ license = "MIT"
 
 [workspace.dependencies]
 green-tech-protocol = { path = "crates/protocol" }
+green-tech-sim = { path = "crates/sim" }
+futures-util = "0.3"
+tokio-tungstenite = "0.26"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rmp-serde = "1.3"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws", "macros"] }
+tower = "0.5"
 tower-http = { version = "0.6", features = ["fs", "trace", "cors"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
@@ -27,6 +31,9 @@ rand = "0.8"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.test]
+opt-level = 2
 
 [profile.release]
 opt-level = 3
