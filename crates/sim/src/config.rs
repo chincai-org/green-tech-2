@@ -74,14 +74,14 @@ pub const KILL_XP_VICTIM_PROGRESS_FRACTION: f32 = 0.25;
 // Trees (DESIGN.md §2.3)
 // ---------------------------------------------------------------------------
 
-/// Age at which Young becomes Mature (`24s`).
+/// Age at which Young becomes Mature (`14s`, snappy grove-tycoon pacing).
 pub const TREE_MATURE_AGE_SECS: f32 = TreeStage::MATURE_AGE_SECS;
 /// Ancient World Tree chop regrow delay (seconds, `DESIGN.md` §2.3).
 pub const ANCIENT_REGROW_SECS: f32 = 8.0;
 /// Credits generated per second by a Golden Eco-Shrine for its owner.
-pub const SHRINE_CREDITS_PER_SEC: f32 = 2.0;
+pub const SHRINE_CREDITS_PER_SEC: f32 = 2.5;
 /// HP per second healed by a Golden Eco-Shrine aura (8-tile radius).
-pub const SHRINE_HEAL_PER_SEC: f32 = 5.0;
+pub const SHRINE_HEAL_PER_SEC: f32 = 8.0;
 /// Golden Eco-Shrine aura radius (tiles).
 pub const SHRINE_AURA_TILES: f32 = 8.0;
 
@@ -96,7 +96,7 @@ pub const SWAT_BARRACKS_HP: u16 = 650;
 /// Eco-Ranger Outpost HP (LAW pip 3).
 pub const ECO_RANGER_OUTPOST_HP: u16 = 850;
 /// Police officer spawn interval per station (seconds).
-pub const POLICE_SPAWN_INTERVAL_SECS: f32 = 3.0;
+pub const POLICE_SPAWN_INTERVAL_SECS: f32 = 4.5;
 /// Officer spawn cap per station; `5` with LAW pip 1.
 pub const POLICE_SPAWN_CAP_BASE: u8 = 3;
 pub const POLICE_SPAWN_CAP_LAW1: u8 = 5;
@@ -152,7 +152,7 @@ pub const WALL_POISON_SECS: f32 = 4.0;
 /// Eco-Turret HP / damage / interval / range (tiles).
 pub const ECO_TURRET_HP: u16 = 350;
 pub const ECO_TURRET_DAMAGE: u16 = 25;
-pub const ECO_TURRET_INTERVAL_SECS: f32 = 0.8;
+pub const ECO_TURRET_INTERVAL_SECS: f32 = 0.6;
 pub const ECO_TURRET_RANGE_TILES: f32 = 12.0;
 /// Seed Mortar (TECH pip 3): range (tiles) + AoE damage.
 pub const SEED_MORTAR_RANGE_TILES: f32 = 16.0;
@@ -359,11 +359,11 @@ pub const XP_KILL_BOSS: u32 = 1_500;
 pub fn lumberjack_drop(kind: green_tech_protocol::EntityKind) -> (u16, u16, u32) {
     use green_tech_protocol::EntityKind;
     match kind {
-        EntityKind::RegularLumberjack => (20, 15, 10),
-        EntityKind::ChainsawBrute => (50, 30, 35),
-        EntityKind::BulldozerMech => (120, 80, 90),
-        EntityKind::CeoPolluterBoss => (200, 150, 300),
-        EntityKind::MegaLumberjack => (300, 200, 600),
+        EntityKind::RegularLumberjack => (20, 8, 20),
+        EntityKind::ChainsawBrute => (40, 18, 45),
+        EntityKind::BulldozerMech => (75, 35, 90),
+        EntityKind::CeoPolluterBoss => (150, 80, 220),
+        EntityKind::MegaLumberjack => (250, 140, 400),
         _ => (0, 0, 0),
     }
 }

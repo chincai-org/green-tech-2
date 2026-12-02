@@ -31,10 +31,12 @@ img { display: block; max-width: 100%; }
 .cost-tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); background: hsla(0, 0%, 0%, 0.75); color: peachpuff; font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
 
-/* -- Side-box tech tree (right edge) -- */
-.side-box { background-color: #f0f0f0; display: flex; flex-direction: column; padding-block: min(3vh, 5rem); padding-inline: min(1.5vw, 5rem); justify-content: space-between; }
-#side-box-button { --length: clamp(1rem, 3vh, 2rem); background-color: #f0f0f0; width: var(--length); height: calc(var(--length) * 3); border: none; cursor: pointer; }
-.side-box-container { --length: clamp(1rem, 3vh, 2rem); position: absolute; top: 50%; right: 0; display: flex; align-items: center; animation-duration: 0.5s; animation-fill-mode: forwards; z-index: 5; }
+/* -- Side-box tech tree (right edge): dark eco-tech command dock -- */
+.side-box { background: rgba(10, 26, 18, 0.92); border: 1px solid rgba(46, 204, 113, 0.45); border-right: none; border-radius: 14px 0 0 14px; box-shadow: -6px 4px 24px rgba(0, 0, 0, 0.65); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; color: #eaffea; }
+#side-box-button { --length: clamp(1.5rem, 3.5vh, 2rem); background: linear-gradient(180deg, #2ecc71, #1b5e3b); color: #fff; width: var(--length); height: calc(var(--length) * 3); border: none; border-radius: 8px 0 0 8px; box-shadow: -2px 0 10px rgba(0, 0, 0, 0.5); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: calc(var(--length) * 0.55); }
+.side-box-container.open #side-box-button::after { content: "▶"; }
+.side-box-container.closed #side-box-button::after { content: "◀"; }
+.side-box-container { --length: clamp(1.5rem, 3.5vh, 2rem); position: absolute; top: 50%; right: 0; display: flex; align-items: center; animation-duration: 0.5s; animation-fill-mode: forwards; z-index: 5; }
 @keyframes side-box-container-animations-close { from { transform: translate(0%, -50%); } to { transform: translate(calc(100% - var(--length)), -50%); } }
 @keyframes side-box-container-animations-open { from { transform: translate(calc(100% - var(--length)), -50%); } to { transform: translate(0%, -50%); } }
 .side-box-container.closed { animation-name: side-box-container-animations-close; }
@@ -59,19 +61,21 @@ img { display: block; max-width: 100%; }
 #temp::before { background-color: var(--temp-color, hsl(120, 50%, 40%)); background-image: linear-gradient(90deg, hsl(200, 80%, 55%), hsl(120, 55%, 40%), hsl(45, 90%, 50%), hsl(8, 85%, 50%)); background-blend-mode: overlay; }
 
 /* -- Side-box internals -- */
-.big-image { width: clamp(5rem, 10vh, 10rem); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.big-image { background: linear-gradient(145deg, rgba(26, 68, 44, 0.95), rgba(12, 34, 22, 0.98)); border: 1px solid rgba(46, 204, 113, 0.55); border-radius: 10px; padding: 10px; width: clamp(9rem, 15vw, 12rem); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; }
+.big-image:hover { transform: scale(1.04); box-shadow: 0 0 18px rgba(46, 204, 113, 0.65); }
 .big-image img { width: 100%; }
 .class-emoji { font-size: clamp(2rem, 6vh, 3.5rem); }
-.class-title { font-weight: bold; color: #1b3a26; }
-.ability-badge { font-size: 0.7rem; background: #2e8b57; color: #fff; border-radius: 4px; padding: 2px 6px; margin-top: 4px; }
-.ability-badge.on-cooldown { background: #5a5a5a; }
-.small-image-container { margin-block: 1vh; display: flex; width: 100%; height: auto; align-items: center; justify-content: space-between; }
-.box-container { display: flex; flex-direction: column; }
-.small-image { width: clamp(3rem, 8vh, 6rem); border-radius: 5px; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #1b3a26; font-size: 0.9rem; text-align: center; }
+.class-title { font-weight: bold; color: #7dffa8; font-size: 0.95rem; margin-top: 2px; }
+.ability-badge { width: 100%; text-align: center; font-size: 0.75rem; font-weight: bold; background: linear-gradient(135deg, #2ecc71, #1b7a43); color: #fff; border: 1px solid #7dffa8; border-radius: 6px; padding: 5px 8px; margin-top: 6px; cursor: pointer; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); }
+.ability-badge.on-cooldown { background: rgba(60, 70, 65, 0.85); border-color: rgba(255, 255, 255, 0.2); color: #aaa; box-shadow: none; }
+.small-image-container { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 6px 10px; display: flex; width: 100%; height: auto; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.small-image-container.affordable { border-color: #ffd700; background: rgba(255, 215, 0, 0.10); box-shadow: 0 0 10px rgba(255, 215, 0, 0.25); }
+.box-container { display: flex; flex-direction: row; gap: 5px; }
+.small-image { color: #eaffea; font-size: 0.8rem; width: auto; flex: 1; display: flex; align-items: center; justify-content: center; font-weight: bold; text-align: right; }
 .small-image img { width: 100%; }
-.box { --length: clamp(1rem, 3vh, 2rem); width: var(--length); height: var(--length); border: 1px solid #3e3e3e; border-radius: 5px; margin-bottom: 5px; background: #dcdcdc; cursor: pointer; }
+.box { width: 18px; height: 18px; margin-bottom: 0; background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; cursor: pointer; }
 .box.unlocked { background: linear-gradient(135deg, #2ecc71, #1b5e3b); border-color: #ffd700; box-shadow: 0 0 8px hsla(145, 70%, 45%, 0.9); }
-.box:hover:not(.unlocked) { background: #f5deb3; }
+.box:hover:not(.unlocked) { background: rgba(46, 204, 113, 0.25); border-color: rgba(46, 204, 113, 0.6); }
 .box.purchase-pulse { animation: pip-pulse 0.4s ease; }
 @keyframes pip-pulse { 0% { transform: scale(1); } 50% { transform: scale(1.4); box-shadow: 0 0 14px #ffd700; } 100% { transform: scale(1); } }
 

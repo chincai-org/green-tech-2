@@ -80,11 +80,11 @@ impl HotbarSlot {
     /// Placement cooldown in seconds (`DESIGN.md` §3.1).
     pub fn cooldown_secs(self) -> f32 {
         match self {
-            HotbarSlot::Slot1Sapling => 0.25,
-            HotbarSlot::Slot2PoliceStation => 1.0,
-            HotbarSlot::Slot3SolarPanel => 0.8,
-            HotbarSlot::Slot4Wall => 0.3,
-            HotbarSlot::Slot5Turret => 1.5,
+            HotbarSlot::Slot1Sapling => 0.15,
+            HotbarSlot::Slot2PoliceStation => 0.4,
+            HotbarSlot::Slot3SolarPanel => 0.3,
+            HotbarSlot::Slot4Wall => 0.15,
+            HotbarSlot::Slot5Turret => 0.4,
         }
     }
 
@@ -373,11 +373,11 @@ pub enum TreeStage {
 
 impl TreeStage {
     /// Seconds a newly planted Sapling spends in the Sapling stage
-    /// (6.0s legacy; 3.5s with GROVE pip 1, `DESIGN.md` §3.2).
+    /// (6.0s legacy; 2.0s snappy floor with GROVE pip 1, `DESIGN.md` §3.2).
     pub const SAPLING_GROWTH_SECS: f32 = 6.0;
-    pub const GROVE_PIP1_GROWTH_SECS: f32 = 3.5;
+    pub const GROVE_PIP1_GROWTH_SECS: f32 = 2.0;
     /// Age (seconds since planting) at which a tree reaches Mature stage.
-    pub const MATURE_AGE_SECS: f32 = 24.0;
+    pub const MATURE_AGE_SECS: f32 = 14.0;
 
     /// Stage HP (`DESIGN.md` §2.3).
     pub fn hp(self) -> u16 {
@@ -1963,8 +1963,11 @@ mod tests {
         assert_eq!(HotbarSlot::Slot4Wall.biomass_cost(), Some(4));
         assert_eq!(HotbarSlot::Slot5Turret.wood_cost(), Some(70));
         assert_eq!(HotbarSlot::Slot5Turret.biomass_cost(), Some(30));
-        assert_eq!(HotbarSlot::Slot1Sapling.cooldown_secs(), 0.25);
-        assert_eq!(HotbarSlot::Slot5Turret.cooldown_secs(), 1.5);
+        assert_eq!(HotbarSlot::Slot1Sapling.cooldown_secs(), 0.15);
+        assert_eq!(HotbarSlot::Slot4Wall.cooldown_secs(), 0.15);
+        assert_eq!(HotbarSlot::Slot2PoliceStation.cooldown_secs(), 0.4);
+        assert_eq!(HotbarSlot::Slot3SolarPanel.cooldown_secs(), 0.3);
+        assert_eq!(HotbarSlot::Slot5Turret.cooldown_secs(), 0.4);
         assert_eq!(HotbarSlot::Slot2PoliceStation.structure_hp(), Some(400));
     }
 

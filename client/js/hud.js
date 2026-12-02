@@ -20,6 +20,9 @@ const CLIMATE_LABEL = {
   ClimateCatastrophe: "🚨 CLIMATE CATASTROPHE 🚨",
 };
 const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
+const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
+// Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
+const PIP_COSTS = [40, 80, 140];
 const CONTROLS_LINE = "WASD Move · Shift Sprint · Hold Click / E Chop & Attack · 1–5 Build (Right-Click Cancel) · Space Ability · B Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 const el = (id) => document.getElementById(id);
@@ -31,15 +34,35 @@ function tempToColor(tempC) {
 }
 
 export class HudController {
-  constructor({ onSelectSlot, onBuyTechPip, onSelectEvolution, onPlaceBounty, onToggleMenu }) {
-    this.onSelectSlot = onSelectSlot; this.onBuyTechPip = onBuyTechPip;
-    this.onSelectEvolution = onSelectEvolution; this.onPlaceBounty = onPlaceBounty;
+  constructor({ onSelectSlot, onUseAbility, onBuyTechPip, onSelectEvolution, onPlaceBounty, onToggleMenu }) {
+    this.onSelectSlot = onSelectSlot; this.onUseAbility = onUseAbility;
+    this.onBuyTechPip = onBuyTechPip; this.onSelectEvolution = onSelectEvolution;
+    this.onPlaceBounty = onPlaceBounty;
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
     this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
-      box.addEventListener("click", () => this.setSelectedSlot(Number(box.dataset.slot))); }
+      box.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const s = Number(box.dataset.slot);
+        const next = this.selectedSlot === s ? null : s;
+        this.setSelectedSlot(next);
+        this.onSelectSlot?.(next);
+      }); }
     for (const pip of document.querySelectorAll(".box")) {
-      pip.addEventListener("click", () => this.onBuyTechPip?.(pip.dataset.branch)); }
+      pip.addEventListener("click", (e) => { e.stopPropagation(); this.onBuyTechPip?.(pip.dataset.branch); }); }
+    // Whole branch row is clickable, not just the tiny pip squares.
+    for (const row of document.querySelectorAll(".small-image-container[data-branch]")) {
+      row.style.cursor = "pointer";
+      row.addEventListener("click", () => this.onBuyTechPip?.(row.dataset.branch));
+    }
+    // Class ability card: activate by click as well as the Space hotkey.
+    for (const id of ["class-showcase", "ability-badge"]) {
+      const target = el(id);
+      if (target) {
+        target.style.cursor = "pointer";
+        target.addEventListener("click", () => this.onUseAbility?.());
+      }
+    }
     // Side-box collapse toggle (open by default like the original).
     const sideBox = el("side-box-container");
     sideBox.classList.add("open");
@@ -55,13 +78,9 @@ export class HudController {
     if (el("controls-guide")) return;
     const guide = document.createElement("div");
     guide.id = "controls-guide";
-    const controls = document.createElement("div");
-    controls.className = "guide-controls";
-    controls.textContent = CONTROLS_LINE;
-    const objective = document.createElement("div");
-    objective.className = "guide-objective";
-    objective.textContent = "🌱 Chop trees to gather wood";
-    guide.append(controls, objective);
+    const mk = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; return d; };
+    const objective = mk("guide-objective", "🌱 Chop trees to gather wood");
+    guide.append(mk("guide-controls", CONTROLS_LINE), objective);
     document.body.appendChild(guide); this._objectiveEl = objective;
   }
 
@@ -93,48 +112,41 @@ export class HudController {
       "Carbon emission", ((climateState?.carbon ?? 500) / 1000) * 100);
     const tempC = climateState?.temperature ?? 22;
     const eventName = climateState?.active_event ?? "Cool";
-    el("temp").dataset.number = `${tempC.toFixed(1)}°C`;
-    el("temp").dataset.label = CLIMATE_LABEL[eventName] ?? eventName;
-    el("temp").style.setProperty("--temp-color", tempToColor(tempC));
-    el("temp").style.setProperty("--width", (((tempC - 14) / 16) * 100).toFixed(1));
+    const tempEl = el("temp");
+    tempEl.dataset.number = `${tempC.toFixed(1)}°C`;
+    tempEl.dataset.label = CLIMATE_LABEL[eventName] ?? eventName;
+    tempEl.style.setProperty("--temp-color", tempToColor(tempC));
+    tempEl.style.setProperty("--width", (((tempC - 14) / 16) * 100).toFixed(1));
 
     // Health bar with dynamic hue (green -> yellow -> red).
     const hpPct = Math.max(0, selfState.hp / Math.max(1, selfState.max_hp));
     const healthBar = el("health-bar");
-    healthBar.dataset.number = `${selfState.hp}/${selfState.max_hp}`;
-    healthBar.dataset.label = "Health";
+    healthBar.dataset.number = `${selfState.hp}/${selfState.max_hp}`; healthBar.dataset.label = "Health";
     healthBar.style.setProperty("--health-color", `hsl(${(hpPct * 120).toFixed(0)}, 55%, 40%)`);
     healthBar.style.setProperty("--width", (hpPct * 100).toFixed(1));
     this._setBar("energy-bar", `${selfState.energy}/${selfState.max_energy}`,
       "Energy 🔋", (selfState.energy / Math.max(1, selfState.max_energy)) * 100);
 
     // XP bar: xp progress toward the next-level threshold.
-    const xpPct = Math.max(0, Math.min(100,
-      (selfState.xp / Math.max(1, selfState.next_level_xp)) * 100));
+    const xpPct = Math.max(0, Math.min(100, (selfState.xp / Math.max(1, selfState.next_level_xp)) * 100));
     const xpBar = el("xp-bar");
     xpBar.dataset.number = `Lv.${selfState.level} (${selfState.xp}/${selfState.next_level_xp} XP)`;
-    xpBar.dataset.label = this._className(selfState);
-    xpBar.style.setProperty("--width", xpPct.toFixed(1));
+    xpBar.dataset.label = this._className(selfState); xpBar.style.setProperty("--width", xpPct.toFixed(1));
     this._updateHotbar(selfState);
     this._updateControlsGuide(selfState);
-    this._updatePips(selfState.unlocked_pips);
+    this._updatePips(selfState.unlocked_pips, selfState.carbon_credits);
     this._updateClassShowcase(selfState);
     this._updateBossBanner(entities);
-    if (selectedSlot !== undefined && selectedSlot !== this.selectedSlot) {
-      const prevSlot = this.selectedSlot;
-      this.selectedSlot = selectedSlot;
-      this._paintSlot(prevSlot); this._paintSlot(selectedSlot); }
+    this.setSelectedSlot(selectedSlot === undefined ? this.selectedSlot : selectedSlot);
   }
 
   _className(selfState) {
     const raw = selfState.sprout_class;
-    return typeof raw === "string" ? raw : (raw?.name ?? String(raw ?? "Sproutling"));
-  }
+    return typeof raw === "string" ? raw : (raw?.name ?? String(raw ?? "Sproutling")); }
   _setBar(id, number, label, pct) {
     const bar = el(id);
     bar.dataset.number = number; bar.dataset.label = label;
-    bar.style.setProperty("--width", Math.max(0, Math.min(100, pct)).toFixed(1));
-  }
+    bar.style.setProperty("--width", Math.max(0, Math.min(100, pct)).toFixed(1)); }
 
   _updateHotbar(selfState) {
     for (let i = 0; i < 5; i++) {
@@ -144,8 +156,7 @@ export class HudController {
       if (!sweep) {
         sweep = document.createElement("div");
         sweep.className = "cooldown-sweep";
-        box.appendChild(sweep);
-      }
+        box.appendChild(sweep); }
       const cd = selfState.hotbar_cooldowns?.[i] ?? 0;
       if (cd > 0) {
         sweep.style.background = "hsla(0, 0%, 0%, 0.55)";
@@ -154,7 +165,7 @@ export class HudController {
     }
   }
 
-  _updatePips(pips) {
+  _updatePips(pips, carbonCredits) {
     const p = pips ?? { grove: 0, law: 0, tech: 0 };
     const counts = { Grove: p.grove, Law: p.law, Tech: p.tech };
     for (const branch of PIPE_BRANCHES) {
@@ -162,6 +173,13 @@ export class HudController {
       for (let i = 1; i <= 3; i++) {
         const box = document.querySelector(`.box[data-branch="${branch}"][data-pip="${i}"]`);
         if (box) box.classList.toggle("unlocked", i <= unlocked); }
+      const cost = PIP_COSTS[unlocked] ?? null; // null => branch fully maxed
+      const row = document.querySelector(`.small-image-container[data-branch="${branch}"]`);
+      if (row) {
+        const label = row.querySelector(".small-image");
+        if (label) label.textContent = `${BRANCH_EMOJI[branch]} ${branch.toUpperCase()} ${cost == null ? "(MAX)" : `(${cost}⚗)`}`;
+        row.classList.toggle("affordable", cost != null && (carbonCredits ?? 0) >= cost);
+      }
     }
   }
 
@@ -173,8 +191,11 @@ export class HudController {
     const badge = el("ability-badge");
     const remaining = selfState.ability_cooldown_remaining ?? 0;
     const ability = CLASS_ABILITY[name] ?? "Ability";
-    badge.textContent = remaining > 0
-      ? `[Space] ${ability} ${remaining.toFixed(1)}s` : `[Space] ${ability}`;
+    const ready = remaining <= 0 && (selfState.energy ?? 0) >= 25;
+    badge.textContent = ready ? `⚡ [Space] ${ability} (READY)`
+      : remaining > 0 ? `⏳ [Space] ${ability} (${remaining.toFixed(1)}s)`
+      : `[Space] ${ability} (need 25 energy)`;
+    badge.classList.toggle("ready", ready);
     badge.classList.toggle("on-cooldown", remaining > 0);
   }
 
@@ -184,26 +205,22 @@ export class HudController {
     if (!boss) { banner.classList.add("hidden"); return; }
     banner.classList.remove("hidden");
     el("boss-hp-name").textContent = boss.label || boss.kind;
-    el("boss-hp-fill").style.width =
-      `${Math.max(0, (boss.hp / Math.max(1, boss.max_hp)) * 100).toFixed(1)}%`;
+    el("boss-hp-fill").style.width = `${Math.max(0, (boss.hp / Math.max(1, boss.max_hp)) * 100).toFixed(1)}%`;
   }
 
   updateRadar(leaderboard, activeBounties, selfPlayerId) {
     const list = el("leaderboard-list");
     list.innerHTML = "";
-    for (const entry of (leaderboard ?? []).slice(0, 10)) {
+    for (const entry of (leaderboard ?? []).slice(0, 10) || []) {
       const li = document.createElement("li");
       if (entry.player_id === selfPlayerId) li.classList.add("self");
-      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span>
-        <span>${entry.supporter_badge ? "👑 " : ""}${entry.display_name}</span>
-        <span>${entry.eco_score}</span>`;
+      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${entry.supporter_badge ? "👑 " : ""}${entry.display_name}</span><span>${entry.eco_score}</span>`;
       if (this.onPlaceBounty && entry.player_id !== selfPlayerId) {
         const btn = document.createElement("button");
         btn.className = "btn-bounty"; btn.textContent = "+💰";
         btn.title = `Place bounty on ${entry.display_name}`;
         btn.addEventListener("click", () => this.onPlaceBounty(entry.player_id));
-        li.appendChild(btn);
-      }
+        li.appendChild(btn); }
       list.appendChild(li);
     }
 
@@ -214,8 +231,7 @@ export class HudController {
     for (const b of bounties) {
       const li = document.createElement("li");
       li.textContent = `💰 ${b.target_name} — ${b.amount} credits`;
-      bountyList.appendChild(li);
-    }
+      bountyList.appendChild(li); }
   }
 
   showEvolutionPrompt(level, options) {
@@ -227,28 +243,18 @@ export class HudController {
       const name = typeof opt === "string" ? opt : (opt?.name ?? String(opt));
       const card = document.createElement("div");
       card.className = "evo-card";
-      card.innerHTML = `<div class="evo-emoji">${CLASS_EMOJI[name] ?? "🌱"}</div>
-        <h3>${name}</h3>
-        <p>Tier ${level === 5 ? 1 : level === 10 ? 2 : 3} evolution — permanent choice.</p>`;
-      card.addEventListener("click", () => {
-        this.onSelectEvolution?.(opt);
-        modal.classList.add("hidden");
-      });
+      card.innerHTML = `<div class="evo-emoji">${CLASS_EMOJI[name] ?? "🌱"}</div><h3>${name}</h3><p>Tier ${level === 5 ? 1 : level === 10 ? 2 : 3} evolution — permanent choice.</p>`;
+      card.addEventListener("click", () => { this.onSelectEvolution?.(opt); modal.classList.add("hidden"); });
       cards.appendChild(card);
     }
-    modal.classList.remove("hidden");
-  }
+    modal.classList.remove("hidden"); }
 
   pushEvent(ev) {
     if (!ev) return;
     if (ev.type === "notice") { this._showNotice(ev.message ?? String(ev)); return; }
     if (ev.type === "boss") { this._showNotice(ev.kind ? `⚠ Boss incoming: ${ev.kind}` : "⚠ Boss incoming!"); return; }
-
-    if (ev.type === "kill_feed" || (ev.killer !== undefined && ev.victim !== undefined)) {
-      this._pushKillLine(ev);
-    } else if (ev.type === "climate_banner" || ev.event !== undefined) {
-      this._showClimateBanner(ev);
-    }
+    if (ev.type === "kill_feed" || (ev.killer !== undefined && ev.victim !== undefined)) this._pushKillLine(ev);
+    else if (ev.type === "climate_banner" || ev.event !== undefined) this._showClimateBanner(ev);
   }
   _showNotice(message) {
     const feed = el("kill-feed");
@@ -266,13 +272,10 @@ export class HudController {
     line.innerHTML = `<b>${ev.killer ?? "?"}</b> eliminated ${ev.victim ?? "?"} ${ev.cause ? `(${ev.cause})` : ""}`;
     feed.appendChild(line);
     while (feed.children.length > 6) feed.removeChild(feed.firstChild);
-    setTimeout(() => line.remove(), 6000);
-  }
-
+    setTimeout(() => line.remove(), 6000); }
   _showClimateBanner(ev) {
     const banner = el("climate-banner");
-    const eventName = typeof ev.event === "string" ? ev.event
-      : (ev.event?.name ?? String(ev.event ?? ""));
+    const eventName = typeof ev.event === "string" ? ev.event : (ev.event?.name ?? String(ev.event ?? ""));
     banner.textContent = ev.message ?? CLIMATE_LABEL[eventName] ?? eventName;
     banner.classList.remove("hidden");
     clearTimeout(this._climateBannerTimer);
@@ -281,12 +284,11 @@ export class HudController {
   getSelectedSlot() { return this.selectedSlot; }
 
   setSelectedSlot(slot) {
-    const next = slot === null || slot === undefined ? null
-      : (slot === this.selectedSlot ? null : Math.max(0, Math.min(4, Number(slot))));
-    const prev = this.selectedSlot;
-    this.selectedSlot = next;
-    this._paintSlot(prev); this._paintSlot(next);
-    if (next !== prev) this.onSelectSlot?.(next);
+    // Pure setter: never toggles and never re-enters onSelectSlot (fixes the
+    // historical selectSlot <-> setSelectedSlot infinite mutual deselect).
+    this.selectedSlot = slot === null || slot === undefined ? null
+      : Math.max(0, Math.min(4, Number(slot)));
+    for (let i = 0; i < 5; i++) this._paintSlot(i);
   }
 
   _paintSlot(slot) {

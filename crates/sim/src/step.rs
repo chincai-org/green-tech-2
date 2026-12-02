@@ -689,15 +689,29 @@ impl World {
             _ => return,
         };
         let (x, y) = self.entity(id).map(|e| (e.x, e.y)).unwrap_or((0.0, 0.0));
+        let (drop_wood, drop_biomass, drop_credits) = lumberjack_drop(kind);
         let credited = killer.or_else(|| self.nearest_player_entity(x, y));
         if let Some(pid) = credited {
-            let (wood, biomass, credits) = lumberjack_drop(kind);
             if let Some(p) = self.players.get_mut(&pid) {
-                economy::grant(p, wood, biomass);
-                p.credits += credits as f32;
+                economy::grant(p, drop_wood, drop_biomass);
+                p.credits += drop_credits as f32;
             }
             self.grant_xp_to(pid, lumberjack_kill_xp(kind));
         }
+        // Juicy kill feedback: golden loot floating text + leaf burst.
+        self.pending_events.push(GameEventDto::FloatingText {
+            x,
+            y,
+            text: format!("+{}\u{1fab5} +{}\u{1f33f} +{}\u{2697}", drop_wood, drop_biomass, drop_credits),
+            color: "#ffd700".into(),
+        });
+        self.pending_events.push(GameEventDto::ParticleBurst {
+            x,
+            y,
+            particle: "leaves".into(),
+            count: 14,
+            color: "#ffd700".into(),
+        });
         self.metrics.lumberjacks_killed += 1;
         if kind.is_boss() {
             self.metrics.boss_kills += 1;
@@ -2220,6 +2234,44 @@ impl World {
             for kind in spawns {
                 let (x, y) = ai_lumberjacks::spawn_position(&mut self.rng);
                 self.spawn_lumberjack(kind, x, y);
+            }
+
+            // Raid waves: every 20 seconds, each human player gets a Lumberjack
+            // raid squad dropped 11..15 tiles from their base, announced with a
+            // red floating banner (base-defense pressure loop).
+            if (self.director.time_secs as u64) % 20 == 0 && self.director.time_secs >= 10.0 {
+                let with_brute = self.director.time_secs >= 40.0;
+                let human_positions: Vec<(f32, f32)> = self
+                    .players
+                    .iter()
+                    .filter(|(_, p)| !p.is_bot)
+                    .filter_map(|(_, p)| p.entity_id)
+                    .filter_map(|eid| self.entity(eid).map(|e| (e.x, e.y)))
+                    .collect();
+                for (hpx, hpy) in human_positions {
+                    for _ in 0..2 {
+                        let angle = self.rng.next_f32() * std::f32::consts::TAU;
+                        let (dx, dy) = angle.sin_cos();
+                        let r = (self.rng.next_range(11, 15) as f32) * TILE_SIZE;
+                        let (x, y) =
+                            grid::clamp_to_world(hpx + dx * r, hpy + dy * r, LUMBERJACK_RADIUS);
+                        self.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
+                    }
+                    if with_brute {
+                        let angle = self.rng.next_f32() * std::f32::consts::TAU;
+                        let (dx, dy) = angle.sin_cos();
+                        let r = (self.rng.next_range(11, 15) as f32) * TILE_SIZE;
+                        let (x, y) =
+                            grid::clamp_to_world(hpx + dx * r, hpy + dy * r, LUMBERJACK_RADIUS);
+                        self.spawn_lumberjack(EntityKind::ChainsawBrute, x, y);
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: hpx,
+                        y: hpy - 40.0,
+                        text: "\u{2694}\u{fe0f} LUMBERJACK RAID INCOMING!".into(),
+                        color: "#ff4757".into(),
+                    });
+                }
             }
         }
     }

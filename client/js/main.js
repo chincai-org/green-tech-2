@@ -27,7 +27,8 @@ class Game {
     this.particles = new ParticleSystem();
     this.audio = new AudioEngine();
     this.hud = new HudController({
-      onSelectSlot: (s) => this.selectSlot(s),
+      onSelectSlot: (s) => { this.selectedSlot = s; },
+      onUseAbility: () => this.useAbility(),
       onBuyTechPip: (b) => this.net.sendBuyTechPip(b),
       onSelectEvolution: (c) => this.net.sendSelectEvolution(c),
       onPlaceBounty: (p) => this.net.sendPlaceBounty(p),
@@ -39,6 +40,7 @@ class Game {
     this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 };
     this.selectedSlot = null;
     this.mouseDown = false;
+    this.lastPlacedTile = null; // { tx, ty, time } for continuous drag-to-build
     this.lastActionFire = 0;
     this.inputSeq = 0;
     this.lastInputSent = 0;
@@ -64,7 +66,6 @@ class Game {
     this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; } });
     requestAnimationFrame((t) => this.frame(t));
   }
-
   onServerMsg(msg) {
     switch (msg.type) {
       case "welcome":
@@ -76,9 +77,7 @@ class Game {
         this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
         this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
         break;
-      case "evolution_available":
-        this.hud.showEvolutionPrompt(msg.level, msg.options || []);
-        break;
+      case "evolution_available": this.hud.showEvolutionPrompt(msg.level, msg.options || []); break;
       case "notice": this.hud.pushEvent({ type: "notice", message: msg.message }); break;
       default: break;
     }
@@ -89,21 +88,15 @@ class Game {
     this.selfState = snap.self_state ?? this.selfState;
     this.climate = snap.climate ?? this.climate;
     for (const ev of snap.events || []) this._gameEvent(ev);
-    if (this.selfState) {
-      if (this.lastSelfHp != null && this.selfState.hp < this.lastSelfHp) {
-        this.particles.triggerShake(5, 0.2);
-        this.audio.playCue("hurt");
-      }
-      this.lastSelfHp = this.selfState.hp;
-    }
+    const s = this.selfState;
+    if (s && this.lastSelfHp != null && s.hp < this.lastSelfHp) { this.particles.triggerShake(5, 0.2); this.audio.playCue("hurt"); }
+    if (s) this.lastSelfHp = s.hp;
   }
 
   _gameEvent(ev) {
     if (!ev) return;
     switch (ev.type) {
-      case "floating_text":
-        this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff");
-        break;
+      case "floating_text": this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff"); break;
       case "particle_burst":
         this.particles.addBurst(ev.x, ev.y, ev.particle, ev.count || 8, ev.color);
         if ((ev.count || 8) >= 20) this.particles.triggerShake(4, 0.15);
@@ -116,14 +109,11 @@ class Game {
       case "climate_banner":
         this.hud.pushEvent({ type: "climate", message: ev.message, event: ev.event });
         if (ev.event === "AcidRain") this.audio.playCue("thunder");
-        break;
-      case "boss_alert":
+        break;      case "boss_alert":
         this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
         this.particles.triggerShake(10, 0.5);
         break;
-      case "emote_bubble":
-        this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
-        break;
+      case "emote_bubble": this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id }); break;
       default: break;
     }
   }
@@ -132,18 +122,15 @@ class Game {
     // Cosmetics may have changed; refresh the REST profile immediately.
     this.net.getProfile().catch(() => {});
   }
-
   _bindInput() {
     addEventListener("keydown", (e) => this._keyDown(e));
     addEventListener("keyup", (e) => this.keys.delete(e.code));
-    // Modal inputs must never trigger gameplay hotkeys.
-    addEventListener("blur", () => this.keys.clear());
+    addEventListener("blur", () => this.keys.clear()); // modal inputs must not trigger hotkeys
     addEventListener("mousemove", (e) => this._mouseMove(e));
     this.renderer.canvas.addEventListener("mousedown", (e) => this._mouseDown(e));
     addEventListener("mouseup", (e) => this._mouseUp(e));
     this.renderer.canvas.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      this.selectSlot(null);
+      e.preventDefault(); this.selectSlot(null); // right-click cancels placement
     });
     addEventListener("resize", () => this.net.sendViewport(innerWidth, innerHeight));
   }
@@ -152,64 +139,66 @@ class Game {
     // Ignore gameplay hotkeys while typing in modal inputs.
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName)) return;
     this.keys.add(e.code);
-    if (e.code === "Space") {
-      e.preventDefault();
-      this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY);
-      this.audio.playCue("ability");
-      return;
-    }
+    if (e.code === "Space") { e.preventDefault(); this.useAbility(); return; }
     if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame()
       if (!e.repeat) {
         this.lastActionFire = performance.now();
-        const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
-        this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
-        this.renderer.triggerSwing?.(aim);
-        this.audio.playCue("chop");
+        this._primaryAction(this.mouse.worldX, this.mouse.worldY);
       }
       return;
     }
     if (e.code === "KeyC") this.net.sendEmote(EMOTES[(Math.random() * EMOTES.length) | 0]);
     if (e.code === "KeyB" || e.code === "Escape") this.modals.toggle();
     const slot = KEY_TO_SLOT[e.code];
-    if (slot != null) this.selectSlot(slot);
+    // Pressing the already-selected slot toggles it off (right-click also cancels).
+    if (slot != null) this.selectSlot(this.selectedSlot === slot ? null : slot);
   }
 
   _mouseMove(e) {
-    this.mouse.x = e.clientX;
-    this.mouse.y = e.clientY;
+    this.mouse.x = e.clientX; this.mouse.y = e.clientY;
     const w = this.renderer.screenToWorld(e.clientX, e.clientY);
-    this.mouse.worldX = w.x;
-    this.mouse.worldY = w.y;
+    this.mouse.worldX = w.x; this.mouse.worldY = w.y;
   }
-
   _mouseDown(e) {
     if (e.button !== 0) return;
     this.mouseDown = true;
     const w = this.renderer.screenToWorld(e.clientX, e.clientY);
-    this._primaryAction(w.x, w.y);
+    if (this.selectedSlot != null) this._placeAt(w.x, w.y, performance.now());
+    else this._primaryAction(w.x, w.y);
   }
 
-  _mouseUp(e) {
-    if (e.button === 0) this.mouseDown = false;
+  _mouseUp(e) { if (e.button === 0) this.mouseDown = false; }
+
+  /** Aim angle from the camera to a world point (mouse cursor). */
+  _aimAt(p) { return Math.atan2(p.worldY - this.camera.y, p.worldX - this.camera.x); }
+
+  /** Place the selected structure at world (x, y) with instant local feedback. */
+  _placeAt(x, y, now) {
+    const tx = Math.floor(x / 64), ty = Math.floor(y / 64);
+    this.net.sendPlaceStructure(slotName(this.selectedSlot), tx, ty);
+    this.audio.playCue(this.selectedSlot === 0 ? "plant" : "upgrade");
+    this.particles.addBurst(tx * 64 + 32, ty * 64 + 32, "leaves", 6, "#2ecc71");
+    this.lastPlacedTile = { tx, ty, time: now };
   }
 
-  /** Primary action at world (x, y): chop/place/aim effects. */
-  _primaryAction(x, y) {
-    if (this.selectedSlot != null) {
-      this.net.sendPlaceStructure(slotName(this.selectedSlot), Math.floor(x / 64), Math.floor(y / 64));
-    } else {
-      const aim = Math.atan2(y - this.camera.y, x - this.camera.x);
-      this.net.sendPrimaryAction(x, y);
-      this.renderer.triggerSwing?.(aim);
-      this.audio.playCue("chop");
+  /** Fire the class ability at the cursor (Space key or side-panel click). */
+  useAbility() {
+    this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY);
+    this.audio.playCue("ability");
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      this.particles.addBurst(this.camera.x + Math.cos(a) * 80, this.camera.y + Math.sin(a) * 80, "pollen", 1, "#7cf7a5", 90);
     }
   }
-
-  selectSlot(slot) {
-    this.selectedSlot = slot;
-    this.hud.setSelectedSlot(slot);
+  /** Primary action at world (x, y): chop/aim effects. */
+  _primaryAction(x, y) {
+    const aim = this._aimAt({ worldX: x, worldY: y });
+    this.net.sendPrimaryAction(x, y);
+    this.renderer.triggerSwing?.(aim);
+    this.audio.playCue("chop");
   }
 
+  selectSlot(slot) { this.selectedSlot = slot; this.hud.setSelectedSlot(slot); }
   _moveVec() {
     let mx = 0, my = 0;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) my -= 1;
@@ -232,7 +221,7 @@ class Game {
     if (this.joined) this.snapshots.stepLocalPrediction(mx, my, speed, dt);
 
     if (this.joined && now - this.lastInputSent >= 1000 / TICK_SEND_HZ) {
-      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
+      const aim = this._aimAt(this.mouse);
       this.inputSeq++;
       this.net.sendInput(this.inputSeq, mx, my, sprint, aim);
       this.lastInputSent = now;
@@ -244,10 +233,16 @@ class Game {
         (this.mouseDown || this.keys.has("KeyE")) &&
         now - this.lastActionFire >= CHOP_FIRE_INTERVAL_MS) {
       this.lastActionFire = now;
-      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
-      this.net.sendPrimaryAction(this.mouse.worldX, this.mouse.worldY);
-      this.renderer.triggerSwing?.(aim);
-      this.audio.playCue("chop");
+      this._primaryAction(this.mouse.worldX, this.mouse.worldY);
+    }
+
+    // Drag-to-build: keep placing on new tiles while a slot is selected & held.
+    if (this.joined && this.selectedSlot != null && this.mouseDown) {
+      const tx = Math.floor(this.mouse.worldX / 64), ty = Math.floor(this.mouse.worldY / 64);
+      const last = this.lastPlacedTile;
+      if (last && (tx !== last.tx || ty !== last.ty) && now - last.time >= 150) {
+        this._placeAt(this.mouse.worldX, this.mouse.worldY, now);
+      }
     }
 
     if (this.joined && now - this.lastPing >= PING_MS) {
@@ -259,14 +254,12 @@ class Game {
     if (state) {
       // Camera locked to the predicted local position: no relative jitter.
       const localPos = this.snapshots.latestSelfPos();
-      this.camera.x = localPos.x;
-      this.camera.y = localPos.y;
+      this.camera.x = localPos.x; this.camera.y = localPos.y;
       this.renderer.setCamera(this.camera.x, this.camera.y);
       const w = this.renderer.screenToWorld(this.mouse.x, this.mouse.y);
       this.mouse.worldX = w.x;
       this.mouse.worldY = w.y;
-      const aim = Math.atan2(this.mouse.worldY - this.camera.y, this.mouse.worldX - this.camera.x);
-      this.renderer.setAim?.(aim);
+      this.renderer.setAim?.(this._aimAt(this.mouse));
       this.hud.update(this.selfState, this.climate, this.selectedSlot, state.entities || []);
       this._climateAmbient();
     }
@@ -300,7 +293,7 @@ class Game {
     return null;
   }
 }
-
 // Entrypoint: boot when the DOM is ready (index.html loads this as a module).
+export { Game };
 const game = new Game();
 game.start().catch((err) => console.error("GT2 boot failed:", err));

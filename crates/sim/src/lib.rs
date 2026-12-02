@@ -668,6 +668,50 @@ impl World {
             .map(|e| (e.x, e.y))
             .expect("human sprout entity");
         let (ctx, cty) = grid::tile_of(px, py);
+        // Home Base "Mother Tree" Sanctuary: an owned Golden Eco-Shrine within
+        // 1..2 tiles plus 3 owned Mature trees within 2..4 tiles — an immediate
+        // healing, credit-generating core the player defends with structures.
+        let (mctx, mcty) = self.find_free_tile_near(ctx, cty, 2).unwrap_or((ctx, cty));
+        {
+            let (x, y) = grid::tile_center(mctx, mcty);
+            self.alloc_entity(
+                EntityKind::Tree,
+                x,
+                y,
+                TreeStage::GoldenEcoShrine.hp(),
+                EntityBody::Tree {
+                    owner: Some(pid),
+                    stage: TreeStage::GoldenEcoShrine,
+                    age: TREE_MATURE_AGE_SECS + 5.0,
+                    growth_total: 0.0,
+                    regrow_in: None,
+                },
+            );
+        }
+        for _ in 0..3 {
+            let ox = self.rng.next_range(2, 4) as i32
+                * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let oy = self.rng.next_range(2, 4) as i32
+                * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
+            let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
+            if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, 4) {
+                let (x, y) = grid::tile_center(tx, ty);
+                self.alloc_entity(
+                    EntityKind::Tree,
+                    x,
+                    y,
+                    TreeStage::Mature.hp(),
+                    EntityBody::Tree {
+                        owner: Some(pid),
+                        stage: TreeStage::Mature,
+                        age: TREE_MATURE_AGE_SECS + 5.0,
+                        growth_total: 0.0,
+                        regrow_in: None,
+                    },
+                );
+            }
+        }
         for i in 0..7 {
             let (min_d, max_d) = if i < 2 { (1, 2) } else { (2, 7) };
             let ox = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
