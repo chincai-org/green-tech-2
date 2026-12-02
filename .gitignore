@@ -24,3 +24,10 @@ rustc-ice-*.txt
 #.idea/
 
 reference/
+
+# Local SQLite database & environment files
+*.db
+*.db-wal
+*.db-shm
+.env
+
