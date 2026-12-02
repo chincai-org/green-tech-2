@@ -75,16 +75,57 @@ pub async fn checkout_handler(
         )
     })?;
 
-    // Real Stripe mode: hand back a hosted Checkout URL for the client to open.
-    if state.config.stripe_secret_key.is_some() && req.payment_method == PaymentMethod::Stripe {
-        let checkout_url = format!(
-            "{}/api/shop/stripe-start?sku={}&idem_key={}",
-            state.config.public_base_url, req.sku, req.idem_key
-        );
-        return Ok(Json(CheckoutResponse::CheckoutUrl {
-            sku: req.sku,
-            checkout_url,
-        }));
+    // Real Stripe mode: create a Stripe Checkout Session via REST API and
+    // return its hosted checkout_url (`SPEC.md` §5.3).
+    if let Some(secret) = state.config.stripe_secret_key.as_deref() {
+        if req.payment_method == PaymentMethod::Stripe {
+            let cents = sku.price_usd_cents.ok_or_else(|| {
+                err(
+                    StatusCode::BAD_REQUEST,
+                    "credit-only SKU cannot use Stripe checkout",
+                )
+            })?;
+            let success_url = format!("{}/?checkout=success", state.config.public_base_url);
+            let cancel_url = format!("{}/?checkout=cancel", state.config.public_base_url);
+            let params = [
+                ("mode", "payment".to_string()),
+                ("success_url", success_url),
+                ("cancel_url", cancel_url),
+                ("line_items[0][quantity]", "1".to_string()),
+                ("line_items[0][price_data][currency]", "usd".to_string()),
+                ("line_items[0][price_data][unit_amount]", cents.to_string()),
+                (
+                    "line_items[0][price_data][product_data][name]",
+                    sku.display_name.to_string(),
+                ),
+                ("metadata[user_id]", user_id.to_string()),
+                ("metadata[sku]", req.sku.clone()),
+                ("metadata[idem_key]", req.idem_key.clone()),
+            ];
+            let resp = reqwest::Client::new()
+                .post("https://api.stripe.com/v1/checkout/sessions")
+                .bearer_auth(secret)
+                .form(&params)
+                .send()
+                .await
+                .map_err(|e| err(StatusCode::BAD_GATEWAY, &format!("stripe request: {e}")))?;
+            if !resp.status().is_success() {
+                return Err(err(StatusCode::BAD_GATEWAY, "stripe session creation failed"));
+            }
+            let body: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| err(StatusCode::BAD_GATEWAY, &format!("stripe json: {e}")))?;
+            let checkout_url = body
+                .get("url")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| err(StatusCode::BAD_GATEWAY, "stripe response missing url"))?
+                .to_string();
+            return Ok(Json(CheckoutResponse::CheckoutUrl {
+                sku: req.sku,
+                checkout_url,
+            }));
+        }
     }
 
     // Sandbox test cards: 4000 0000 0000 0002 (and any ...0002 suffix) decline.
@@ -308,3 +349,46 @@ pub async fn claim_battle_pass_handler(
     state.sync_user_credits(user_id, profile.carbon_credits);
     Ok(Json(profile))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::verify_stripe_signature;
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn sign_for(secret: &str, ts: i64, body: &[u8]) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(ts.to_string().as_bytes());
+        mac.update(b".");
+        mac.update(body);
+        let hex: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("t={ts},v1={hex}")
+    }
+
+    #[test]
+    fn stripe_signature_verifies_fresh_and_rejects_stale_or_tampered() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let secret = "whsec_test_secret";
+        let body = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+
+        let fresh_sig = sign_for(secret, now, body);
+        assert!(verify_stripe_signature(secret, body, &fresh_sig));
+
+        // Stale > 300s must fail replay check.
+        let stale_sig = sign_for(secret, now - 600, body);
+        assert!(!verify_stripe_signature(secret, body, &stale_sig));
+
+        // Tampered body must fail HMAC check.
+        assert!(!verify_stripe_signature(secret, br#"{"tampered":true}"#, &fresh_sig));
+    }
+}
+

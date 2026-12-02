@@ -761,6 +761,15 @@ impl World {
         if let Some(p) = self.players.get_mut(&player_id) {
             p.sprout_class = target;
             p.pending_evolution = None;
+            // Re-arm the next evolution gate immediately if the player already
+            // crossed it while deferring their previous evolution choice.
+            if let Some(&next_gate) =
+                green_tech_protocol::EVOLUTION_LEVELS.get(target.tier() as usize)
+            {
+                if p.level >= next_gate {
+                    p.pending_evolution = Some(next_gate);
+                }
+            }
         }
         let new_level = self.players.get(&player_id).map(|p| p.level).unwrap_or(1);
         if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
