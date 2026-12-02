@@ -10,6 +10,7 @@ import { HudController } from "./hud.js?v=5";
 import { Minimap } from "./minimap.js?v=5";
 import { ModalController } from "./modals.js?v=5";
 import { IntroOverlay } from "./intro.js?v=5";
+import { T } from "./telemetry.js?v=5";
 
 const TICK_SEND_HZ = 30;
 const PING_MS = 2000;
@@ -53,7 +54,7 @@ class Game {
     this._bindInput();
     // Live client state for automated end-to-end tests.
     window.__GT2 = { net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
-      renderer: this.renderer, particles: this.particles, audio: this.audio, game: this };
+      renderer: this.renderer, particles: this.particles, audio: this.audio, game: this, telemetry: T };
   }
 
   async start() {
@@ -78,6 +79,8 @@ class Game {
 
   _snapshot(snap) {
     const wasDead = this.isDead();
+    T.recordSnapshot((snap.entities?.length) || 0);
+    T.noteAck(snap.last_input_seq);
     this.snapshots.pushSnapshot(snap);
     this.selfState = snap.self_state ?? this.selfState;
     this.climate = snap.climate ?? this.climate;
@@ -94,6 +97,7 @@ class Game {
 
   _gameEvent(ev) {
     if (!ev) return;
+    T.recordEvent(ev.type);
     switch (ev.type) {
       case "floating_text": this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff"); break;
       case "particle_burst":
@@ -260,6 +264,7 @@ class Game {
   frame(now) {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    T.recordFrame(dt * 1000);
 
     const { mx, my } = this._moveVec();
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
@@ -274,6 +279,7 @@ class Game {
     if (this.joined && now - this.lastInputSent >= 1000 / TICK_SEND_HZ) {
       const aim = this._aimAt(this.mouse);
       this.inputSeq++;
+      T.markInputSent(this.inputSeq);
       this.net.sendInput(this.inputSeq, mx, my, sprint, aim);
       this.lastInputSent = now;
     }

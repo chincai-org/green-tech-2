@@ -23,6 +23,178 @@ function newestMtimeMs(dir: string): number {
   return max;
 }
 
+/** Issue tags that represent feel/quality gaps rather than hard correctness bugs. */
+const EXPERIENCE_GAP_TAGS = ["EXPERIENCE_GAP", "AUDIO_SILENT", "JANK", "AI_DEAD", "UX_BUG", "HUD_CLIP"];
+
+function issueTag(issue: string): string {
+  const m = issue.match(/\[([A-Z_]+)\]/);
+  return m ? m[1] : "UNKNOWN";
+}
+
+function fmtNum(v: unknown, fallback: string | number = "n/a"): string {
+  return typeof v === "number" && Number.isFinite(v) ? String(v) : String(fallback);
+}
+
+function fmtBool(v: unknown): string {
+  if (v === true) return "✅ yes";
+  if (v === false) return "❌ no";
+  return "— skipped";
+}
+
+/**
+ * Formats the rich, structured Game Experience Scorecard for the main agent:
+ * overall score/pass-fail, frame pacing, movement & netcode feel, pacing &
+ * world density, combat/AI/juice, HUD & multi-viewport layout, and the split
+ * between blocking issues and experience gaps.
+ */
+function formatExperienceScorecard(report: any, mode: string): string {
+  const sc = report.experienceScorecard;
+  const exp = report.experience || {};
+  const fp = report.framePacing || {};
+  const mv = report.movementTelemetry || {};
+  const pacing = report.pacingTelemetry || {};
+  const combat = report.combatAndAiTelemetry || {};
+  const inter = report.interactionTelemetry || {};
+  const issues: string[] = report.issues || [];
+
+  const blockingIssues = issues.filter((i) => !EXPERIENCE_GAP_TAGS.includes(issueTag(i)));
+  const experienceGaps = issues.filter((i) => EXPERIENCE_GAP_TAGS.includes(issueTag(i)));
+
+  const L: string[] = [];
+  L.push(`# 🎮 Game Experience Scorecard — ${report.ok ? "✅ PASS" : "❌ FAIL"}`);
+  if (sc) {
+    L.push(
+      `**Overall Experience Score: ${fmtNum(sc.score, "0")}/100 (${String(sc.grade ?? "ungraded")})** · Mode: \`${mode}\` · Session: ${fmtNum(report.sessionSecs, "?")}s · Weights: frame ${sc.weights?.framePacing} / netcode ${sc.weights?.netcode} / juice ${sc.weights?.juice} / audio ${sc.weights?.audio} / AI ${sc.weights?.ai}`
+    );
+  } else {
+    L.push(`No experience scorecard produced (Mode: \`${mode}\`, Session: ${fmtNum(report.sessionSecs, "?")}s) — the run failed before telemetry collection.`);
+  }
+  L.push("");
+
+  // --- Frame Pacing -------------------------------------------------------
+  const fs2 = fp.framePacing || sc?.breakdown?.framePacing || {};
+  L.push("## ⚡ Frame Pacing");
+  L.push(
+    `- Avg FPS: **${fmtNum(fp.avgFps ?? fs2.avgFps)}** · p95 frame: **${fmtNum(fp.p95FrameMs ?? fs2.p95FrameMs, "n/a")}ms** · max frame: ${fmtNum(fp.maxFrameMs ?? fs2.maxFrameMs, "n/a")}ms · jank frames >33ms: ${fmtNum(fp.jankFramesOver33ms ?? fs2.jankFramesOver33ms, "n/a")}`
+  );
+  L.push(
+    `- Snapshot cadence: ${fmtNum(fp.snapshotHz, "n/a")} Hz · input→ack p95 latency: ${fmtNum(fp.ackLatencyP95Ms, "n/a")}ms (${fmtNum(exp.ackCount, 0)} ack samples)`
+  );
+  L.push("");
+
+  // --- Movement & Netcode Feel --------------------------------------------
+  L.push("## 🏃 Movement & Netcode Feel");
+  L.push(
+    `- Walk (1.2s): client \`${fmtNum(mv.clientMovedPx)}px\` vs server \`${fmtNum(mv.serverMovedPx)}px\` (${fmtNum(mv.clientWalkPxPerSec)}px/s client vs ${fmtNum(mv.serverWalkPxPerSec)}px/s server) · reverse frames while walking: ${fmtNum(mv.reverseFramesWhileWalking, "n/a")}`
+  );
+  L.push(
+    `- Sprint parity: ${fmtNum(mv.sprintClientPxPerSec, "n/a")}px/s client vs ${fmtNum(mv.sprintServerPxPerSec, "n/a")}px/s server (expected ~320) · hostiles near spawn: ${fmtNum(mv.hostileNearSpawn, "n/a")}`
+  );
+  L.push(
+    `- Post-stop slideback: **${fmtNum(mv.postStopSlidebackPx)}px** (<= 6.0 required) · max client/server gap: **${fmtNum(mv.maxServerClientGapPx)}px** (<= 45.0 required) · DOM mutations: ${fmtNum(mv.domMutationsPerSec, "n/a")}/sec`
+  );
+  L.push("");
+
+  // --- Pacing & World Density ----------------------------------------------
+  L.push("## 🌍 Pacing & World Density");
+  L.push(
+    `- At spawn: nearest tree **${fmtNum(pacing.nearestTreeDistAtSpawn, "?")}px** · nearest enemy **${fmtNum(pacing.nearestEnemyDistAtSpawn, "?")}px** · entities in viewport **${fmtNum(pacing.entitiesInViewportAtSpawn, "?")}**`
+  );
+  L.push(
+    `- Now: viewport density (mean entities/snapshot) **${fmtNum(exp.viewportDensity, "n/a")}** · last snapshot entities ${fmtNum(exp.lastSnapshotEntities, "n/a")}`
+  );
+  L.push(
+    `- Time to first resource gain: ${pacing.timeToFirstResourceGainMs == null ? "n/a" : `${fmtNum(pacing.timeToFirstResourceGainMs)}ms`} · wood gained during hold-to-chop: ${fmtNum(inter.woodGainedDuringHold, "n/a")}`
+  );
+  if (combat.climate) {
+    const c = combat.climate;
+    L.push(
+      `- Climate over session: carbon ${fmtNum(c.carbonStart)} → ${fmtNum(c.carbonEnd)} · temp ${fmtNum(c.tempStart)}°C → ${fmtNum(c.tempEnd)}°C · events seen: ${(c.activeEvents || []).join(", ") || "none"}`
+    );
+  }
+  L.push("");
+
+  // --- Combat, AI & Juice ---------------------------------------------------
+  L.push("## ⚔️ Combat, AI & Juice");
+  const ai = combat.aiEcosystem || {};
+  const juice = combat.juice || sc?.breakdown?.juice || {};
+  L.push(
+    `- Juice: particles **${fmtNum(juice.particlesSpawned ?? exp.particlesSpawned, 0)}** · floating texts **${fmtNum(juice.floatingTextsSpawned ?? exp.floatingTextsSpawned, 0)}** · screen shakes **${fmtNum(juice.shakes ?? exp.shakes, 0)}**`
+  );
+  const cueList = Object.entries(exp.audioEvents || {})
+    .map(([k, v]) => `${k}×${v}`)
+    .join(", ");
+  L.push(
+    `- Audio: cues fired **${fmtNum((sc?.breakdown?.audio?.cuesFired), "n/a")}** (${cueList || "none"}) · dropped (headless lock) ${fmtNum(exp.audioDropped, 0)} · unlocked ${fmtBool(exp.audioUnlocked)}`
+  );
+  L.push(
+    `- AI ecosystem: bot eco-score Δ **${fmtNum(ai.botEcoScoreDelta, 0)}** · kill-feed events **${fmtNum(ai.killFeedEvents, 0)}** · leaderboard rows ${fmtNum(ai.leaderboardRows, "n/a")}${ai.leaderboardChanged === true ? " (live/changed)" : ""} · lumberjacks seen in viewport ${fmtNum(combat.lumberjacksSeen, "n/a")}`
+  );
+  if (mode === "deep") {
+    L.push(
+      `- Deep combat: engaged ${fmtBool(combat.engaged)} · lumberjack HP decreased ${fmtBool(combat.lumberjackHpDecreased)} · removed after damage ${fmtBool(combat.lumberjackRemovedAfterDamage)} · wave refilled ${fmtBool(combat.waveRefilled)} · turret built ${fmtBool(combat.turretBuilt)} · police officer/projectile seen ${fmtBool(combat.officerOrProjectileSeen)} · damage feedback texts ${fmtNum(combat.damageFeedbackTexts, 0)}`
+    );
+    const eco = report.economyTelemetry || {};
+    L.push(
+      `- Deep economy (sandbox): checkout ${fmtBool(eco.checkoutOk)} · idempotent replay ${fmtBool(eco.idempotentReplay)} · declined card rejected ${fmtBool(eco.declinedCardRejected)} · bounty placed ${fmtBool(eco.bountyPlaced)}`
+    );
+  } else {
+    L.push("- Deep combat/economy stages skipped (run `playtest_verify` with `mode: \"deep\"` for live Lumberjack combat, turret AI, sandbox checkout, bounty, and the combat filmstrip).");
+  }
+  L.push("");
+
+  // --- HUD & Multi-Viewport Layout -----------------------------------------
+  L.push("## 🖼️ HUD & Multi-Viewport Layout");
+  for (const vp of report.viewport || []) {
+    const overlapCount = (vp.overlaps || []).length;
+    const clips: string[] = [];
+    if (vp.guideControlsClipped) clips.push("#controls-guide clipped");
+    if (vp.leaderboardClipped) clips.push("#leaderboard-panel clipped");
+    L.push(
+      `- ${vp.w}×${vp.h}: **${overlapCount} overlap(s)**${clips.length ? ` · ⚠️ ${clips.join(" + ")}` : " · no clipping"}`
+    );
+    for (const ov of vp.overlaps || []) {
+      L.push(`    - \`${ov.panelA}\` ⤫ \`${ov.panelB}\` (${ov.overlapRect}, ${ov.overlapPx2}px²)`);
+    }
+  }
+  L.push(
+    `- Store modal open ${fmtBool(inter.modalOpen)} · Google sign-in ${fmtBool(inter.googleSignedIn)} · hotbar selection stable ${fmtBool(inter.hotbarStayedSelectedAfter250ms)} · tech pip bought ${fmtBool(inter.pipBought)} · sapling placed ${fmtBool(inter.saplingPlaced)} · police station built ${fmtBool(inter.policeStationBuilt)}`
+  );
+  if ((report.consoleErrors || []).length || (report.failedAssets || []).length) {
+    L.push(
+      `- ⚠️ Console errors: ${(report.consoleErrors || []).join(" | ") || "none"} · failed HTTP: ${(report.failedAssets || []).join(", ") || "none"}`
+    );
+  }
+  L.push("");
+
+  // --- Blocking Issues vs Experience Gaps ----------------------------------
+  if (issues.length === 0) {
+    L.push("## ✅ Zero Blocking Issues, Zero Experience Gaps");
+    L.push("");
+  } else {
+    L.push("## 🚫 Blocking Issues (must fix before `git commit`)");
+    if (blockingIssues.length === 0) {
+      L.push("- None.");
+    } else {
+      for (const issue of blockingIssues) L.push(`- ${issue}`);
+    }
+    L.push("");
+    L.push("## 📉 Experience Gaps (feel/quality deductions — also gate the pass status)");
+    if (experienceGaps.length === 0) {
+      L.push("- None.");
+    } else {
+      for (const issue of experienceGaps) L.push(`- ${issue}`);
+    }
+    L.push("");
+  }
+
+  const shotNames = (report.screenshots || []).map((p: string) => path.basename(p)).join("`, `");
+  L.push(
+    `Screenshots from this run: \`${shotNames || "none"}\` (key frames are attached above; all are cached at \`/tmp/gt2-playtest-latest/\`). Inspect them for visual clutter, sprite misalignment, or HUD overlap. (Cached report: \`.pi/playtest-last-report.json\`.)`
+  );
+  return L.join("\n");
+}
+
 export default function playtestGateExtension(pi: ExtensionAPI) {
   let lastEditMs = 0;
 
@@ -98,12 +270,13 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
     name: "playtest_verify",
     label: "Playtest & Visual/Feel Gate",
     description:
-      "Builds `green-tech-server`, spawns an isolated ephemeral server on a free port with a fresh SQLite DB, drives headless Chromium through a live gameplay session (movement, chopping, hotbar building, tech pip upgrade, modal open), checks HUD bounding-box overlaps, client/server speed sync, and simulation invariants, and returns live PNG screenshots + pass/fail telemetry.",
+      "Builds `green-tech-server`, spawns an isolated ephemeral server on a free port with a fresh SQLite DB, drives headless Chromium through a live gameplay session, and returns a structured Game Experience Scorecard (overall 0–100 score & pass/fail, frame pacing, movement/netcode feel, world density, combat/AI/juice, HUD multi-viewport layout, and blocking issues vs experience gaps) plus live PNG screenshots. `mode: 'standard'` runs the core stages; `mode: 'deep'` additionally exercises live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty, and captures a combat filmstrip.",
     promptSnippet:
-      "Run isolated server + headless Chromium visual & game-feel verification (returns screenshots + HUD/netcode/sim pass-fail metrics)",
+      "Run isolated server + headless Chromium visual & game-feel verification; returns a Game Experience Scorecard (0-100 score, frame pacing, netcode feel, world density, combat/AI/juice, HUD layout) with live screenshots",
     promptGuidelines: [
       "Always call `playtest_verify` after modifying `crates/sim`, `crates/server`, or `client/` and before running `git commit` or claiming gameplay/UI fixes are complete.",
       "Never rely on an externally running server on port 3000; `playtest_verify` automatically compiles and spawns its own isolated ephemeral server.",
+      "Use `mode: \"deep\"` when you need to verify combat feel, AI activity, audio/juice counters, or the sandbox economy — `mode: \"standard\"` is the faster default.",
     ],
     parameters: Type.Object({
       skipBuild: Type.Optional(
@@ -111,29 +284,36 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
           description: "Skip `cargo build -p green-tech-server` only if no Rust files changed (default: false).",
         })
       ),
+      mode: Type.Optional(
+        Type.Union([Type.Literal("standard"), Type.Literal("deep")], {
+          description:
+            "Playtest depth: 'standard' (default) runs spawn/pacing, movement/frame-pacing, building/resources, and HUD audits; 'deep' additionally runs live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty flow, and a combat filmstrip (passed to the harness as --mode=...).",
+        })
+      ),
     }),
 
     async execute(_toolCallId, params, _signal, onUpdate, ctx) {
       const cwd = ctx.sessionManager.getCwd();
       const scriptPath = path.join(cwd, "scripts", "playtest-harness.mjs");
+      const mode = params.mode === "deep" ? "deep" : "standard";
 
       onUpdate?.({
         content: [
           {
             type: "text",
-            text: "Building `green-tech-server`, spawning ephemeral server, and running headless Chromium playtest...",
+            text: `Building \`green-tech-server\`, spawning ephemeral server, and running headless Chromium playtest (mode: ${mode})...`,
           },
         ],
-        details: { status: "running" },
+        details: { status: "running", mode },
       });
 
-      const args = [scriptPath];
+      const args = [scriptPath, `--mode=${mode}`];
       if (params.skipBuild) args.push("--skip-build");
 
       const res = spawnSync("node", args, {
         cwd,
         encoding: "utf8",
-        timeout: 240000,
+        timeout: mode === "deep" ? 420000 : 240000,
       });
 
       const reportPath = path.join(cwd, ".pi", "playtest-last-report.json");
@@ -154,40 +334,34 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
               text: `playtest_verify failed to produce a report (exit ${res.status}):\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`,
             },
           ],
-          details: { ok: false, exitCode: res.status },
+          details: { ok: false, exitCode: res.status, mode },
         };
       }
 
-      const summaryLines: string[] = [
-        `# Autonomous Playtest & Visual/Feel Report — ${report.ok ? "✅ PASS" : "❌ FAIL"}`,
-        `- **Ephemeral Server:** \`${report.ephemeralServer?.url || "N/A"}\` (auto-spawned & torn down cleanly)`,
-        `- **Walking Feel:** client moved \`${report.movementTelemetry?.clientMovedPx}px\`, server moved \`${report.movementTelemetry?.serverMovedPx}px\`, post-stop slideback \`${report.movementTelemetry?.postStopSlidebackPx}px\`, max server/client gap \`${report.movementTelemetry?.maxServerClientGapPx}px\``,
-        `- **DOM Mutation Rate:** \`${report.movementTelemetry?.domMutationsPerSec}/sec\``,
-        `- **Interactions:** hotbar select=\`${report.interactionTelemetry?.hotbarStayedSelectedAfter250ms}\`, sapling placed=\`${report.interactionTelemetry?.saplingPlaced}\`, tech pip bought=\`${report.interactionTelemetry?.pipBought}\`, store modal open=\`${report.interactionTelemetry?.modalOpen}\``,
-        `- **HUD Overlaps (1280×720):** \`${(report.hudOverlaps || []).length}\` collision(s)`,
-        "",
-      ];
-
-      if (report.issues && report.issues.length > 0) {
-        summaryLines.push("## ❌ Blocking Issues Detected (Must Fix Before Commit)");
-        for (const issue of report.issues) {
-          summaryLines.push(`- ${issue}`);
-        }
-        summaryLines.push("");
-      } else {
-        summaryLines.push("## ✅ All HUD, Netcode, Gameplay, and Simulation Feel Checks Passed!");
-        summaryLines.push("");
-      }
-
-      summaryLines.push(
-        "Inspect the attached live screenshots (`01-spawn-hud.png`, `02-gameplay-action.png`, `03-modal-store.png`) for any visual clutter, sprite misalignment, or HUD overlap."
-      );
-
       const content: Array<
         { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
-      > = [{ type: "text", text: summaryLines.join("\n") }];
+      > = [
+        {
+          type: "text",
+          text: formatExperienceScorecard(report, report.mode || mode),
+        },
+      ];
 
-      for (const shotPath of report.screenshots || []) {
+      // Attach a curated set of PNG screenshots. Deep mode generates 11
+      // shots (spawn, gameplay, filmstrip x6, climate, modal, evolution);
+      // attaching all of them bloats the tool result, so we attach the named
+      // keyframes (01-spawn, 02-gameplay, 03-modal, 06-evolution) plus at
+      // most 2 chronological deep-mode frames (filmstrip/climate) — max 6.
+      const CAP = 6;
+      const shots: string[] = Array.isArray(report.screenshots) ? report.screenshots : [];
+      const keyframeRe = /^0(1|2|3|6)-/;
+      const keyframes = shots.filter((p: string) => keyframeRe.test(path.basename(String(p))));
+      const deepExtras = shots
+        .filter((p: string) => !keyframes.includes(p))
+        .sort((a: string, b: string) => String(a).localeCompare(String(b), undefined, { numeric: true }))
+        .slice(0, Math.max(0, CAP - keyframes.length));
+      const selected = [...keyframes, ...deepExtras].slice(0, CAP);
+      for (const shotPath of selected) {
         if (typeof shotPath === "string" && fs.existsSync(shotPath)) {
           const b64 = fs.readFileSync(shotPath).toString("base64");
           content.push({
@@ -207,10 +381,17 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
 
   // Slash command: /playtest
   pi.registerCommand("playtest", {
-    description: "Run isolated ephemeral server + headless Chromium visual/feel playtest and send results to the agent",
-    handler: async (_args, _ctx) => {
+    description:
+      "Run isolated ephemeral server + headless Chromium playtest and send the Game Experience Scorecard (0–100 score, frame pacing, netcode feel, world density, combat/AI/juice, HUD layout, screenshots) to the agent",
+    handler: async (args, _ctx) => {
+      const mode = String(args || "")
+        .trim()
+        .toLowerCase()
+        .startsWith("deep")
+        ? "deep"
+        : "standard";
       pi.sendUserMessage(
-        "Run the `playtest_verify` tool now, inspect the attached screenshots and telemetry report, and fix all reported `[HUD_OVERLAP]`, `[NETCODE_BUG]`, `[SIM_BUG]`, `[BALANCE_BUG]`, and `[FEEL_FAIL]` issues."
+        `Run the \`playtest_verify\` tool now with mode "${mode}", inspect the attached Game Experience Scorecard, frame-pacing/juice breakdown, and live screenshots, and fix all reported \`[HUD_OVERLAP]\`, \`[NETCODE_BUG]\`, \`[SIM_BUG]\`, \`[BALANCE_BUG]\`, \`[FEEL_FAIL]\`, \`[EXPERIENCE_GAP]\`, and \`[AI_DEAD]\` issues.`
       );
     },
   });
