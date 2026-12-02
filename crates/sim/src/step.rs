@@ -1422,6 +1422,9 @@ impl World {
             }
         }
 
+        if self.tick.is_multiple_of(30) {
+            self.refresh_solar_bonus_cache();
+        }
         self.step_bots();
         self.step_sprouts();
         self.step_trees();
@@ -1891,7 +1894,14 @@ impl World {
             // Energy regen / sprint drain + Gaia regen.
             let entity_id = id;
             let (hp, max_hp) = self.entity(entity_id).map(|e| (e.hp, e.max_hp)).unwrap_or((0, 0));
-            let solar_boost = self.solar_energy_bonus(owner);
+            // Solar aura energy bonus: served from a 1 Hz cache so the
+            // per-sprout regen path avoids a full entity-arena scan every
+            // tick (see `refresh_solar_bonus_cache`).
+            let solar_boost = if self.tick.is_multiple_of(30) {
+                self.solar_energy_bonus(owner)
+            } else {
+                self.cached_solar_bonus.get(&owner).copied().unwrap_or(0.0)
+            };
             if let Some(p) = self.players.get_mut(&owner) {
                 if sprint {
                     p.energy -= SPRINT_ENERGY_PER_SEC * DT;
@@ -1934,6 +1944,19 @@ impl World {
             .filter(|e| matches!(&e.body, EntityBody::Structure { owner: o, .. } if *o == owner))
             .count() as f32;
         (panels * SOLAR_ENERGY_PER_PANEL).min(5.0)
+    }
+
+    /// Refreshes the per-player solar aura bonus cache once per second so
+    /// [`World::step_sprouts`] does not re-scan the whole entity list for
+    /// every sprout on every tick.
+    fn refresh_solar_bonus_cache(&mut self) {
+        self.cached_solar_bonus.clear();
+        for &owner in self.players.keys() {
+            let bonus = self.solar_energy_bonus(owner);
+            if bonus > 0.0 {
+                self.cached_solar_bonus.insert(owner, bonus);
+            }
+        }
     }
 
     // =====================================================================

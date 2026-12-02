@@ -19,10 +19,11 @@
  *    Stage (c) Building & Resources (~8s):  hotbar ergonomics, Sapling + Police
  *                                       Station placement, Tree chopping (Wood+XP),
  *                                       ability, tech pip, resource feedback.    [GAMEPLAY_FAIL]/[EXPERIENCE_GAP]
- *    Stage (d) Combat & AI Juice    (deep, ~40s): engage a live Lumberjack, verify
+ *    Stage (d) Combat & AI Juice    (deep, ~40s): engage a live Lumberjack (active
+ *                                       WASD pursuit keeps melee range), verify
  *                                       damage + entity removal + wave refill,
  *                                       Turret/Police AI activity, particles,
- *                                       floating texts, audio cues, shakes.      [EXPERIENCE_GAP]/[AUDIO_SILENT]
+ *                                       floating texts, audio cues, shakes.      [GAMEPLAY_FAIL]/[EXPERIENCE_GAP]/[AUDIO_SILENT]
  *    Stage (e) Economy & Store      (deep):  sandbox checkout + idempotent replay,
  *                                       bounty placement → radar propagation,
  *                                       evolution prompt. Best-effort gated.     [AUTH_FAIL]/[STORE_FAIL]
@@ -255,7 +256,7 @@ function inspectSourceInvariants() {
 // Experience Scorecard (pure function over telemetry stats — shared by report)
 // ---------------------------------------------------------------------------
 
-function buildExperienceScorecard(exp, combat, sessionSecs, deep) {
+export function buildExperienceScorecard(exp, combat, sessionSecs, deep) {
   // 0-100 weighted score; frame pacing 25, netcode 25, juice 25, audio 12.5, AI 12.5.
   const fps = exp?.avgFps ?? 0;
   const p95 = exp?.p95FrameMs ?? Infinity;
@@ -295,7 +296,7 @@ function buildExperienceScorecard(exp, combat, sessionSecs, deep) {
 
   const botDelta = combat?.botEcoScoreDelta ?? 0;
   const killFeed = combat?.killFeedEvents ?? 0;
-  const aiScore = (botDelta > 0 ? 0.6 : 0) + (killFeed > 0 ? 0.4 : deep ? 0 : 0.4);
+  const aiScore = (botDelta > 0 ? 0.6 : 0) + (killFeed > 0 ? 0.4 : 0);
 
   const score = Math.round(
     100 * (0.25 * frameScore + 0.25 * netScore + 0.25 * juiceScore + 0.125 * audioScore + 0.125 * aiScore)
@@ -462,9 +463,27 @@ export async function runPlaytest(options = {}) {
         await new Promise((r) => setTimeout(r, 2000));
       }
       // Leaderboard samples come from the hud DOM (updated from live radar msgs).
+      // Row DOM: <span>rank</span><span>name</span><span>eco_score</span>(<button>+💰</button>)
+      // Parse the structured spans — raw textContent tails do NOT work: the
+      // bounty "+💰" button is appended after the eco_score span, so a
+      // trailing-digits regex reads 0 for every bot row. Rows are matched by
+      // display name (not index: the board reorders between samples) and the
+      // local player's ".self" row is excluded (human progression is not AI).
       const lbRows = () => Array.from(document.querySelectorAll("#leaderboard-list li"))
-        .map((li) => li.textContent || "")
-        .filter(Boolean);
+        .filter((li) => !li.classList.contains("self"))
+        .map((li) => {
+          const spans = li.querySelectorAll("span");
+          return {
+            name: (spans[1]?.textContent || "").trim(),
+            score: Number((spans[spans.length - 1]?.textContent || "").trim()) || 0,
+          };
+        })
+        .filter((r) => r.name);
+      const byName = (rows) => {
+        const m = new Map();
+        for (const r of rows) if (!m.has(r.name)) m.set(r.name, r.score);
+        return m;
+      };
       const killFeedStart = T.eventsByType["kill_feed"] || 0;
       // Lumberjack presence: max viewport count seen while sampling.
       let maxLumberjacksSeen = 0;
@@ -473,25 +492,29 @@ export async function runPlaytest(options = {}) {
         const n = (window.__GT2.snapshots.latestSnapshot()?.entities || []).filter((e) => LJ.includes(e.kind)).length;
         if (n > maxLumberjacksSeen) maxLumberjacksSeen = n;
       }, 1000);
+      // Baseline rows are stashed for the end-of-session re-sample (the
+      // session-wide delta is a far stronger AI-progression signal than two
+      // 8s-apart samples early in the run).
+      const rowsA = lbRows();
+      window.__GT2.__harnessLbBaseline = rowsA;
+      const boardA = rowsA.map((r) => `${r.name} ${r.score}`).join("|");
       // Two leaderboard snapshots 8s apart to measure bot progression.
-      const boardA = lbRows().join("|");
       await new Promise((r) => setTimeout(r, 8000));
-      const boardB = lbRows().join("|");
+      const rowsB = lbRows();
+      const boardB = rowsB.map((r) => `${r.name} ${r.score}`).join("|");
       clearInterval(ljWatch);
-      // eco-scores live in the row text tail; count numeric deltas.
-      const scores = (s) => s.split("|").map((row) => Number((row.match(/(\d+)\s*$/) || [])[1] || 0));
-      const sa = scores(boardA), sb = scores(boardB);
-      let botEcoScoreDelta = 0;
-      const n = Math.min(sa.length, sb.length);
-      for (let i = 0; i < n; i++) botEcoScoreDelta += Math.max(0, sb[i] - sa[i]);
+      const ma = byName(rowsA), mb = byName(rowsB);
+      let earlyWindowBotEcoScoreDelta = 0;
+      for (const [name, s] of ma) if (mb.has(name)) earlyWindowBotEcoScoreDelta += Math.max(0, mb.get(name) - s);
       return {
         climateSamples: climate,
         carbonStart: climate[0]?.carbon ?? null,
         carbonEnd: climate[climate.length - 1]?.carbon ?? null,
         tempStart: climate[0]?.temperature ?? null,
         tempEnd: climate[climate.length - 1]?.temperature ?? null,
-        botEcoScoreDelta,
-        leaderboardRows: sb.length,
+        botEcoScoreDelta: earlyWindowBotEcoScoreDelta,
+        earlyWindowBotEcoScoreDelta,
+        leaderboardRows: rowsB.length,
         leaderboardChanged: boardA !== boardB,
         killFeedEvents: (T.eventsByType["kill_feed"] || 0) - killFeedStart,
         lumberjacksSeen: maxLumberjacksSeen,
@@ -787,8 +810,11 @@ export async function runPlaytest(options = {}) {
           return { ent: ljs[0], count: ljs.length };
         };
 
-        const countLj = () =>
-          (snaps.latestSnapshot()?.entities || []).filter((e) => LJ.includes(e.kind)).length;
+        // World-wide Lumberjack count from the 1 Hz radar message
+        // (`MinimapPointDto`s are NOT viewport-culled, so WaveDirector
+        // refill can be observed even when new spawns land off-screen).
+        const countWorldLj = () =>
+          (window.__GT2.lastRadar?.minimap_points || []).filter((p) => LJ.includes(p.kind)).length;
 
         // Build an Eco-Turret near the player (Slot 5) to exercise turret AI.
         try {
@@ -815,7 +841,7 @@ export async function runPlaytest(options = {}) {
         }
         if (target) {
           out.engaged = true;
-          const targetId = target.ent.id;
+          let targetId = target.ent.id;
           const trackHp = () => {
             const snap = snaps.latestSnapshot();
             const e = (snap?.entities || []).find((x) => x.id === targetId);
@@ -838,18 +864,56 @@ export async function runPlaytest(options = {}) {
             }
             g.net.sendInput(++g.inputSeq, 0, 0, false, 0);
           }
+          // Re-acquire if the initial target died or left viewport during walk-in.
+          if (trackHp() === null) {
+            const fresh = findNearestLj();
+            if (fresh) targetId = fresh.ent.id;
+          }
           const hpStart = trackHp();
           const textsBefore = T.floatingTextsSpawned;
           const combatStart = performance.now();
           // Hold E (primary) while re-aiming at the target's live position.
+          // Active WASD pursuit: if the target walks away or gets knocked
+          // back out of melee range (~160px), standing still only swings at
+          // air ("Walk closer to hit!"). Chase via real key events so the
+          // client's own prediction/input loop drives the movement.
+          const WASD = ["KeyW", "KeyA", "KeyS", "KeyD"];
+          const releaseWasd = () => {
+            for (const code of WASD) {
+              if (g.keys.has(code)) {
+                window.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }));
+              }
+            }
+          };
           window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", bubbles: true }));
-          while (performance.now() - combatStart < 20000) {
-            const me = snaps.latestSelfPos();
-            const t = findNearestLj();
-            const aim = t ? t.ent : { x: me.x + 40, y: me.y };
-            g.mouse.worldX = aim.x; g.mouse.worldY = aim.y;
-            await new Promise((r) => setTimeout(r, 200));
-            if (trackHp() === 0) break;
+          try {
+            while (performance.now() - combatStart < 20000) {
+              const me = snaps.latestSelfPos();
+              const t = findNearestLj();
+              const aim = t ? t.ent : { x: me.x + 40, y: me.y };
+              g.mouse.worldX = aim.x; g.mouse.worldY = aim.y;
+              const dist = Math.hypot(aim.x - me.x, aim.y - me.y);
+              // Pursue while out of melee reach (dist > 105); release all
+              // WASD keys once the target is in range (dist <= 90).
+              const want = {};
+              if (dist > 105) {
+                if (Math.abs(aim.x - me.x) > 8) want[aim.x > me.x ? "KeyD" : "KeyA"] = true;
+                if (Math.abs(aim.y - me.y) > 8) want[aim.y > me.y ? "KeyS" : "KeyW"] = true;
+              }
+              for (const code of WASD) {
+                const held = g.keys.has(code);
+                if (want[code] && !held) {
+                  window.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+                } else if (!want[code] && held) {
+                  window.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }));
+                }
+              }
+              await new Promise((r) => setTimeout(r, 200));
+              const curHp = trackHp();
+              if (curHp === 0 || (typeof hpStart === "number" && curHp === null)) break;
+            }
+          } finally {
+            releaseWasd();
           }
           window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyE", bubbles: true }));
           const hpEnd = trackHp();
@@ -865,17 +929,24 @@ export async function runPlaytest(options = {}) {
           if (typeof hpStart === "number" && (hpEnd === 0 || hpEnd === null)) {
             out.lumberjackRemovedAfterDamage = true;
             // Wave refill: Lumberjack count recovers within 10s (WaveDirector).
-            const base = countLj();
+            const worldBase = countWorldLj();
             out.waveRefilled = false;
             for (let i = 0; i < 20; i++) {
               await new Promise((r) => setTimeout(r, 500));
-              if (countLj() >= Math.max(1, base)) { out.waveRefilled = true; break; }
+              // Refill evidence: the world-wide Lumberjack population (radar,
+              // 1 Hz) recovers to at least the pre-kill level. Viewport-only
+              // counts can miss off-screen WaveDirector spawns entirely.
+              if (countWorldLj() >= Math.max(1, worldBase)) { out.waveRefilled = true; break; }
             }
           } else {
             out.lumberjackRemovedAfterDamage = false;
           }
           out.damageFeedbackTexts = T.floatingTextsSpawned - textsBefore;
-          if (out.damageFeedbackTexts > 0) out.playerDamageDealt = true;
+          // `playerDamageDealt` must reflect authoritative sim evidence
+          // (HP drop or entity removal after damage) — NOT arbitrary ambient
+          // floating texts anywhere in the viewport (bots fight too).
+          out.playerDamageDealt =
+            out.lumberjackHpDecreased === true || out.lumberjackRemovedAfterDamage === true;
 
           // Police/turret AI: station built in stage (c), turret above; check
           // for officers or live projectiles only when hostiles are engaged.
@@ -1076,6 +1147,47 @@ export async function runPlaytest(options = {}) {
     // Final experience stats after all stages.
     const experience = await page.evaluate(() => window.__GT2.telemetry.stats());
 
+    // Session-wide bot progression: compare the current live leaderboard
+    // (HUD DOM) against the baseline stashed in stage (a) at session start.
+    // This is the same player-name match and self-row exclusion as stage (a),
+    // but spans the entire session — a much stronger AI-progression signal
+    // than the early 8s window alone.
+    const endOfSessionBotTelemetry = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll("#leaderboard-list li"))
+        .filter((li) => !li.classList.contains("self"))
+        .map((li) => {
+          const spans = li.querySelectorAll("span");
+          return {
+            name: (spans[1]?.textContent || "").trim(),
+            score: Number((spans[spans.length - 1]?.textContent || "").trim()) || 0,
+          };
+        })
+        .filter((r) => r.name);
+      const baseline = window.__GT2.__harnessLbBaseline || [];
+      const ma = new Map();
+      for (const r of baseline) if (!ma.has(r.name)) ma.set(r.name, r.score);
+      let sessionBotEcoScoreDelta = 0;
+      for (const r of rows) if (ma.has(r.name)) sessionBotEcoScoreDelta += Math.max(0, r.score - ma.get(r.name));
+      return {
+        rows,
+        baselineRows: baseline,
+        sessionBotEcoScoreDelta,
+      };
+    });
+    // `botEcoScoreDelta` fed into the scorecard/telemetry is the session-wide
+    // value when available (falling back to the early window).
+    const a = climateAndAiTelemetry;
+    const botEcoScoreSession =
+      typeof endOfSessionBotTelemetry.sessionBotEcoScoreDelta === "number" &&
+      (endOfSessionBotTelemetry.baselineRows?.length ?? 0) > 0
+        ? endOfSessionBotTelemetry.sessionBotEcoScoreDelta
+        : a.botEcoScoreDelta;
+    // Early-window delta stays available under its own name in the report.
+    const climateAndAiTelemetryOut = {
+      ...a,
+      botEcoScoreSessionDelta: botEcoScoreSession,
+    };
+
     // -----------------------------------------------------------------
     // Issue assembly (flat issues[] — commit gate reads it unchanged)
     // -----------------------------------------------------------------
@@ -1083,7 +1195,6 @@ export async function runPlaytest(options = {}) {
     const runtimeIssues = [...sourceAudit.issues];
 
     // Stage (a) — climate & AI pacing
-    const a = climateAndAiTelemetry;
     const carbonInBounds =
       a.carbonStart != null && a.carbonStart >= 0 && a.carbonStart <= 1000 &&
       a.carbonEnd != null && a.carbonEnd >= 0 && a.carbonEnd <= 1000;
@@ -1098,9 +1209,13 @@ export async function runPlaytest(options = {}) {
         `[AI_DEAD] Global temperature is static at ${a.tempEnd}°C over a ~25s window — the climate/ecosystem simulation loop appears stalled.`
       );
     }
-    if (a.botEcoScoreDelta <= 0 && a.leaderboardChanged === false) {
+    if (
+      botEcoScoreSession <= 0 &&
+      a.earlyWindowBotEcoScoreDelta <= 0 &&
+      a.leaderboardChanged === false
+    ) {
       runtimeIssues.push(
-        `[AI_DEAD] Zero bot eco-score/leaderboard progression across ~8s while ≥20 AI bots should be playing (${a.leaderboardRows} leaderboard rows observed) — rival Sprout AI is dead or idle.`
+        `[AI_DEAD] Zero bot eco-score/leaderboard progression across the session (session delta=${botEcoScoreSession}, early 8s window delta=${a.earlyWindowBotEcoScoreDelta}) while ≥20 AI bots should be playing (${a.leaderboardRows} leaderboard rows observed) — rival Sprout AI is dead or idle.`
       );
     }
     if (a.killFeedEvents === 0 && (a.lumberjacksSeen ?? 0) > 0) {
@@ -1217,11 +1332,10 @@ export async function runPlaytest(options = {}) {
         );
       }
       // Damage evidence: any ONE of these proves the player's attacks landed —
-      // HP decreased on a live entity, the entity was killed/despawned after
-      // the fight, or floating damage feedback texts fired. Do NOT gate the
-      // damage check on `lumberjackHpDecreased` alone: a killed Lumberjack is
-      // removed from the snapshot (trackHp() -> 0/null), so a full kill can
-      // leave `lumberjackHpDecreased` false while damage was clearly dealt.
+      // HP decreased on a live entity, or the entity was killed/despawned after
+      // the fight. A killed Lumberjack is removed from the snapshot
+      // (trackHp() -> 0/null), so a full kill can leave
+      // `lumberjackHpDecreased` false while damage was clearly dealt.
       const damageConfirmed =
         d.playerDamageDealt === true ||
         d.lumberjackHpDecreased === true ||
@@ -1231,12 +1345,11 @@ export async function runPlaytest(options = {}) {
           `[GAMEPLAY_FAIL] Player attack on a live Lumberjack dealt no damage over a 20s hold-to-attack window (hpDecreased=${d.lumberjackHpDecreased}, removedAfterDamage=${d.lumberjackRemovedAfterDamage}, damageFeedbackTexts=${d.damageFeedbackTexts ?? 0}).`
         );
       }
-      // Feedback-gap only when damage was dealt but no partial-HP drop and no
-      // kill were observed AND no floating texts fired (i.e. we only know the
-      // player swung, nothing responded).
-      if (d.engaged && !damageConfirmed && d.playerDamageDealt !== true) {
+      // Damage feedback telemetry (own experience-gap check, independent of
+      // the authoritative damage confirmation above).
+      if (d.engaged && damageConfirmed && (d.damageFeedbackTexts ?? 0) === 0) {
         runtimeIssues.push(
-          `[EXPERIENCE_GAP] Combat damage produced zero floating damage texts — hit feedback is silent.`
+          `[EXPERIENCE_GAP] Combat damage was dealt but zero floating damage texts fired — hit feedback is silent.`
         );
       }
       // Sponge pacing only when damage was confirmed but the entity survived.
@@ -1330,7 +1443,11 @@ export async function runPlaytest(options = {}) {
       (i) => i.startsWith("[GAMEPLAY_FAIL]") || i.startsWith("[UI_FAIL]") || i.startsWith("[UX_BUG]")
     );
     const combatFailed = runtimeIssues.some(
-      (i) => i.startsWith("[EXPERIENCE_GAP]") || i.startsWith("[AUDIO_SILENT]") || i.startsWith("[STORE_FAIL]")
+      (i) =>
+        i.startsWith("[GAMEPLAY_FAIL]") ||
+        i.startsWith("[EXPERIENCE_GAP]") ||
+        i.startsWith("[AUDIO_SILENT]") ||
+        i.startsWith("[STORE_FAIL]")
     );
     const hudFailed = runtimeIssues.some(
       (i) => i.startsWith("[HUD_OVERLAP]") || i.startsWith("[HUD_CLIP]")
@@ -1346,7 +1463,7 @@ export async function runPlaytest(options = {}) {
     const experienceScorecard = buildExperienceScorecard(
       experience,
       {
-        botEcoScoreDelta: a.botEcoScoreDelta,
+        botEcoScoreDelta: botEcoScoreSession,
         killFeedEvents: a.killFeedEvents,
       },
       sessionSecs,
@@ -1372,10 +1489,13 @@ export async function runPlaytest(options = {}) {
     const combatAndAiTelemetryOut = {
       ...combatAndAiTelemetry,
       aiEcosystem: {
-        botEcoScoreDelta: a.botEcoScoreDelta,
+        botEcoScoreDelta: botEcoScoreSession,
+        earlyWindowBotEcoScoreDelta: a.earlyWindowBotEcoScoreDelta,
         killFeedEvents: a.killFeedEvents,
         leaderboardRows: a.leaderboardRows,
         leaderboardChanged: a.leaderboardChanged,
+        baselineRows: endOfSessionBotTelemetry.baselineRows,
+        endRows: endOfSessionBotTelemetry.rows,
       },
       climate: {
         carbonStart: a.carbonStart,
@@ -1410,6 +1530,7 @@ export async function runPlaytest(options = {}) {
       experience,
       framePacing: framePacingBlock,
       pacingTelemetry: pacingTelemetryOut,
+      climateAndAiTelemetry: climateAndAiTelemetryOut,
       movementTelemetry,
       interactionTelemetry: {
         ...interactionTelemetry,
@@ -1453,6 +1574,22 @@ export async function runPlaytest(options = {}) {
 // Prints the JSON report to stdout and exits 0 (pass) / 1 (fail) / 2 (infra).
 // ---------------------------------------------------------------------------
 
+// Exit only after stdout has fully flushed so large JSON reports piped to
+// another process are never truncated (a bare process.exit can drop buffered
+// writes). Also handles EPIPE so piped-stdout teardown cannot crash the CLI.
+let exitCode = 0;
+let exited = false;
+const exitAfterDrain = (code) => {
+  if (exited) return;
+  exited = true;
+  process.exitCode = code;
+  process.stdout.write("", () => process.exit(code));
+  setTimeout(() => process.exit(code), 2000).unref(); // flush-stall safety net
+};
+process.stdout.on("error", (err) => {
+  if (err && err.code === "EPIPE") exitAfterDrain(exitCode);
+});
+
 const isDirectRun =
   process.argv[1] && path.resolve(process.argv[1]) === __filename;
 
@@ -1476,17 +1613,22 @@ if (isDirectRun) {
       // best-effort persistence
     }
     console.error(`[playtest-harness] infra failure: ${errReport.error}`);
-    console.log(JSON.stringify(errReport, null, 2));
-    process.exit(2);
+    process.stdout.write(JSON.stringify(errReport, null, 2) + "\n", () => exitAfterDrain(2));
+    report = null; // drain callback owns the exit; skip the report path
   }
-  console.log(JSON.stringify(report, null, 2));
-  if (!report || report.ok !== true) {
-    console.error(`[playtest-harness] FAILED (${report?.mode ?? opts.mode}): ${report?.issues?.length ?? 1} issue(s)`);
-    if (Array.isArray(report?.issues) && report.issues.length > 0) {
-      for (const issue of report.issues) console.error(`  - ${issue}`);
-    }
-    process.exit(1);
+  if (report) {
+    const code = report.ok !== true ? 1 : 0;
+    exitCode = code;
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n", () => {
+      if (!report || report.ok !== true) {
+        console.error(`[playtest-harness] FAILED (${report?.mode ?? opts.mode}): ${report?.issues?.length ?? 1} issue(s)`);
+        if (Array.isArray(report?.issues) && report.issues.length > 0) {
+          for (const issue of report.issues) console.error(`  - ${issue}`);
+        }
+      } else {
+        console.error(`[playtest-harness] PASSED (${report.mode}) in ${report.sessionSecs ?? "?"}s`);
+      }
+      exitAfterDrain(code);
+    });
   }
-  console.error(`[playtest-harness] PASSED (${report.mode}) in ${report.sessionSecs ?? "?"}s`);
-  process.exit(0);
 }

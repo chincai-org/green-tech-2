@@ -98,6 +98,9 @@ pub struct World {
     /// `step`) so structure/officer/bot targeting is O(live_lumberjacks),
     /// not a full entity-arena scan per caller.
     lumberjack_cache: Vec<(f32, f32)>,
+    /// Per-second cache of each player's solar aura energy bonus (rebuilt in
+    /// `step` at 1 Hz) so sprout energy regen is O(1) per sprout per tick.
+    cached_solar_bonus: BTreeMap<PlayerId, f32>,
 }
 
 impl pathfind::PathEnv for World {
@@ -156,6 +159,7 @@ impl World {
             respawn_timers: BTreeMap::new(),
             last_death_pos: BTreeMap::new(),
             lumberjack_cache: Vec::new(),
+            cached_solar_bonus: BTreeMap::new(),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {

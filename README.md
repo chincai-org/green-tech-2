@@ -52,3 +52,19 @@ cargo test --workspace --release
 # Check JavaScript syntax across all ES6 client modules
 for f in client/js/*.js; do node --check "$f"; done
 ```
+
+## Headless Playtest Verification
+
+The automated playtest harness builds the latest `green-tech-server`, spawns an isolated ephemeral server on a free TCP port with a fresh temporary SQLite DB, and drives headless Chromium through a live gameplay session before tearing everything down:
+
+```bash
+node scripts/playtest-harness.mjs --mode=standard|deep [--skip-build]
+```
+
+- **`--mode=standard`** (default): spawn & pacing, movement/frame-pacing (walk/sprint rubber-band telemetry), building & resource stages, and dual-viewport HUD audits.
+- **`--mode=deep`**: additionally exercises live Lumberjack combat, turret/police AI, the sandbox economy/checkout flow, bounty, and captures a combat filmstrip.
+- **`--skip-build`**: reuse the previously compiled server binary.
+
+The `playtest_verify` tool (powered by `.pi/extensions/playtest-gate.ts` and `scripts/playtest-harness.mjs`) wraps the same harness with a structured **Game Experience Scorecard**: a `0–100` weighted score (frame pacing `25`, netcode `25`, visual juice `25`, audio `12.5`, AI ecosystem `12.5`; grades: `≥85` excellent, `≥65` good, `≥40` rough, below `40` broken) computed from `window.__GT2.telemetry` — the client-side experience metrics collected by `client/js/telemetry.js`. Runs fail with tagged issues (`[HUD_OVERLAP]`, `[NETCODE_BUG]`, `[FEEL_FAIL]`, `[SIM_BUG]`, `[BALANCE_BUG]`, `[AI_DEAD]`, `[EXPERIENCE_GAP]`, …) instead of a raw pass/fail.
+
+**HUD layout is verified at two viewports (`1280×720` and `1024×768`)**: the harness audits bounding-box collisions and clipping of `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, and `#account-badge` at both resolutions.

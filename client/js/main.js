@@ -68,6 +68,7 @@ class Game {
       case "welcome": this.joined = true; this.snapshots.setSelfEntity(msg.entity_id); this.intro?.show(); break;
       case "snapshot": this._snapshot(msg); break;
       case "radar_and_leaderboard":
+        window.__GT2.lastRadar = { minimap_points: msg.minimap_points || [], t: performance.now() };
         this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
         this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
         break;

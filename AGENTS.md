@@ -121,12 +121,12 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
 ### Phase 5: End-to-End Live Server & Headless Browser Verification (`playtest_verify`)
 - **Deliverables:**
   - Never rely on an operator-started server on port `3000` (which may run a stale binary or dirty DB).
-  - Run the **`playtest_verify`** tool (powered by `.pi/extensions/playtest-gate.ts` and `scripts/playtest-harness.mjs`), which automatically:
+  - Run the **`playtest_verify`** tool (powered by `.pi/extensions/playtest-gate.ts` and `scripts/playtest-harness.mjs`, `mode: 'standard' | 'deep'`), which automatically:
     1. Compiles the latest `green-tech-server` binary.
     2. Spawns an isolated ephemeral server on a free TCP port with a fresh temporary SQLite DB in `/tmp`.
-    3. Drives headless Chromium (`1280×720`) through a live session (spawn, 60 FPS walk/stop rubber-band telemetry, hotbar slot selection & sapling placement, tree chopping, side-box tech pip purchase, store modal open, and HUD bounding-box collision audit).
-    4. Attaches live PNG screenshots (`01-spawn-hud.png`, `02-gameplay-action.png`, `03-modal-store.png`) directly into the tool result and tears down the ephemeral server.
-- **Hard Gate 5:** `playtest_verify` returns `"ok": true` with `issues: []` and `hudOverlaps: []`, and visual inspection of the attached screenshots confirms clean layout and smooth gameplay feel.
+    3. Drives headless Chromium (`1280×720` and `1024×768`) through a live session (spawn, 60 FPS walk/stop rubber-band telemetry, hotbar slot selection & sapling placement, tree chopping, side-box tech pip purchase, store modal open, and HUD bounding-box collision audit).
+    4. Computes the **Game Experience Scorecard** (`0–100` weighted score from `window.__GT2.telemetry` across frame pacing, netcode, visual juice, audio, and AI ecosystem) and attaches live PNG screenshots directly into the tool result before tearing down the ephemeral server.
+- **Hard Gate 5:** `playtest_verify` returns `"ok": true` with `issues: []` and `hudOverlaps: []` (at both `1280×720` and `1024×768`), and visual inspection of the attached screenshots and scorecard confirms clean layout and smooth gameplay feel.
 
 ### Phase 6: Gameplay Polish, Balance Tuning & Final Council Sign-Off
 - **Deliverables:**
@@ -142,11 +142,11 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
 To prevent blind code-only patching loops, the project-local extension `.pi/extensions/playtest-gate.ts` enforces the following invariants and **blocks `git commit`** until `playtest_verify` passes all of them:
 
 1. **Self-Managed Ephemeral Server Only:**
-   - Never assume port `3000` has your latest Rust changes. Always test via `playtest_verify` (or `node scripts/playtest-harness.mjs`), which builds and runs an isolated server instance per run.
+   - Never assume port `3000` has your latest Rust changes. Always test via `playtest_verify` (or `node scripts/playtest-harness.mjs --mode=standard|deep`), which builds and runs an isolated server instance per run. Use `mode: "deep"` to additionally verify live Lumberjack combat, turret/police AI, the sandbox economy/checkout flow, bounty, and a combat filmstrip.
 2. **Zero Client/Server Speed Drift (`[NETCODE_BUG]` / `[FEEL_FAIL]`):**
    - `WALK_SPEED` (`180.0`) and `SPRINT_SPEED` (`320.0`) in `client/js/main.js` must exactly match `crates/sim/src/config.rs`, and `client/js/interpolation.js` must not drag `localPos` backward (`postStopSlidebackPx <= 6.0px`).
-3. **Zero HUD Bounding-Box Overlaps at `1280×720` (`[HUD_OVERLAP]`):**
-   - `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, and `#account-badge` must have **zero bounding-box collisions** at `1280×720`.
+3. **Zero HUD Bounding-Box Overlaps at Both Viewports (`[HUD_OVERLAP]`):**
+   - `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, and `#account-badge` must have **zero bounding-box collisions and zero clipping at both `1280×720` and `1024×768`** (the harness audits both viewports).
    - Never stack `#side-box-container` on top of `#leaderboard-panel`, and ensure `.health-bars` does not collide with `#inventory-container`.
 4. **Simulation & AI Loop Integrity (`[SIM_BUG]`):**
    - `WaveDirector::observe_count(kind, -1)` must be called whenever a Lumberjack dies (`kill_lumberjack` and climate removals) so wave/boss spawns never starve.
