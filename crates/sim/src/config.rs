@@ -346,10 +346,10 @@ pub const OVERGROWTH_XP: u32 = 15;
 // XP rewards (DESIGN.md §2.2)
 // ---------------------------------------------------------------------------
 
-pub const XP_PLANT: u32 = 5;
-pub const XP_HARVEST: u32 = 15;
-pub const XP_BUILD: u32 = 20;
-pub const XP_KILL_LUMBERJACK: u32 = 35;
+pub const XP_PLANT: u32 = 18;
+pub const XP_HARVEST: u32 = 35;
+pub const XP_BUILD: u32 = 35;
+pub const XP_KILL_LUMBERJACK: u32 = 65;
 pub const XP_KILL_BRUTE: u32 = 150;
 pub const XP_KILL_BULLDOZER: u32 = 400;
 pub const XP_KILL_SPROUT: u32 = 100;

@@ -3,7 +3,7 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <link rel="stylesheet" href="style.css" />
+        <link rel="stylesheet" href="style.css?v=4" />
         <title>Green Tech 2: Eco-Wars</title>
     </head>
     <body id="body">
@@ -112,16 +112,23 @@
                 <span class="hotkey-badge">5</span>
                 <span class="cost-tag">70🪵 30🌿</span>
             </div>
+            <div class="ability-slot" id="ability-slot" title="Activate Class Ability (Space)">
+                <div class="image-box icon-box ability-icon-box">
+                    <span class="class-emoji" id="hud-class-emoji">🌱</span>
+                </div>
+                <span class="hotkey-badge">SPACE</span>
+                <span class="cost-tag" id="ability-badge">Dash</span>
+            </div>
         </div>
 
         <!-- Right-edge collapsible tech tree -->
         <div class="side-box-container" id="side-box-container">
             <button id="side-box-button" title="Toggle Tech Tree"></button>
             <div class="side-box">
-                <div class="big-image" id="class-showcase" title="Sproutling">
+                <div class="side-box-header" id="class-showcase">
                     <span class="class-emoji">🌱</span>
                     <span class="class-title">Sproutling</span>
-                    <span class="ability-badge" id="ability-badge" title="Space ability">[Space] Dash</span>
+                    <span class="credits-pill" id="credits-pill">150 ⚗</span>
                 </div>
                 <div class="small-image-container" data-branch="Grove">
                     <div class="box-container" data-branch="Grove">
@@ -252,6 +259,6 @@
             </div>
         </div>
 
-        <script type="module" src="js/main.js"></script>
+        <script type="module" src="js/main.js?v=4"></script>
     </body>
 </html>

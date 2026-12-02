@@ -7,6 +7,8 @@ pub mod shop;
 pub mod state;
 pub mod ws;
 
+use axum::http::{header, HeaderValue};
+use axum::middleware::{self, Next};
 use axum::routing::get;
 use axum::routing::post;
 use axum::Json;
@@ -16,6 +18,20 @@ use state::AppState;
 
 /// Default HTTP port when `PORT` is unset.
 pub const DEFAULT_PORT: u16 = 3000;
+
+/// Forces every response (HTML, JS, CSS, assets) to bypass browser caching
+/// so a deploy is never served stale from disk cache.
+async fn no_store_cache_control(
+    req: axum::extract::Request,
+    next: Next,
+) -> axum::response::Response {
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+    );
+    res
+}
 
 /// Builds the full application router (`/ws`, `/api/*`, static `client/`).
 pub fn build_router(state: AppState) -> Router {
@@ -42,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
         .fallback_service(tower_http::services::ServeDir::new(
             &state.config.client_dir,
         ))
+        .layer(middleware::from_fn(no_store_cache_control))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state)
 }

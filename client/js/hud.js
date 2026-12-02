@@ -56,7 +56,7 @@ export class HudController {
       row.addEventListener("click", () => this.onBuyTechPip?.(row.dataset.branch));
     }
     // Class ability card: activate by click as well as the Space hotkey.
-    for (const id of ["class-showcase", "ability-badge"]) {
+    for (const id of ["class-showcase", "ability-badge", "ability-slot"]) {
       const target = el(id);
       if (target) {
         target.style.cursor = "pointer";
@@ -100,6 +100,10 @@ export class HudController {
 
   _updateControlsGuide(selfState) {
     if (!this._objectiveEl) return;
+    if (this.selectedSlot != null) {
+      const t = "🔨 BUILD MODE [Slot " + (this.selectedSlot + 1) + "]: Left-Click (or Drag) on map to place · Right-Click to cancel";
+      if (this._objectiveEl.textContent !== t) this._objectiveEl.textContent = t;
+      return; }
     const line = this._objectiveLine(selfState);
     if (line && line !== this._objectiveEl.textContent) this._objectiveEl.textContent = line; }
 
@@ -184,19 +188,20 @@ export class HudController {
   }
 
   _updateClassShowcase(selfState) {
-    const name = this._className(selfState);
+    const name = this._className(selfState), emoji = CLASS_EMOJI[name] ?? "🌱";
+    const hudEmoji = el("hud-class-emoji"); if (hudEmoji) hudEmoji.textContent = emoji;
     const showcase = el("class-showcase");
-    showcase.querySelector(".class-emoji").textContent = CLASS_EMOJI[name] ?? "🌱";
+    showcase.querySelector(".class-emoji").textContent = emoji;
     showcase.querySelector(".class-title").textContent = name;
+    const credits = el("credits-pill");
+    if (credits) credits.textContent = `${selfState.carbon_credits ?? 0} ⚗`;
     const badge = el("ability-badge");
     const remaining = selfState.ability_cooldown_remaining ?? 0;
-    const ability = CLASS_ABILITY[name] ?? "Ability";
     const ready = remaining <= 0 && (selfState.energy ?? 0) >= 25;
-    badge.textContent = ready ? `⚡ [Space] ${ability} (READY)`
-      : remaining > 0 ? `⏳ [Space] ${ability} (${remaining.toFixed(1)}s)`
-      : `[Space] ${ability} (need 25 energy)`;
+    badge.textContent = ready ? "Ready ⚡" : `${remaining.toFixed(1)}s`;
     badge.classList.toggle("ready", ready);
     badge.classList.toggle("on-cooldown", remaining > 0);
+    const slot = el("ability-slot"); if (slot) { slot.classList.toggle("ready", ready); slot.classList.toggle("on-cooldown", remaining > 0); }
   }
 
   _updateBossBanner(entities) {

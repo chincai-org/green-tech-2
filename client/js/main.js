@@ -1,14 +1,14 @@
 // Main game loop: wires NetClient, SnapshotBuffer, Renderer, ParticleSystem,
 // AudioEngine, HudController, Minimap, and ModalController into the 60 FPS loop.
 
-import { NetClient, slotName } from "./net.js";
-import { SnapshotBuffer } from "./interpolation.js";
-import { Renderer } from "./renderer.js";
-import { ParticleSystem } from "./particles.js";
-import { AudioEngine } from "./audio.js";
-import { HudController } from "./hud.js";
-import { Minimap } from "./minimap.js";
-import { ModalController } from "./modals.js";
+import { NetClient, slotName } from "./net.js?v=4";
+import { SnapshotBuffer } from "./interpolation.js?v=4";
+import { Renderer } from "./renderer.js?v=4";
+import { ParticleSystem } from "./particles.js?v=4";
+import { AudioEngine } from "./audio.js?v=4";
+import { HudController } from "./hud.js?v=4";
+import { Minimap } from "./minimap.js?v=4";
+import { ModalController } from "./modals.js?v=4";
 
 const TICK_SEND_HZ = 30;
 const PING_MS = 2000;
@@ -127,7 +127,8 @@ class Game {
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.keys.clear()); // modal inputs must not trigger hotkeys
     addEventListener("mousemove", (e) => this._mouseMove(e));
-    this.renderer.canvas.addEventListener("mousedown", (e) => this._mouseDown(e));
+    // Window-level mousedown (canvas-target only) so no overlay can block clicks.
+    addEventListener("mousedown", (e) => { if (e.target === this.renderer.canvas) this._mouseDown(e); });
     addEventListener("mouseup", (e) => this._mouseUp(e));
     this.renderer.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault(); this.selectSlot(null); // right-click cancels placement
@@ -150,8 +151,12 @@ class Game {
     if (e.code === "KeyC") this.net.sendEmote(EMOTES[(Math.random() * EMOTES.length) | 0]);
     if (e.code === "KeyB" || e.code === "Escape") this.modals.toggle();
     const slot = KEY_TO_SLOT[e.code];
-    // Pressing the already-selected slot toggles it off (right-click also cancels).
-    if (slot != null) this.selectSlot(this.selectedSlot === slot ? null : slot);
+    // Select the slot; pressing the SAME key again instantly places at the cursor
+    // (right-click still cancels) so 1/T-style presses build without a click.
+    if (slot != null) {
+      const same = this.selectedSlot === slot;
+      this.selectSlot(slot);
+      if (same) this._placeAt(this.mouse.worldX, this.mouse.worldY, performance.now()); }
   }
 
   _mouseMove(e) {

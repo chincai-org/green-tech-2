@@ -12,7 +12,7 @@ const STRUCT = { PoliceStation: { color: "#ff0000", badge: "P" }, SwatBarracks: 
 const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, GoldenEcoShrine: 70 };
 const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8 };
 const GHOST_LABELS = ["1: Sapling (2🪵)", "2: Police Station (50🪵)", "3: Solar Panel (25🪵 10🌿)", "4: Vine Wall (12🪵 4🌿)", "5: Eco-Turret (70🪵 30🌿)"];
-const SWING_MS = 300, HIT_FLASH_MS = 160, BUILD_RANGE = 480, HOME_ARROW_DIST = 70, THREAT_ARROW_DIST = 60, HOME_OFFSCREEN = 450, THREAT_RANGE = 900;
+const SWING_MS = 300, HIT_FLASH_MS = 160, BUILD_RANGE = 896, HOME_ARROW_DIST = 70, THREAT_ARROW_DIST = 60, HOME_OFFSCREEN = 450, THREAT_RANGE = 900;
 
 export class Renderer {
   constructor(canvasId = "game-canvas") {

@@ -354,6 +354,43 @@ impl World {
         self.grid.at(tx, ty).is_empty()
     }
 
+    /// True when `(tx, ty)` can host a new tree or structure: inside bounds
+    /// and not blocked by a `Tree`, `Rock`, or existing structure. Sprouts,
+    /// Police Officers, Lumberjacks, and `OvergrowthPatch`es never block a
+    /// build (players and patches are displaced/harvested instead).
+    pub fn tile_buildable(&self, tx: u16, ty: u16) -> bool {
+        if !grid::in_bounds(tx as i32, ty as i32) {
+            return false;
+        }
+        !self.grid.at(tx, ty).iter().any(|&id| {
+            self.entity(id)
+                .map(|e| e.kind == EntityKind::Tree || e.kind == EntityKind::Rock || e.kind.is_structure())
+                .unwrap_or(true)
+        })
+    }
+
+    /// Ring search (radius `0..=max_r`) for the nearest buildable tile.
+    pub fn find_buildable_tile_near(&self, tx: u16, ty: u16, max_r: u16) -> Option<(u16, u16)> {
+        for r in 0..=max_r as i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue; // only the ring at radius r
+                    }
+                    let nx = tx as i32 + dx;
+                    let ny = ty as i32 + dy;
+                    if !grid::in_bounds(nx, ny) {
+                        continue;
+                    }
+                    if self.tile_buildable(nx as u16, ny as u16) {
+                        return Some((nx as u16, ny as u16));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Ring search for the closest free (unblocked) tile.
     pub fn find_free_tile_near(&self, tx: u16, ty: u16, max_r: u16) -> Option<(u16, u16)> {
         for r in 0..=max_r as i32 {
@@ -422,8 +459,19 @@ impl World {
         tx: u16,
         ty: u16,
     ) -> Option<EntityId> {
-        if !self.tile_free(tx, ty) {
+        if !self.tile_buildable(tx, ty) {
             return None;
+        }
+        // Displace any OvergrowthPatch so planting is always frictionless.
+        let patch_ids: Vec<EntityId> = self
+            .grid
+            .at(tx, ty)
+            .iter()
+            .filter(|&&id| self.entity(id).map(|e| e.kind) == Some(EntityKind::OvergrowthPatch))
+            .cloned()
+            .collect();
+        for id in patch_ids {
+            self.remove_entity(id);
         }
         let grove = owner
             .and_then(|o| self.players.get(&o))
@@ -476,7 +524,7 @@ impl World {
             .map(|e| (e.x, e.y))
             .ok_or("no_sprout")?;
         let (cx, cy) = grid::tile_center(tx, ty);
-        if ((cx - px) * (cx - px) + (cy - py) * (cy - py)).sqrt() > TILE_SIZE * 7.5 {
+        if ((cx - px) * (cx - px) + (cy - py) * (cy - py)).sqrt() > TILE_SIZE * 14.0 {
             return Err("too_far");
         }
 
@@ -519,7 +567,13 @@ impl World {
             if p.wood < 2 {
                 return Err("insufficient_wood");
             }
-            let id = self.spawn_sapling(Some(player_id), tx, ty).ok_or("tile_occupied")?;
+            let (sx, sy) = if self.tile_buildable(tx, ty) {
+                (tx, ty)
+            } else {
+                self.find_buildable_tile_near(tx, ty, 2)
+                    .ok_or("tile_occupied")?
+            };
+            let id = self.spawn_sapling(Some(player_id), sx, sy).ok_or("tile_occupied")?;
             if let Some(p) = self.player_mut(player_id) {
                 economy::spend(p, 2, 0);
             }
@@ -530,6 +584,42 @@ impl World {
         }
 
         // Slots 2..5: structures.
+        // Snap to an adjacent buildable tile when the exact target tile is
+        // blocked by a tree/rock/structure (frictionless near-tree clicks).
+        let mut tx = tx;
+        let mut ty = ty;
+        if !self.tile_buildable(tx, ty) {
+            let is_upgrade_target = self.grid.at(tx, ty).iter().any(|&tid| {
+                matches!(
+                    self.entity(tid).map(|e| &e.body),
+                    Some(EntityBody::Tree { owner: Some(o), stage: TreeStage::Mature, .. }) if *o == player_id
+                )
+            });
+            if !is_upgrade_target {
+                let (nx, ny) = self
+                    .find_buildable_tile_near(tx, ty, 2)
+                    .ok_or("tile_occupied")?;
+                tx = nx;
+                ty = ny;
+            }
+        }
+        // Harvest any OvergrowthPatch on the final tile: +4 biomass.
+        let patch_ids: Vec<EntityId> = self
+            .grid
+            .at(tx, ty)
+            .iter()
+            .filter(|&&id| self.entity(id).map(|e| e.kind) == Some(EntityKind::OvergrowthPatch))
+            .cloned()
+            .collect();
+        let patches_removed = patch_ids.len() as u16;
+        for id in patch_ids {
+            self.remove_entity(id);
+        }
+        if patches_removed > 0 {
+            if let Some(p) = self.player_mut(player_id) {
+                economy::grant(p, 0, 4 * patches_removed);
+            }
+        }
         let (wood, biomass) = economy::check_build_cost(&p, slot)?;
         let kind = economy::structure_kind_for(&p, slot);
         let cap = structure_cap(p.sprout_class, slot);
@@ -545,7 +635,7 @@ impl World {
                 return Err("cap_reached");
             }
         }
-        if !self.tile_free(tx, ty) {
+        if !self.tile_buildable(tx, ty) {
             return Err("tile_occupied");
         }
         let hp = economy::structure_hp(kind, &p);

@@ -368,9 +368,11 @@ impl World {
         let gaia = self.climate.is_gaia_bloom();
         let (wood, biomass) = economy::harvest_yield(player, stage, gaia);
         let melee_dmg = player.sprout_class.base_stats().0;
+        // Punchy 2-hit Young Tree / 3-hit Mature Tree chopping.
+        let tree_dmg = (melee_dmg.saturating_mul(3)).max(55);
         let killed = self
             .entity_mut(tree_id)
-            .map(|e| e.take_damage(melee_dmg))
+            .map(|e| e.take_damage(tree_dmg))
             .unwrap_or(false);
 
         // Per-hit partial yield: every hit pays, not just the killing blow.
