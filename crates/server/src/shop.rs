@@ -22,10 +22,20 @@ use serde_json::json;
 use sha2::Sha256;
 
 use crate::auth::extract_session_token;
+use crate::db::DbError;
 use crate::state::AppState;
 
 fn err(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
     (status, Json(json!({ "error": message })))
+}
+
+/// Maps a persistence error to its HTTP status: client rejections become
+/// 400 BAD_REQUEST, internal failures 500 (`DbError` contract).
+fn db_err(e: DbError) -> (StatusCode, Json<serde_json::Value>) {
+    match e {
+        DbError::BadRequest(_) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+        DbError::Internal(_) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
 }
 
 /// `GET /api/shop/catalog` — full static SKU catalog + battle pass track.
@@ -44,7 +54,7 @@ fn require_user(
     let (user, _profile) = state
         .db
         .get_session_user(&token)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?
+        .map_err(db_err)?
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid session token"))?;
     Ok((token, user.id, user))
 }
@@ -57,7 +67,7 @@ pub async fn checkout_handler(
     headers: HeaderMap,
     Json(req): Json<CheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, (StatusCode, Json<serde_json::Value>)> {
-    let (token, user_id, _user) = require_user(&state, &headers)?;
+    let (_token, user_id, _user) = require_user(&state, &headers)?;
     let sku = get_sku(&req.sku).ok_or_else(|| {
         err(
             StatusCode::BAD_REQUEST,
@@ -102,12 +112,22 @@ pub async fn checkout_handler(
             sku.price_usd_cents.unwrap_or(0) as i64,
             card_declined,
         )
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?
+        .map_err(db_err)?
     {
         Ok(completed) => {
             // Push the new wallet + cosmetics into the live arena entity, if any.
-            if let Ok(Some((_, profile))) = state.db.get_session_user(&token) {
-                state.sync_user_credits(user_id, profile.carbon_credits);
+            // The wallet sync only applies when this SKU changes Carbon
+            // Credits (credit packs / credit purchases / credit-granting
+            // passes): a pure USD cosmetic grant must never overwrite the
+            // player's live in-match credits.
+            let touches_credits = matches!(req.sku.as_str(), "credits_pack_1000" | "credits_pack_5000" | "supporter_pass" | "battle_pass_s1")
+                || (req.payment_method == PaymentMethod::Credits);
+            if touches_credits {
+                if let Ok(profile) = state.db.get_profile(user_id) {
+                    state.sync_user_credits(user_id, profile.carbon_credits);
+                }
+            }
+            if let Ok(profile) = state.db.get_profile(user_id) {
                 state.sync_user_cosmetics(user_id, profile.equipped_cosmetics);
             }
             Ok(Json(completed))
@@ -120,7 +140,8 @@ pub async fn checkout_handler(
 }
 
 /// Verifies the `Stripe-Signature` header (`t=<ts>,v1=<hex>`) over the raw body
-/// using HMAC-SHA256 with the webhook signing secret.
+/// using HMAC-SHA256 with the webhook signing secret. Timestamp freshness is
+/// enforced (replay window ±300 seconds) to block replayed captured events.
 fn verify_stripe_signature(secret: &str, body: &[u8], header: &str) -> bool {
     let mut timestamp = String::new();
     let mut provided: Option<String> = None;
@@ -135,6 +156,18 @@ fn verify_stripe_signature(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(provided) = provided else {
         return false;
     };
+    // Freshness: reject stale or future-dated timestamps beyond the replay
+    // window so a captured event cannot be replayed later.
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let Ok(t) = timestamp.parse::<i64>() else {
+        return false;
+    };
+    if (now_unix - t).abs() > 300 {
+        return false;
+    }
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
         return false;
     };
@@ -209,14 +242,31 @@ pub async fn stripe_webhook_handler(
     match state
         .db
         .process_checkout(user_id, sku, idem_key, "stripe_checkout", amount, false)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?
+        .map_err(db_err)?
     {
         Ok(CheckoutResponse::Completed {
-            credits_granted, ..
-        }) => Ok(Json(json!({
-            "fulfilled": true,
-            "credits_granted": credits_granted
-        }))),
+            credits_granted,
+            ..
+        }) => {
+            // Only push the wallet into the live arena entity when this SKU
+            // actually changes Carbon Credits: a pure USD cosmetic grant
+            // must never overwrite the player's live in-match credits.
+            let touches_credits = credits_granted > 0
+                || matches!(
+                    sku,
+                    "supporter_pass" | "battle_pass_s1" | "credits_pack_1000"
+                        | "credits_pack_5000"
+                );
+            if touches_credits {
+                if let Ok(profile) = state.db.get_profile(user_id) {
+                    state.sync_user_credits(user_id, profile.carbon_credits);
+                }
+            }
+            Ok(Json(json!({
+                "fulfilled": true,
+                "credits_granted": credits_granted
+            })))
+        }
         Ok(_) => Ok(Json(json!({ "fulfilled": false }))),
         Err(decline) => Ok(Json(json!({ "fulfilled": false, "reason": decline.error }))),
     }
@@ -233,7 +283,7 @@ pub async fn equip_handler(
     let profile = state
         .db
         .equip_cosmetic(user_id, req.category, &req.item_id)
-        .map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
+        .map_err(db_err)?;
     state.sync_user_cosmetics(user_id, profile.equipped_cosmetics.clone());
     Ok(Json(profile))
 }
@@ -253,7 +303,7 @@ pub async fn claim_battle_pass_handler(
     let profile = state
         .db
         .claim_battle_pass_tier(user_id, tier)
-        .map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
+        .map_err(db_err)?;
     state.sync_user_cosmetics(user_id, profile.equipped_cosmetics.clone());
     state.sync_user_credits(user_id, profile.carbon_credits);
     Ok(Json(profile))

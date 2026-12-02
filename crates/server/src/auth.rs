@@ -11,6 +11,7 @@ use green_tech_protocol::AuthSessionDto;
 use green_tech_protocol::ProfileResponseDto;
 use serde_json::json;
 
+use crate::db::DbError;
 use crate::state::AppState;
 
 /// Extracts the session token from `Authorization: Bearer <token>` or the
@@ -35,6 +36,14 @@ fn err(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value
     (status, Json(json!({ "error": message })))
 }
 
+/// Maps a persistence error to its HTTP status (`DbError` contract).
+fn db_err(e: DbError) -> (StatusCode, Json<serde_json::Value>) {
+    match e {
+        DbError::BadRequest(_) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+        DbError::Internal(_) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
 /// `GET /api/auth/config` — tells the client which sign-in mode is active.
 pub async fn auth_config_handler(State(state): State<AppState>) -> Json<AuthConfigDto> {
     Json(AuthConfigDto {
@@ -55,7 +64,7 @@ pub async fn guest_login_handler(
     let session = state
         .db
         .create_guest_user(display_name)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+        .map_err(db_err)?;
     Ok(Json(session))
 }
 
@@ -175,7 +184,7 @@ pub async fn google_login_handler(
             identity.picture.as_deref(),
             link_token.as_deref(),
         )
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+        .map_err(db_err)?;
     Ok(Json(session))
 }
 
@@ -189,7 +198,7 @@ pub async fn profile_handler(
     let response = state
         .db
         .get_profile_response(&token)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+        .map_err(db_err)?;
     response
         .map(Json)
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid session token"))
@@ -205,6 +214,6 @@ pub async fn logout_handler(
     state
         .db
         .logout_session(&token)
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+        .map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
 }

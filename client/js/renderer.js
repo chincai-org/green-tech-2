@@ -104,7 +104,7 @@ export class Renderer {
       switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
-        case "PoliceOfficer": this._officer(ctx, e, s); break;
+        case "PoliceOfficer": this._officer(ctx, e, s, state); break;
         case "SolarPanel": this._solar(ctx, e, s); break;
         case "WindCapacitor": this._wind(ctx, e, s); break;
         case "Rock": this._rock(ctx, s); break;
@@ -185,7 +185,8 @@ export class Renderer {
         const txt = "🏡 SANCTUARY CORE (+HP / +⚗)"; ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
         ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(txt, s.x, s.y - size / 2 - 14);
         ctx.fillStyle = "#ffd700"; ctx.fillText(txt, s.x, s.y - size / 2 - 14); ctx.restore(); } }
-    const cos = state?.self_state?.equipped_cosmetics?.tree; // Sakura / Cyber-Pine variants
+    const cos = e.owner_id != null && e.owner_id === state?.self_state?.player_id // own-grove-only Sakura / Cyber-Pine variant
+      ? state?.self_state?.equipped_cosmetics?.tree : null;
     if (cos === "tree_cherry_blossom") this._canopy(ctx, s, size, "#ffb7c5"); else if (cos === "tree_cyber_pine") this._canopy(ctx, s, size, "#00f5d4"); }
   _canopy(ctx, s, size, color) {
     ctx.save(); ctx.globalAlpha = 0.55; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x, s.y - size * 0.2, size * 0.55, 0, 6.284); ctx.fill(); ctx.restore(); }
@@ -232,11 +233,21 @@ export class Renderer {
     ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(2, 0); ctx.stroke(); // axe handle
     ctx.fillStyle = "#9cff6f"; ctx.beginPath(); ctx.moveTo(14, 0); ctx.quadraticCurveTo(2, -10, -8, 0); ctx.quadraticCurveTo(2, 10, 14, 0); ctx.fill(); // leaf blade
     ctx.restore(); }
-  _officer(ctx, e, s) {
+  _officer(ctx, e, s, state) {
+    const owned = e.owner_id != null && e.owner_id === state?.self_state?.player_id;
+    if (owned) this._droneCosmeticRing(ctx, s, state?.self_state?.equipped_cosmetics?.drone);
     const bee = e.cosmetic_skin === "drone_bumblebee"; // Bumblebee drone skin
     ctx.save(); ctx.fillStyle = bee ? "#ffd700" : "#40E0D0"; ctx.beginPath(); ctx.arc(s.x, s.y, 12, 0, 6.284); ctx.fill();
     if (bee) { ctx.fillStyle = "#1a1a1a"; ctx.fillRect(s.x - 12, s.y - 2, 24, 4); ctx.fillRect(s.x - 9, s.y + 5, 18, 4); } else { ctx.fillStyle = "#ffffff"; ctx.fillRect(s.x - 3, s.y - 3, 6, 6); }
     ctx.restore(); }
+  _droneCosmeticRing(ctx, s, drone) { // equipped drone skin tint ring on own PoliceOfficer drones
+    if (!drone || drone === "drone_default") return;
+    const gold = drone === "drone_bumblebee", now = performance.now();
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.004));
+    const color = gold ? "#ffd700" : "#00e5ff"; // gold for bumblebee, neon cyan otherwise
+    ctx.save(); ctx.strokeStyle = color; ctx.globalAlpha = 0.35 + 0.45 * pulse; ctx.lineWidth = 2;
+    ctx.shadowColor = color; ctx.shadowBlur = 8 * pulse;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 17, 0, 6.284); ctx.stroke(); ctx.restore(); }
   _solar(ctx, e, s) { // Solar Capacitor: animated cyan energy shimmer pulse over the gold grid.
     const now = performance.now(), pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.003));
     ctx.save(); ctx.translate(s.x, s.y); ctx.rotate((e.angle || 0) * 0.2);
