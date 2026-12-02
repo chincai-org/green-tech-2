@@ -107,6 +107,11 @@ img { display: block; max-width: 100%; }
 #controls-guide { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 540px; background: hsla(0, 0%, 0%, 0.7); border: 1px solid hsla(145, 65%, 45%, 0.8); border-radius: 100vh; padding: 4px 12px; text-align: center; z-index: 6; pointer-events: none; }
 #controls-guide .guide-controls { color: #dcdcdc; font-size: 0.68rem; white-space: nowrap; }
 #controls-guide .guide-objective { color: #7dffa8; font-weight: bold; font-size: 0.8rem; margin-top: 3px; }
+@media (max-width: 1180px) {
+    :root { --bars: 250px; --health-bar: 230px; }
+    #controls-guide { max-width: 390px; }
+    #controls-guide .guide-controls { white-space: normal; font-size: 0.64rem; line-height: 1.25; }
+}
 .kill-feed .feed-line.notice-line { color: #40E0D0; }
 .boss-hp-banner { position: absolute; top: 6.5vh; left: 50%; transform: translateX(-50%); width: min(40rem, 70vw); z-index: 7; text-align: center; pointer-events: none; }
 .boss-hp-name { color: #ff4757; font-weight: bold; text-shadow: 0 0 4px #000; margin-bottom: 4px; }

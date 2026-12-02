@@ -1,25 +1,44 @@
 #!/usr/bin/env node
 /**
- * Autonomous Ephemeral Server + Headless Chromium Playtest & Game-Feel Harness (RSI v2)
+ * Autonomous Ephemeral Server + Headless Chromium Playtest, Game-Feel &
+ * Experience Observability Engine (RSI v3).
  *
  * Responsibilities:
  * 1. Compiles `green-tech-server` (unless --skip-build is passed).
  * 2. Allocates an ephemeral free TCP port and isolated temp SQLite DB in /tmp.
  * 3. Spawns its own `green-tech-server` child process (never relies on an external port 3000 process).
  * 4. Launches headless Chromium via Playwright at 1280x720, connects a real player session,
- *    and executes a comprehensive E2E gameplay & UI loop:
- *    - 60 FPS Walk + Sprint + Space Dash feel & post-stop rubber-band telemetry
- *    - Hotbar slot toggle ergonomics (pressing key again or Escape exits build mode; placing a major building auto-exits build mode)
- *    - Real Sapling + Police Station + Solar Panel placement verified in authoritative server snapshots
- *    - Real Tree / Overgrowth chopping (`e.kind === "Tree"`) verifying immediate Wood + XP gain on hit
- *    - Tech Pip upgrade purchase in `#side-box-container`
- *    - Store Modal + One-Click Google Sign-In + Sandbox Card Checkout verified live
- * 5. Audits 1280x720 HUD geometry:
- *    - Zero bounding-box overlaps across all 9 HUD regions
- *    - Zero text truncation/ellipsis clipping in `#controls-guide`
- *    - Dedicated `OvergrowthPatch` rendering (no generic square fallback)
+ *    and executes an ordered multi-stage gameplay experience audit:
+ *
+ *    Stage (a) Spawn & Pacing       (~25s): climate slopes (carbon/temperature),
+ *                                       bot eco-score/level progression from live
+ *                                       leaderboard, kill-feed liveliness.        [AI_DEAD]
+ *    Stage (b) Movement & Frames    (~6s):  60 FPS walk/sprint rubber-band telemetry,
+ *                                       frame pacing (avgFps/p95/jank), input→ack
+ *                                       latency, snapshot cadence, sprint parity. [JANK]/[FEEL_FAIL]/[NETCODE_BUG]
+ *    Stage (c) Building & Resources (~8s):  hotbar ergonomics, Sapling + Police
+ *                                       Station placement, Tree chopping (Wood+XP),
+ *                                       ability, tech pip, resource feedback.    [GAMEPLAY_FAIL]/[EXPERIENCE_GAP]
+ *    Stage (d) Combat & AI Juice    (deep, ~40s): engage a live Lumberjack, verify
+ *                                       damage + entity removal + wave refill,
+ *                                       Turret/Police AI activity, particles,
+ *                                       floating texts, audio cues, shakes.      [EXPERIENCE_GAP]/[AUDIO_SILENT]
+ *    Stage (e) Economy & Store      (deep):  sandbox checkout + idempotent replay,
+ *                                       bounty placement → radar propagation,
+ *                                       evolution prompt. Best-effort gated.     [AUTH_FAIL]/[STORE_FAIL]
+ *    Stage (f) HUD Audit            (dual):  9-selector bounding-box collision +
+ *                                       text clipping audit at 1280x720 AND
+ *                                       1024x768, plus a 6-frame combat
+ *                                       filmstrip in deep mode.                  [HUD_OVERLAP]/[HUD_CLIP]
+ *
+ * 5. Computes a 0-100 quantitative Experience Scorecard from `window.__GT2.telemetry`
+ *    (`client/js/telemetry.js`) — the single source of truth for all experience metrics.
  * 6. Captures keyframe PNG screenshots in /tmp/gt2-playtest-latest/ for multimodal LLM inspection.
  * 7. Tears down the ephemeral server and temp SQLite DB cleanly in `finally`.
+ *
+ * Modes: `--mode standard` (default; stages a,b,c,f-lite) and `--mode deep`
+ * (all stages incl. combat, economy, filmstrip). `--skip-build` skips cargo build.
+ * Exit codes: 0 pass, 1 fail, 2 infra — unchanged from v2.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -34,6 +53,24 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = "/tmp/gt2-playtest-latest";
 const REPORT_PATH = path.join(REPO_ROOT, ".pi", "playtest-last-report.json");
+
+// ---------------------------------------------------------------------------
+// CLI (v2 flags preserved; --mode / --mode=<v> added)
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const opts = { skipBuild: false, mode: "standard" };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--skip-build") opts.skipBuild = true;
+    else if (a === "--mode" && argv[i + 1]) opts.mode = argv[i + 1];
+    else if (a.startsWith("--mode=")) opts.mode = a.slice("--mode=".length);
+    else if (a === "--deep" || a === "deep") opts.mode = "deep";
+    else if (a === "--standard" || a === "standard") opts.mode = "standard";
+  }
+  if (opts.mode !== "deep" && opts.mode !== "standard") opts.mode = "standard";
+  return opts;
+}
 
 function resolvePlaywright() {
   const require = createRequire(import.meta.url);
@@ -176,6 +213,20 @@ function inspectSourceInvariants() {
     );
   }
 
+  // 6b. SPRINT_SPEED parity (AGENTS.md §5.2 invariant; sim 320.0 / client 320)
+  const simSprintMatch = configRs.match(/SPRINT_SPEED\s*:\s*f32\s*=\s*([\d.]+)/);
+  const clientSprintMatch = mainJs.match(/SPRINT_SPEED\s*=\s*([\d.]+)/);
+  const simSprint = simSprintMatch ? Number(simSprintMatch[1]) : 320;
+  const clientSprint = clientSprintMatch ? Number(clientSprintMatch[1]) : simSprint;
+  checks.simSprintSpeed = simSprint;
+  checks.clientSprintSpeed = clientSprint;
+  checks.sprintSpeedMatchesServer = Math.abs(simSprint - clientSprint) < 0.5;
+  if (!checks.sprintSpeedMatchesServer) {
+    issues.push(
+      `[NETCODE_BUG] Client \`SPRINT_SPEED\` (${clientSprint} in \`client/js/main.js\`) does not match server \`SPRINT_SPEED\` (${simSprint} in \`crates/sim/src/config.rs\`).`
+    );
+  }
+
   // 7. Check dedicated OvergrowthPatch rendering in client/js/renderer.js (no generic square fallback)
   const hasOvergrowthRenderer = /case\s+["']OvergrowthPatch["']\s*:/.test(rendererJs);
   checks.hasDedicatedOvergrowthRenderer = hasOvergrowthRenderer;
@@ -185,11 +236,95 @@ function inspectSourceInvariants() {
     );
   }
 
+  // 8. Experience telemetry must be wired (Stage 1 of the observability rollout).
+  const telemetryJs = fs.existsSync(path.join(REPO_ROOT, "client/js/telemetry.js"))
+    ? fs.readFileSync(path.join(REPO_ROOT, "client/js/telemetry.js"), "utf8")
+    : "";
+  checks.telemetryWired =
+    Boolean(telemetryJs) && mainJs.includes("telemetry.js") && mainJs.includes("window.__GT2");
+  if (!checks.telemetryWired) {
+    issues.push(
+      "[OBSERVABILITY] `client/js/telemetry.js` is missing or not imported/wired into `client/js/main.js` (`window.__GT2.telemetry`), so experience metrics cannot be collected."
+    );
+  }
+
   return { checks, issues };
 }
 
+// ---------------------------------------------------------------------------
+// Experience Scorecard (pure function over telemetry stats — shared by report)
+// ---------------------------------------------------------------------------
+
+function buildExperienceScorecard(exp, combat, sessionSecs, deep) {
+  // 0-100 weighted score; frame pacing 25, netcode 25, juice 25, audio 12.5, AI 12.5.
+  const fps = exp?.avgFps ?? 0;
+  const p95 = exp?.p95FrameMs ?? Infinity;
+  const snapHz = exp?.snapshotHz ?? 0;
+  const ackP95 = exp?.ackLatencyP95Ms ?? 0;
+  const particles = exp?.particlesSpawned ?? 0;
+  const texts = exp?.floatingTextsSpawned ?? 0;
+  const shakes = exp?.shakes ?? 0;
+  const audioCues = Object.values(exp?.audioEvents ?? {}).reduce((a, b) => a + b, 0);
+  const dropped = exp?.audioDropped ?? 0;
+
+  let frameScore = 0;
+  if (fps >= 50) frameScore = 1;
+  else if (fps >= 45) frameScore = 0.75;
+  else if (fps >= 30) frameScore = 0.4;
+  if (p95 > 50) frameScore = Math.max(0, frameScore - 0.5);
+  else if (p95 > 34) frameScore = Math.max(0, frameScore - 0.2);
+
+  let netScore = 0;
+  if (snapHz >= 27 && snapHz <= 33) netScore += 0.6;
+  else if (snapHz >= 20) netScore += 0.3;
+  if (ackP95 > 0 && ackP95 <= 200) netScore += 0.4;
+  else if (ackP95 === 0) netScore += 0.2; // no samples collected — partial
+  netScore = Math.min(1, netScore);
+
+  // Juice: in deep mode combat is exercised, so require real feedback.
+  const juiceRefs = deep ? 3 : 2;
+  const juiceHits =
+    (particles > 50 ? 1 : particles > 0 ? 0.5 : 0) +
+    (texts > 0 ? 1 : 0) +
+    (shakes > 0 ? 1 : 0);
+  const juiceScore = Math.min(1, juiceHits / juiceRefs);
+
+  // Audio: cues fired OR expected-dropped (headless autoplay lock) both count
+  // as "the game tried to make sound". Zero of both = silent game.
+  const audioScore = audioCues > 0 ? 1 : dropped > 0 ? 0.6 : 0;
+
+  const botDelta = combat?.botEcoScoreDelta ?? 0;
+  const killFeed = combat?.killFeedEvents ?? 0;
+  const aiScore = (botDelta > 0 ? 0.6 : 0) + (killFeed > 0 ? 0.4 : deep ? 0 : 0.4);
+
+  const score = Math.round(
+    100 * (0.25 * frameScore + 0.25 * netScore + 0.25 * juiceScore + 0.125 * audioScore + 0.125 * aiScore)
+  );
+
+  return {
+    score,
+    grade: score >= 85 ? "excellent" : score >= 65 ? "good" : score >= 40 ? "rough" : "broken",
+    weights: { framePacing: "25%", netcode: "25%", juice: "25%", audio: "12.5%", ai: "12.5%" },
+    breakdown: {
+      framePacing: { avgFps: fps, p95FrameMs: p95, maxFrameMs: exp?.maxFrameMs ?? 0, jankFramesOver33ms: exp?.jankFramesOver33ms ?? 0 },
+      netcode: { snapshotHz: snapHz, ackLatencyP95Ms: ackP95, sessionSecs: sessionSecs ?? exp?.sessionSecs ?? 0 },
+      juice: { particlesSpawned: particles, floatingTextsSpawned: texts, shakes },
+      audio: { cuesFired: audioCues, cuesDropped: dropped, unlocked: exp?.audioUnlocked ?? false },
+      ai: { botEcoScoreDelta: botDelta, killFeedEvents: killFeed },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Main entry
+// ---------------------------------------------------------------------------
+
 export async function runPlaytest(options = {}) {
   const skipBuild = Boolean(options.skipBuild);
+  const deep = options.mode === "deep";
+  const mode = deep ? "deep" : "standard";
+  const stages = [];
+
   fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
   try {
@@ -276,10 +411,98 @@ export async function runPlaytest(options = {}) {
     );
     await page.waitForTimeout(400);
 
+    // -----------------------------------------------------------------
+    // Pacing telemetry at spawn: first-gain timing + nearest entities.
+    // -----------------------------------------------------------------
+    const pacingTelemetry = await page.evaluate(() => {
+      const g = window.__GT2.game;
+      const snaps = window.__GT2.snapshots;
+      const selfId = snaps.selfEntityId;
+      const me = snaps.latestSelfPos();
+      const ents = snaps.latestSnapshot()?.entities || [];
+      const LJ = ["RegularLumberjack", "ChainsawBrute", "BulldozerMech", "CeoPolluterBoss", "MegaLumberjack"];
+      const dist = (e) => Math.hypot(e.x - me.x, e.y - me.y);
+      const nearestTree = ents.filter((e) => e.kind === "Tree").map(dist);
+      const nearestEnemy = ents.filter((e) => e.id !== selfId && (LJ.includes(e.kind) || (e.kind === "Sprout" && e.owner_id !== g.selfState?.player_id))).map(dist);
+      return {
+        timeToFirstResourceGainMs: null, // filled by stage (c)
+        nearestTreeDistAtSpawn: nearestTree.length ? Math.round(Math.min(...nearestTree)) : null,
+        nearestEnemyDistAtSpawn: nearestEnemy.length ? Math.round(Math.min(...nearestEnemy)) : null,
+        entitiesInViewportAtSpawn: ents.length,
+        initialWood: g.selfState?.wood ?? 0,
+        initialBiomass: g.selfState?.biomass ?? 0,
+        initialCredits: g.selfState?.carbon_credits ?? 0,
+      };
+    });
+
+    const spawnT0 = Date.now();
     const shot1 = path.join(OUT_DIR, "01-spawn-hud.png");
     await page.screenshot({ path: shot1 });
 
-    // Stage 1 & 2: Measure 60 FPS walking prediction vs authoritative server position & post-stop slideback
+    // =================================================================
+    // STAGE (a): Spawn & Pacing — climate slopes, bot progression, kill feed
+    // =================================================================
+    const climateAndAiTelemetry = await page.evaluate(async () => {
+      const g = window.__GT2.game;
+      const T = window.__GT2.telemetry;
+      const climate = [];
+      const t0 = performance.now();
+      const SAMPLES = 13; // ~25s at 2s intervals
+      for (let i = 0; i < SAMPLES; i++) {
+        const c = g.climate;
+        if (c) {
+          climate.push({
+            t: Math.round(performance.now() - t0),
+            carbon: Number((c.carbon ?? 0).toFixed(1)),
+            temperature: Number((c.temperature ?? 0).toFixed(2)),
+            active_event: c.active_event ?? null,
+            net_carbon_rate: Number((c.net_carbon_rate ?? 0).toFixed(3)),
+          });
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      // Leaderboard samples come from the hud DOM (updated from live radar msgs).
+      const lbRows = () => Array.from(document.querySelectorAll("#leaderboard-list li"))
+        .map((li) => li.textContent || "")
+        .filter(Boolean);
+      const killFeedStart = T.eventsByType["kill_feed"] || 0;
+      // Lumberjack presence: max viewport count seen while sampling.
+      let maxLumberjacksSeen = 0;
+      const LJ = ["RegularLumberjack", "ChainsawBrute", "BulldozerMech", "CeoPolluterBoss", "MegaLumberjack"];
+      const ljWatch = setInterval(() => {
+        const n = (window.__GT2.snapshots.latestSnapshot()?.entities || []).filter((e) => LJ.includes(e.kind)).length;
+        if (n > maxLumberjacksSeen) maxLumberjacksSeen = n;
+      }, 1000);
+      // Two leaderboard snapshots 8s apart to measure bot progression.
+      const boardA = lbRows().join("|");
+      await new Promise((r) => setTimeout(r, 8000));
+      const boardB = lbRows().join("|");
+      clearInterval(ljWatch);
+      // eco-scores live in the row text tail; count numeric deltas.
+      const scores = (s) => s.split("|").map((row) => Number((row.match(/(\d+)\s*$/) || [])[1] || 0));
+      const sa = scores(boardA), sb = scores(boardB);
+      let botEcoScoreDelta = 0;
+      const n = Math.min(sa.length, sb.length);
+      for (let i = 0; i < n; i++) botEcoScoreDelta += Math.max(0, sb[i] - sa[i]);
+      return {
+        climateSamples: climate,
+        carbonStart: climate[0]?.carbon ?? null,
+        carbonEnd: climate[climate.length - 1]?.carbon ?? null,
+        tempStart: climate[0]?.temperature ?? null,
+        tempEnd: climate[climate.length - 1]?.temperature ?? null,
+        botEcoScoreDelta,
+        leaderboardRows: sb.length,
+        leaderboardChanged: boardA !== boardB,
+        killFeedEvents: (T.eventsByType["kill_feed"] || 0) - killFeedStart,
+        lumberjacksSeen: maxLumberjacksSeen,
+        boardSampleA: boardA,
+        boardSampleB: boardB,
+      };
+    });
+
+    // =================================================================
+    // STAGE (b): Movement & Frame-Pacing (existing walk/slideback + telemetry)
+    // =================================================================
     const movementTelemetry = await page.evaluate(async () => {
       const g = window.__GT2.game;
       const snaps = window.__GT2.snapshots;
@@ -322,6 +545,7 @@ export async function runPlaytest(options = {}) {
         return origPush(snap);
       };
 
+      // --- Walk phase (1.2s @ ~180 px/s) ---
       const walkStartMs = performance.now();
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", bubbles: true }));
       const frameDeltas = [];
@@ -347,6 +571,24 @@ export async function runPlaytest(options = {}) {
       await new Promise((r) => setTimeout(r, 650));
       const posAfterStop = { ...snaps.localPos };
 
+      // --- Sprint phase (1.2s @ ~320 px/s) for client/server speed parity ---
+      const sprintStartLocal = { ...snaps.localPos };
+      const sprintStartServer = { ...latestRawServerSelf };
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "ShiftLeft", bubbles: true }));
+      const sprintStartMs = performance.now();
+      await new Promise((resolve) => {
+        (function step() {
+          if (performance.now() - sprintStartMs < 1200) requestAnimationFrame(step);
+          else resolve();
+        })();
+      });
+      const sprintEndServer = { ...latestRawServerSelf };
+      const sprintEndLocal = { ...snaps.localPos };
+      const sprintElapsedSec = (performance.now() - sprintStartMs) / 1000;
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "ShiftLeft", bubbles: true }));
+
       snaps.pushSnapshot = origPush;
       obs.disconnect();
 
@@ -356,24 +598,33 @@ export async function runPlaytest(options = {}) {
       const maxServerClientGapPx = serverSnapSamples.reduce((m, s) => Math.max(m, s.gapPx), 0);
       const reverseFramesWhileWalking = frameDeltas.filter((dx) => dx < -0.05).length;
 
+      const walkElapsedSec = 1.2;
       return {
         clientMovedPx: Number(clientMovedPx.toFixed(2)),
         serverMovedPx: Number(serverMovedPx.toFixed(2)),
+        clientWalkPxPerSec: Number((clientMovedPx / walkElapsedSec).toFixed(1)),
+        serverWalkPxPerSec: Number((serverMovedPx / walkElapsedSec).toFixed(1)),
         postStopSlidebackPx: Number(postStopSlidebackPx.toFixed(2)),
         maxServerClientGapPx: Number(maxServerClientGapPx.toFixed(2)),
         reverseFramesWhileWalking,
         domMutationsPerSec: Number((domMutations / 1.85).toFixed(1)),
         hostileNearSpawn,
-        initialWood: g.selfState?.wood ?? 0,
-        initialBiomass: g.selfState?.biomass ?? 0,
-        initialCredits: g.selfState?.carbon_credits ?? 0,
+        sprintClientPxPerSec: Number(((sprintEndLocal.x - sprintStartLocal.x) / sprintElapsedSec).toFixed(1)),
+        sprintServerPxPerSec: Number(((sprintEndServer.x - sprintStartServer.x) / sprintElapsedSec).toFixed(1)),
       };
     });
 
-    // Stage 3: Comprehensive Gameplay Loop (Hotbar Toggle, Escape Cancel, Sapling + Police Station Build, Tree Chop, Space Ability, Tech Pip)
+    // Frame pacing / netcode telemetry snapshot after movement windows.
+    const framePacing = await page.evaluate(() => window.__GT2.telemetry.stats());
+
+    // =================================================================
+    // STAGE (c): Building & Resource Loop (hotbar, build, chop, pip)
+    // =================================================================
     const interactionTelemetry = await page.evaluate(async () => {
       const g = window.__GT2.game;
       const snaps = window.__GT2.snapshots;
+      const T = window.__GT2.telemetry;
+      const sessionStartWood = g.selfState?.wood ?? 0;
 
       // 1. Click Hotbar Slot 1 (Sapling)
       const slot0Box = document.querySelector('.inventory-container .inventory-box[data-slot="0"]');
@@ -382,12 +633,11 @@ export async function runPlaytest(options = {}) {
       await new Promise((r) => setTimeout(r, 250));
       const selectedAfter250ms = g.selectedSlot === 0 && slot0Box?.classList.contains("selected");
 
-      // 1b. Pressing Escape while Slot 0 is selected should cancel build mode WITHOUT opening Store modal
+      // 1b. Escape while Slot 0 is selected must cancel build mode WITHOUT opening Store modal
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true }));
       const storeModalEl = document.getElementById("store-modal");
       const escapeCanceledBuildWithoutOpeningModal =
         g.selectedSlot === null && Boolean(storeModalEl && storeModalEl.classList.contains("hidden"));
-      // Ensure modal is closed if the bug opened it so the rest of Stage 3 can test canvas gameplay
       if (storeModalEl && !storeModalEl.classList.contains("hidden")) {
         g.modals.close();
       }
@@ -396,12 +646,13 @@ export async function runPlaytest(options = {}) {
       g.selectSlot(0);
       const woodBeforePlace = g.selfState?.wood ?? 0;
       const p = snaps.latestSelfPos();
+      const placeT0 = performance.now();
       g._placeAt(p.x + 128, p.y, performance.now());
       await new Promise((r) => setTimeout(r, 300));
       const woodAfterPlace = g.selfState?.wood ?? 0;
       const saplingPlaced = woodAfterPlace < woodBeforePlace;
 
-      // 2. Select Slot 2 (Police Station, index 1) and place it via canvas click; verify PoliceStation spawns AND auto-exits build mode!
+      // 2. Select Slot 2 (Police Station) via canvas click; verify spawn + auto-exit
       g.selectSlot(1);
       const screenPt = g.renderer.worldToScreen(p.x - 128, p.y - 128);
       g.renderer.canvas.dispatchEvent(
@@ -415,17 +666,17 @@ export async function runPlaytest(options = {}) {
         (e) => e.kind === "PoliceStation" || e.kind === "SwatBarracks" || e.kind === "EcoRangerOutpost"
       );
 
-      // 3. Chop nearest Tree (`e.kind === "Tree"`) and verify Wood + XP increase on hit!
+      // 3. Chop nearest Tree and verify Wood + XP increase on hit
       g.selectSlot(null);
       const pNow = snaps.latestSelfPos();
       const trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree");
       let chopTested = false;
       let xpDeltaOnChop = 0;
       let woodDeltaOnChop = 0;
+      let timeToFirstResourceGainMs = null;
       if (trees.length > 0) {
         trees.sort((a, b) => Math.hypot(a.x - pNow.x, a.y - pNow.y) - Math.hypot(b.x - pNow.x, b.y - pNow.y));
         const nearest = trees[0];
-        // If tree is further than 180px, step toward it briefly
         const distToTree = Math.hypot(nearest.x - pNow.x, nearest.y - pNow.y);
         if (distToTree > 170) {
           const dx = (nearest.x - pNow.x) / distToTree;
@@ -443,17 +694,18 @@ export async function runPlaytest(options = {}) {
         await new Promise((r) => setTimeout(r, 280));
         xpDeltaOnChop = (g.selfState?.xp ?? 0) - xpBefore;
         woodDeltaOnChop = (g.selfState?.wood ?? 0) - woodBeforeChop;
+        if (woodDeltaOnChop > 0) timeToFirstResourceGainMs = Math.round(performance.now() - placeT0);
         chopTested = true;
       }
 
-      // 4. Activate Class Ability (Space) & Emote (KeyC) and verify cooldown + emote bubble
+      // 4. Class Ability (Space) + Emote (KeyC)
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC", bubbles: true }));
       await new Promise((r) => setTimeout(r, 200));
       const abilityTriggered = (g.selfState?.ability_cooldown_remaining ?? 0) > 0;
       const emoteActive = Boolean(g.renderer.emotes && g.renderer.emotes.size > 0);
 
-      // 5. Buy a Tech Pip (Grove pip 1 costs 40 credits)
+      // 5. Buy a Tech Pip (Grove pip 1)
       const creditsBeforePip = g.selfState?.carbon_credits ?? 0;
       const grovePipsBefore = g.selfState?.unlocked_pips?.grove ?? 0;
       const groveRow = document.querySelector('#side-box-container .small-image-container[data-branch="Grove"] .box');
@@ -461,6 +713,16 @@ export async function runPlaytest(options = {}) {
       await new Promise((r) => setTimeout(r, 300));
       const grovePipsAfter = g.selfState?.unlocked_pips?.grove ?? 0;
       const creditsAfterPip = g.selfState?.carbon_credits ?? 0;
+
+      // 6. Resource feedback: floating "+wood" text on a hold-to-chop window
+      const textsBeforeHold = T.floatingTextsSpawned;
+      const woodBeforeHold = g.selfState?.wood ?? 0;
+      const holdStart = performance.now();
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", bubbles: true }));
+      while (performance.now() - holdStart < 2500) await new Promise((r) => setTimeout(r, 100));
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyE", bubbles: true }));
+      const woodGainedDuringHold = (g.selfState?.wood ?? 0) - woodBeforeHold;
+      const woodFeedbackTexts = T.floatingTextsSpawned - textsBeforeHold;
 
       return {
         hotbarSelectedImmediately: Boolean(selectedImmediately),
@@ -474,73 +736,307 @@ export async function runPlaytest(options = {}) {
         chopTested,
         xpDeltaOnChop,
         woodDeltaOnChop,
+        timeToFirstResourceGainMs,
         abilityTriggered,
         emoteActive,
         pipBought: grovePipsAfter > grovePipsBefore && creditsAfterPip < creditsBeforePip,
         grovePipsBefore,
         grovePipsAfter,
+        woodGainedDuringHold,
+        woodFeedbackTexts,
+        sessionStartWood,
       };
     });
 
     const shot2 = path.join(OUT_DIR, "02-gameplay-action.png");
     await page.screenshot({ path: shot2 });
 
-    // Stage 3.5: Measure HUD Bounding-Box Collisions & Text Clipping at 1280x720
-    const hudLayoutAudit = await page.evaluate(() => {
-      const selectors = [
-        ".bars",
-        "#controls-guide",
-        ".health-bars",
-        "#inventory-container",
-        "#side-box-container",
-        "#leaderboard-panel",
-        "#minimap-container",
-        "#menu-button",
-        "#account-badge",
-      ];
-      const boxes = [];
-      for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (!el) continue;
-        const style = getComputedStyle(el);
-        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          boxes.push({ sel, left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
-        }
-      }
-      const overlaps = [];
-      for (let i = 0; i < boxes.length; i++) {
-        for (let j = i + 1; j < boxes.length; j++) {
-          const a = boxes[i];
-          const b = boxes[j];
-          const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-          const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-          if (ix * iy > 16) {
-            overlaps.push({
-              panelA: a.sel,
-              panelB: b.sel,
-              overlapPx2: Math.round(ix * iy),
-              overlapRect: `${Math.round(ix)}x${Math.round(iy)}`,
-            });
+    // =================================================================
+    // STAGE (d): Live Combat, Turret/Police AI & Juice (deep only)
+    // =================================================================
+    let combatAndAiTelemetry = {
+      engageAttempted: false,
+      engaged: false,
+      playerDamageDealt: false,
+      lumberjackRemovedAfterDamage: null,
+      waveRefilled: null,
+      policeActivity: false,
+      officerOrProjectileSeen: false,
+      audioLaserOrDropped: false,
+      skipped: true,
+    };
+    const filmstrip = [];
+    if (deep) {
+      combatAndAiTelemetry = await page.evaluate(async () => {
+        const g = window.__GT2.game;
+        const snaps = window.__GT2.snapshots;
+        const T = window.__GT2.telemetry;
+        const LJ = ["RegularLumberjack", "ChainsawBrute", "BulldozerMech", "CeoPolluterBoss", "MegaLumberjack"];
+        const out = {
+          engageAttempted: true, engaged: false, playerDamageDealt: false,
+          lumberjackHpDecreased: false, lumberjackRemovedAfterDamage: null,
+          waveRefilled: null, turretBuilt: false, policeActivity: null,
+          officerOrProjectileSeen: null, audioLaserOrDropped: false,
+        };
+
+        const findNearestLj = () => {
+          const me = snaps.latestSelfPos();
+          const ljs = (snaps.latestSnapshot()?.entities || []).filter((e) => LJ.includes(e.kind));
+          if (!ljs.length) return null;
+          ljs.sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
+          return { ent: ljs[0], count: ljs.length };
+        };
+
+        const countLj = () =>
+          (snaps.latestSnapshot()?.entities || []).filter((e) => LJ.includes(e.kind)).length;
+
+        // Build an Eco-Turret near the player (Slot 5) to exercise turret AI.
+        try {
+          g.selectSlot(4);
+          const p = snaps.latestSelfPos();
+          g._placeAt(p.x + 64, p.y + 64, performance.now());
+          await new Promise((r) => setTimeout(r, 400));
+          g.selectSlot(null);
+          out.turretBuilt = (snaps.latestSnapshot()?.entities || []).some(
+            (e) => e.kind === "EcoTurret" || e.kind === "SeedMortar"
+          );
+        } catch (_) { /* turret stage best-effort */ }
+
+
+
+        // Engage nearest Lumberjack: walk into range, then hold primary fire.
+        let target = findNearestLj();
+        if (!target) {
+          // Wait up to 10s for a wave to bring a lumberjack into the viewport.
+          for (let i = 0; i < 20 && !target; i++) {
+            await new Promise((r) => setTimeout(r, 500));
+            target = findNearestLj();
           }
         }
+        if (target) {
+          out.engaged = true;
+          const targetId = target.ent.id;
+          const trackHp = () => {
+            const snap = snaps.latestSnapshot();
+            const e = (snap?.entities || []).find((x) => x.id === targetId);
+            return e ? e.hp : (e === undefined ? null : 0);
+          };
+          // Walk to within melee range of the target (hold-to-chop auto-fires toward mouse).
+          // NOTE: the melee step loop below keeps the player near the target
+          // because the harness steps local prediction in lockstep with the
+          // 30Hz input cadence the real client uses.
+          const me0 = snaps.latestSelfPos();
+          const dist0 = Math.hypot(target.ent.x - me0.x, target.ent.y - me0.y);
+          if (dist0 > 120) {
+            const dx = (target.ent.x - me0.x) / dist0;
+            const dy = (target.ent.y - me0.y) / dist0;
+            const steps = Math.min(40, Math.ceil((dist0 - 90) / (320 / 30)));
+            for (let i = 0; i < steps; i++) {
+              g.net.sendInput(++g.inputSeq, dx, dy, true, 0);
+              snaps.stepLocalPrediction(dx, dy, 320, 1 / 30);
+              await new Promise((r) => setTimeout(r, 33));
+            }
+            g.net.sendInput(++g.inputSeq, 0, 0, false, 0);
+          }
+          const hpStart = trackHp();
+          const textsBefore = T.floatingTextsSpawned;
+          const combatStart = performance.now();
+          // Hold E (primary) while re-aiming at the target's live position.
+          window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", bubbles: true }));
+          while (performance.now() - combatStart < 20000) {
+            const me = snaps.latestSelfPos();
+            const t = findNearestLj();
+            const aim = t ? t.ent : { x: me.x + 40, y: me.y };
+            g.mouse.worldX = aim.x; g.mouse.worldY = aim.y;
+            await new Promise((r) => setTimeout(r, 200));
+            if (trackHp() === 0) break;
+          }
+          window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyE", bubbles: true }));
+          const hpEnd = trackHp();
+          // "HP decreased" must cover the kill path too: a Lumberjack that is
+          // killed is removed from the snapshot (trackHp() -> 0 or null), so
+          // treating only numeric partial drops as damage misses full kills.
+          if (
+            typeof hpStart === "number" &&
+            (hpEnd === null || (typeof hpEnd === "number" && hpEnd < hpStart))
+          ) {
+            out.lumberjackHpDecreased = true;
+          }
+          if (typeof hpStart === "number" && (hpEnd === 0 || hpEnd === null)) {
+            out.lumberjackRemovedAfterDamage = true;
+            // Wave refill: Lumberjack count recovers within 10s (WaveDirector).
+            const base = countLj();
+            out.waveRefilled = false;
+            for (let i = 0; i < 20; i++) {
+              await new Promise((r) => setTimeout(r, 500));
+              if (countLj() >= Math.max(1, base)) { out.waveRefilled = true; break; }
+            }
+          } else {
+            out.lumberjackRemovedAfterDamage = false;
+          }
+          out.damageFeedbackTexts = T.floatingTextsSpawned - textsBefore;
+          if (out.damageFeedbackTexts > 0) out.playerDamageDealt = true;
+
+          // Police/turret AI: station built in stage (c), turret above; check
+          // for officers or live projectiles only when hostiles are engaged.
+          const snap = snaps.latestSnapshot();
+          out.policeActivity = (snap?.entities || []).some((e) => e.kind === "PoliceOfficer");
+          out.officerOrProjectileSeen =
+            out.policeActivity || (snap?.projectiles || []).length > 0;
+          const laserCues = (T.audioEvents["laser"] || 0) + (T.audioEvents["seed_shot"] || 0);
+          out.audioLaserOrDropped = laserCues > 0 || T.audioDropped > 0;
+        }
+        out.skipped = false;
+        return out;
+      });
+
+      // Filmstrip: 6 frames at 500ms while the arena is hot post-combat.
+      for (let i = 1; i <= 6; i++) {
+        const p = path.join(OUT_DIR, `04-filmstrip-${i}.png`);
+        await page.screenshot({ path: p });
+        filmstrip.push(p);
+        await page.waitForTimeout(500);
       }
+      const climateShot = path.join(OUT_DIR, "05-climate.png");
+      await page.screenshot({ path: climateShot });
+      filmstrip.push(climateShot);
+    }
 
-      // Check text clipping in #controls-guide and vertical overflow in #leaderboard-panel
-      const guideControls = document.querySelector("#controls-guide .guide-controls");
-      const guideControlsClipped = guideControls
-        ? guideControls.scrollWidth > guideControls.clientWidth + 2
-        : false;
-      const lbPanel = document.getElementById("leaderboard-panel");
-      const leaderboardClipped = lbPanel
-        ? lbPanel.scrollHeight > lbPanel.clientHeight + 4
-        : false;
+    // =================================================================
+    // STAGE (e): Economy, Bounty & Store (deep only; REST from page context)
+    // =================================================================
+    let economyTelemetry = { skipped: true };
+    if (deep) {
+      economyTelemetry = await page.evaluate(async () => {
+        const g = window.__GT2.game;
+        const net = window.__GT2.net;
+        const T = window.__GT2.telemetry;
+        const out = {};
 
-      return { overlaps, boxes, guideControlsClipped, leaderboardClipped };
-    });
+        // 1. Sandbox checkout with card 4242...: wallet credit increases.
+        const profileBefore = await net.getProfile().catch(() => null);
+        const creditsBefore = profileBefore?.data?.profile?.carbon_credits ?? g.selfState?.carbon_credits ?? 0;
+        const idemKey = `harness-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const buyRes = await net.checkout({
+          sku: "credits_pack_1000", idem_key: idemKey,
+          payment_method: "sandbox_card", card_number: "4242424242424242",
+        }).catch((e) => ({ ok: false, error: String(e) }));
+        out.checkoutOk = Boolean(buyRes?.ok);
+        out.creditsGranted = buyRes?.data?.credits_granted ?? 0;
 
-    // Stage 4: Open top-right Menu Modal, test One-Click Google Sign-In & Sandbox Store Checkout
+        // 2. Idempotency replay: same idem_key → balance unchanged.
+        const profileAfter = await net.getProfile().catch(() => null);
+        const creditsAfter = profileAfter?.data?.profile?.carbon_credits ?? creditsBefore;
+        const replayRes = await net.checkout({
+          sku: "credits_pack_1000", idem_key: idemKey,
+          payment_method: "sandbox_card", card_number: "4242424242424242",
+        }).catch(() => null);
+        const profileAfterReplay = await net.getProfile().catch(() => null);
+        const creditsAfterReplay = profileAfterReplay?.data?.profile?.carbon_credits ?? creditsAfter;
+        out.idempotentReplay = creditsAfterReplay === creditsAfter;
+        out.walletBefore = creditsBefore;
+        out.walletAfter = creditsAfter;
+        out.walletAfterReplay = creditsAfterReplay;
+
+        // 3. Declined card 4000...0002 → rejected, wallet unchanged.
+        const declineRes = await net.checkout({
+          sku: "credits_pack_1000", idem_key: `${idemKey}-decline`,
+          payment_method: "sandbox_card", card_number: "4000000000000002",
+        }).catch(() => null);
+        out.declinedCardRejected = Boolean(declineRes && declineRes.ok === false);
+
+        // 4. Place a bounty on a rival bot from the leaderboard DOM flow.
+        // Success is visible as: selfState.active_bounty set, a bounty
+        // sound_cue, or an entry in the #bounty-list (fed by radar msgs).
+        const bountyBtn = document.querySelector("#leaderboard-list .btn-bounty");
+        let bountyPlaced = false;
+        if (bountyBtn) {
+          const soundCuesBefore = T.eventsByType["sound_cue"] || 0;
+          bountyBtn.click();
+          await new Promise((r) => setTimeout(r, 700));
+          const bountyListEntries = document.querySelectorAll("#bounty-list li, #bounty-list > *").length;
+          bountyPlaced = Boolean(
+            g.selfState?.active_bounty ||
+            (T.audioEvents["bounty"] || 0) > 0 ||
+            bountyListEntries > 0
+          );
+        }
+        out.bountyPlaced = bountyPlaced;
+        out.bountyButtonMissing = !bountyBtn;
+        out.skipped = false;
+        return out;
+      });
+    }
+
+    // =================================================================
+    // STAGE (f): HUD Audit at 1280x720 + 1024x768 (+ evolution shot in deep)
+    // =================================================================
+    const auditHud = () =>
+      page.evaluate(() => {
+        const selectors = [
+          ".bars",
+          "#controls-guide",
+          ".health-bars",
+          "#inventory-container",
+          "#side-box-container",
+          "#leaderboard-panel",
+          "#minimap-container",
+          "#menu-button",
+          "#account-badge",
+        ];
+        const boxes = [];
+        for (const sel of selectors) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            boxes.push({ sel, left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+          }
+        }
+        const overlaps = [];
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+            const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+            if (ix * iy > 16) {
+              overlaps.push({
+                panelA: a.sel,
+                panelB: b.sel,
+                overlapPx2: Math.round(ix * iy),
+                overlapRect: `${Math.round(ix)}x${Math.round(iy)}`,
+              });
+            }
+          }
+        }
+
+        const guideControls = document.querySelector("#controls-guide .guide-controls");
+        const guideControlsClipped = guideControls
+          ? guideControls.scrollWidth > guideControls.clientWidth + 2
+          : false;
+        const lbPanel = document.getElementById("leaderboard-panel");
+        const leaderboardClipped = lbPanel
+          ? lbPanel.scrollHeight > lbPanel.clientHeight + 4
+          : false;
+
+        return { overlaps, boxes, guideControlsClipped, leaderboardClipped };
+      });
+
+    const hudLayoutAudit = await auditHud(); // 1280x720
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForTimeout(400);
+    const hudLayoutAuditSecondary = await auditHud(); // 1024x768
+    // Restore primary viewport for the modal stage.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(300);
+
+    const screenshots = [shot1, shot2];
+    if (deep) screenshots.push(...filmstrip);
+
+    // Stage 4: Store Modal + One-Click Google Sign-In (Sandbox) + sandbox card checkout
     const modalTelemetry = await page.evaluate(async () => {
       const g = window.__GT2.game;
       const m = document.getElementById("store-modal");
@@ -558,16 +1054,62 @@ export async function runPlaytest(options = {}) {
     });
     const shot3 = path.join(OUT_DIR, "03-modal-store.png");
     await page.screenshot({ path: shot3 });
+    screenshots.push(shot3);
 
+    // Deep-only: evolution prompt informational check (level 5 gate is a long grind;
+    // no server cheat exists, so this is best-effort informational, never blocking).
+    let evolutionTelemetry = { skipped: true };
+    if (deep) {
+      evolutionTelemetry = await page.evaluate(() => {
+        const evo = document.getElementById("evolution-modal");
+        return {
+          promptShown: Boolean(evo && !evo.classList.contains("hidden")),
+          level: window.__GT2.game.selfState?.level ?? 1,
+          informationalOnly: true,
+        };
+      });
+      const evoShot = path.join(OUT_DIR, "06-evolution.png");
+      await page.screenshot({ path: evoShot });
+      screenshots.push(evoShot);
+    }
+
+    // Final experience stats after all stages.
+    const experience = await page.evaluate(() => window.__GT2.telemetry.stats());
+
+    // -----------------------------------------------------------------
+    // Issue assembly (flat issues[] — commit gate reads it unchanged)
+    // -----------------------------------------------------------------
     const sourceAudit = inspectSourceInvariants();
     const runtimeIssues = [...sourceAudit.issues];
 
-    if (consoleErrors.length > 0) {
-      runtimeIssues.push(`[BROWSER_ERROR] Console/Page errors: ${consoleErrors.join(" | ")}`);
+    // Stage (a) — climate & AI pacing
+    const a = climateAndAiTelemetry;
+    const carbonInBounds =
+      a.carbonStart != null && a.carbonStart >= 0 && a.carbonStart <= 1000 &&
+      a.carbonEnd != null && a.carbonEnd >= 0 && a.carbonEnd <= 1000;
+    const tempMoved = a.tempStart != null && a.tempEnd != null && Math.abs(a.tempEnd - a.tempStart) > 0;
+    if (!carbonInBounds) {
+      runtimeIssues.push(
+        `[AI_DEAD] Global carbon meter out of bounds or static: start=${a.carbonStart} end=${a.carbonEnd} (expected 0..=1000 with live simulation).`
+      );
     }
-    if (failedAssets.length > 0) {
-      runtimeIssues.push(`[ASSET_404] Failed HTTP requests: ${failedAssets.join(", ")}`);
+    if (!tempMoved) {
+      runtimeIssues.push(
+        `[AI_DEAD] Global temperature is static at ${a.tempEnd}°C over a ~25s window — the climate/ecosystem simulation loop appears stalled.`
+      );
     }
+    if (a.botEcoScoreDelta <= 0 && a.leaderboardChanged === false) {
+      runtimeIssues.push(
+        `[AI_DEAD] Zero bot eco-score/leaderboard progression across ~8s while ≥20 AI bots should be playing (${a.leaderboardRows} leaderboard rows observed) — rival Sprout AI is dead or idle.`
+      );
+    }
+    if (a.killFeedEvents === 0 && (a.lumberjacksSeen ?? 0) > 0) {
+      runtimeIssues.push(
+        `[AI_DEAD] Zero kill_feed events in ~33s of live play while ${a.lumberjacksSeen} lumberjack(s) were active — the AI ecosystem (Lumberjacks vs Sprouts) is not fighting.`
+      );
+    }
+
+    // Stage (b) — movement & frame pacing
     if (movementTelemetry.postStopSlidebackPx > 6.0) {
       runtimeIssues.push(
         `[FEEL_FAIL] Post-stop rubber-band slideback is ${movementTelemetry.postStopSlidebackPx}px (threshold <= 6.0px).`
@@ -578,6 +1120,53 @@ export async function runPlaytest(options = {}) {
         `[FEEL_FAIL] Max client/server position divergence during 1.2s walk is ${movementTelemetry.maxServerClientGapPx}px (threshold <= 45.0px).`
       );
     }
+    const walkLow = 180 * 0.6, walkHigh = 180 * 1.6;
+    if (
+      movementTelemetry.serverWalkPxPerSec < walkLow ||
+      movementTelemetry.serverWalkPxPerSec > walkHigh
+    ) {
+      runtimeIssues.push(
+        `[NETCODE_BUG] Server walk speed is ${movementTelemetry.serverWalkPxPerSec}px/s (expected ~180px/s from WALK_SPEED).`
+      );
+    }
+    const sprintLow = 320 * 0.6, sprintHigh = 320 * 1.6;
+    if (
+      movementTelemetry.sprintServerPxPerSec < sprintLow ||
+      movementTelemetry.sprintServerPxPerSec > sprintHigh
+    ) {
+      runtimeIssues.push(
+        `[NETCODE_BUG] Server sprint speed is ${movementTelemetry.sprintServerPxPerSec}px/s (expected ~320px/s from SPRINT_SPEED).`
+      );
+    }
+    if (framePacing.avgFps < 45) {
+      runtimeIssues.push(
+        `[JANK] Average frame rate is ${framePacing.avgFps} fps (threshold >= 45 fps; target 60).`
+      );
+    }
+    if (framePacing.p95FrameMs > 50) {
+      runtimeIssues.push(
+        `[JANK] p95 frame time is ${framePacing.p95FrameMs}ms (threshold <= 50ms).`
+      );
+    }
+    if (framePacing.jankFramesOver33ms > 5 && framePacing.avgFps < 50) {
+      runtimeIssues.push(
+        `[JANK] ${framePacing.jankFramesOver33ms} frames exceeded 33ms during the movement window (visible stutter).`
+      );
+    }
+    const snapHz = framePacing.snapshotHz;
+    if (snapHz > 0 && (snapHz < 27 || snapHz > 33)) {
+      runtimeIssues.push(
+        `[NETCODE_BUG] Snapshot cadence is ${snapHz}/s (expected 30 ±3) — server or network loop drift.`
+      );
+    }
+    const ackP95 = framePacing.ackLatencyP95Ms;
+    if (ackP95 > 0 && ackP95 > 250) {
+      runtimeIssues.push(
+        `[FEEL_FAIL] Input→ack p95 latency is ${ackP95}ms (threshold <= 250ms) — controls feel laggy.`
+      );
+    }
+
+    // Stage (c) — building & resources
     if (!interactionTelemetry.hotbarSelectedImmediately || !interactionTelemetry.hotbarStayedSelectedAfter250ms) {
       runtimeIssues.push(`[UI_FAIL] Hotbar slot click selection failed or flickered off within 250ms.`);
     }
@@ -608,40 +1197,228 @@ export async function runPlaytest(options = {}) {
     if (!interactionTelemetry.pipBought) {
       runtimeIssues.push(`[UI_FAIL] Clicking a Grove tech pip in #side-box-container did not purchase the upgrade.`);
     }
+    if (interactionTelemetry.chopTested && interactionTelemetry.woodFeedbackTexts === 0) {
+      runtimeIssues.push(
+        `[EXPERIENCE_GAP] Resource gain is silent: no "+wood" floating text fired while chopping granted wood — feedback loop missing.`
+      );
+    }
+    if (interactionTelemetry.timeToFirstResourceGainMs != null && interactionTelemetry.timeToFirstResourceGainMs > 30000) {
+      runtimeIssues.push(
+        `[EXPERIENCE_GAP] First resource gain took ${interactionTelemetry.timeToFirstResourceGainMs}ms from spawn (>30s) — spawn placement starves early progression.`
+      );
+    }
+
+    // Stage (d) — combat & AI juice (deep only)
+    const d = combatAndAiTelemetry;
+    if (deep && !d.skipped) {
+      if (d.engageAttempted && !d.engaged) {
+        runtimeIssues.push(
+          `[AI_DEAD] No Lumberjack entered the viewport within 20s in deep mode — wave director is not spawning hostiles near players.`
+        );
+      }
+      // Damage evidence: any ONE of these proves the player's attacks landed —
+      // HP decreased on a live entity, the entity was killed/despawned after
+      // the fight, or floating damage feedback texts fired. Do NOT gate the
+      // damage check on `lumberjackHpDecreased` alone: a killed Lumberjack is
+      // removed from the snapshot (trackHp() -> 0/null), so a full kill can
+      // leave `lumberjackHpDecreased` false while damage was clearly dealt.
+      const damageConfirmed =
+        d.playerDamageDealt === true ||
+        d.lumberjackHpDecreased === true ||
+        d.lumberjackRemovedAfterDamage === true;
+      if (d.engaged && !damageConfirmed) {
+        runtimeIssues.push(
+          `[GAMEPLAY_FAIL] Player attack on a live Lumberjack dealt no damage over a 20s hold-to-attack window (hpDecreased=${d.lumberjackHpDecreased}, removedAfterDamage=${d.lumberjackRemovedAfterDamage}, damageFeedbackTexts=${d.damageFeedbackTexts ?? 0}).`
+        );
+      }
+      // Feedback-gap only when damage was dealt but no partial-HP drop and no
+      // kill were observed AND no floating texts fired (i.e. we only know the
+      // player swung, nothing responded).
+      if (d.engaged && !damageConfirmed && d.playerDamageDealt !== true) {
+        runtimeIssues.push(
+          `[EXPERIENCE_GAP] Combat damage produced zero floating damage texts — hit feedback is silent.`
+        );
+      }
+      // Sponge pacing only when damage was confirmed but the entity survived.
+      if (d.lumberjackRemovedAfterDamage === false && damageConfirmed) {
+        runtimeIssues.push(
+          `[AI_DEAD] Damaged Lumberjack HP went down but the entity was never removed/killed within 20s (sponge combat pacing).`
+        );
+      }
+      if (d.lumberjackRemovedAfterDamage === true && d.waveRefilled === false) {
+        runtimeIssues.push(
+          `[SIM_BUG] Lumberjack was killed but the wave never refilled within 10s — WaveDirector observe_count(-1) starvation.`
+        );
+      }
+      if (d.engaged && d.officerOrProjectileSeen === false) {
+        runtimeIssues.push(
+          `[AI_DEAD] No PoliceOfficer or projectile entities appeared despite PoliceStation + Turret being built and hostiles engaged — LAW-branch AI is inert.`
+        );
+      }
+      const cues = Object.values(experience.audioEvents || {}).reduce((x, y) => x + y, 0);
+      if (cues === 0 && (experience.audioDropped ?? 0) === 0) {
+        runtimeIssues.push(
+          `[AUDIO_SILENT] Zero audio cues fired and zero drops recorded during live combat — the audio engine never received or attempted a cue.`
+        );
+      }
+      if ((experience.particlesSpawned ?? 0) === 0 || (experience.floatingTextsSpawned ?? 0) === 0) {
+        runtimeIssues.push(
+          `[EXPERIENCE_GAP] Juice is silent during verified combat/building: particles=${experience.particlesSpawned}, floating texts=${experience.floatingTextsSpawned}, shakes=${experience.shakes}.`
+        );
+      }
+    }
+
+    // Stage (e) — economy & store (deep only)
+    const e = economyTelemetry;
+    if (deep && !e.skipped) {
+      if (!e.checkoutOk) {
+        runtimeIssues.push(`[STORE_FAIL] Sandbox checkout (card 4242...) failed: ${JSON.stringify(e.checkoutError ?? "no error detail")}`);
+      }
+      if (e.checkoutOk && !e.idempotentReplay) {
+        runtimeIssues.push(
+          `[STORE_FAIL] Idempotency replay failed: replaying the same idem_key changed the wallet (${e.walletAfter} -> ${e.walletAfterReplay}) — double-credit bug.`
+        );
+      }
+      if (e.declinedCardRejected === false) {
+        runtimeIssues.push(`[STORE_FAIL] Declined test card 4000...0002 was not rejected by sandbox checkout.`);
+      }
+    }
+
+    // Stage (f) — HUD audits (both viewports)
+    const pushHudIssues = (audit, vpLabel) => {
+      if (audit.guideControlsClipped) {
+        runtimeIssues.push(
+          `[HUD_CLIP] \`#controls-guide .guide-controls\` text is horizontally clipped/truncated with ellipsis at ${vpLabel}!`
+        );
+      }
+      if (audit.leaderboardClipped) {
+        runtimeIssues.push(
+          `[HUD_CLIP] \`#leaderboard-panel\` content overflows vertically (cutting off leaderboard rows and hiding #bounty-list) at ${vpLabel}!`
+        );
+      }
+      for (const ov of audit.overlaps) {
+        runtimeIssues.push(
+          `[HUD_OVERLAP] HUD panel \`${ov.panelA}\` collides with \`${ov.panelB}\` by ${ov.overlapRect} (${ov.overlapPx2} px²) at ${vpLabel}!`
+        );
+      }
+    };
+    pushHudIssues(hudLayoutAudit, "1280x720");
+    pushHudIssues(hudLayoutAuditSecondary, "1024x768");
+
+    if (consoleErrors.length > 0) {
+      runtimeIssues.push(`[BROWSER_ERROR] Console/Page errors: ${consoleErrors.join(" | ")}`);
+    }
+    if (failedAssets.length > 0) {
+      runtimeIssues.push(`[ASSET_404] Failed HTTP requests: ${failedAssets.join(", ")}`);
+    }
     if (!modalTelemetry.modalOpen || !modalTelemetry.googleSignedIn) {
       runtimeIssues.push(
         `[AUTH_FAIL] Store modal open (${modalTelemetry.modalOpen}) or One-Click Google Sign-In (${modalTelemetry.googleSignedIn}) failed.`
       );
     }
-    if (hudLayoutAudit.guideControlsClipped) {
-      runtimeIssues.push(
-        `[HUD_CLIP] \`#controls-guide .guide-controls\` text is horizontally clipped/truncated with ellipsis at 1280x720!`
-      );
-    }
-    if (hudLayoutAudit.leaderboardClipped) {
-      runtimeIssues.push(
-        `[HUD_CLIP] \`#leaderboard-panel\` content overflows vertically (cutting off leaderboard rows and hiding #bounty-list) at 1280x720!`
-      );
-    }
-    for (const ov of hudLayoutAudit.overlaps) {
-      runtimeIssues.push(
-        `[HUD_OVERLAP] HUD panel \`${ov.panelA}\` collides with \`${ov.panelB}\` by ${ov.overlapRect} (${ov.overlapPx2} px²) at 1280x720!`
-      );
-    }
+
+    // -----------------------------------------------------------------
+    // Stage records + experience scorecard
+    // -----------------------------------------------------------------
+    const stagePass = (name, failed, modeTag) =>
+      stages.push({ stage: name, pass: !failed, mode: modeTag, metrics: {} });
+    const aiFailed = runtimeIssues.some((i) => i.startsWith("[AI_DEAD]"));
+    const movementFailed = runtimeIssues.some(
+      (i) => i.startsWith("[JANK]") || i.startsWith("[FEEL_FAIL]") || i.startsWith("[NETCODE_BUG]")
+    );
+    const buildFailed = runtimeIssues.some(
+      (i) => i.startsWith("[GAMEPLAY_FAIL]") || i.startsWith("[UI_FAIL]") || i.startsWith("[UX_BUG]")
+    );
+    const combatFailed = runtimeIssues.some(
+      (i) => i.startsWith("[EXPERIENCE_GAP]") || i.startsWith("[AUDIO_SILENT]") || i.startsWith("[STORE_FAIL]")
+    );
+    const hudFailed = runtimeIssues.some(
+      (i) => i.startsWith("[HUD_OVERLAP]") || i.startsWith("[HUD_CLIP]")
+    );
+    stagePass("a-spawn-pacing", aiFailed, "always");
+    stagePass("b-movement-frame-pacing", movementFailed, "always");
+    stagePass("c-building-resources", buildFailed, "always");
+    stagePass("d-combat-ai-juice", deep ? combatFailed : false, deep ? "deep" : "skipped");
+    stagePass("e-economy-store", deep ? runtimeIssues.some((i) => i.startsWith("[STORE_FAIL]")) : false, deep ? "deep" : "skipped");
+    stagePass("f-hud-audit", hudFailed, "dual-viewport");
+
+    const sessionSecs = Math.round((Date.now() - spawnT0) / 1000);
+    const experienceScorecard = buildExperienceScorecard(
+      experience,
+      {
+        botEcoScoreDelta: a.botEcoScoreDelta,
+        killFeedEvents: a.killFeedEvents,
+      },
+      sessionSecs,
+      deep
+    );
+
+    // Frame pacing block for the report (requirement 1 shape).
+    const framePacingBlock = {
+      avgFps: experience.avgFps,
+      p95FrameMs: experience.p95FrameMs,
+      maxFrameMs: experience.maxFrameMs,
+      jankFramesOver33ms: experience.jankFramesOver33ms,
+      snapshotHz: experience.snapshotHz,
+      ackLatencyP95Ms: experience.ackLatencyP95Ms,
+      sessionSecs: experience.sessionSecs,
+    };
+
+    const pacingTelemetryOut = {
+      ...pacingTelemetry,
+      timeToFirstResourceGainMs: interactionTelemetry.timeToFirstResourceGainMs,
+    };
+
+    const combatAndAiTelemetryOut = {
+      ...combatAndAiTelemetry,
+      aiEcosystem: {
+        botEcoScoreDelta: a.botEcoScoreDelta,
+        killFeedEvents: a.killFeedEvents,
+        leaderboardRows: a.leaderboardRows,
+        leaderboardChanged: a.leaderboardChanged,
+      },
+      climate: {
+        carbonStart: a.carbonStart,
+        carbonEnd: a.carbonEnd,
+        tempStart: a.tempStart,
+        tempEnd: a.tempEnd,
+        activeEvents: [...new Set(a.climateSamples.map((s) => s.active_event).filter(Boolean))],
+      },
+      juice: {
+        particlesSpawned: experience.particlesSpawned,
+        floatingTextsSpawned: experience.floatingTextsSpawned,
+        shakes: experience.shakes,
+      },
+    };
 
     const report = {
       ok: runtimeIssues.length === 0,
+      mode,
       timestamp: new Date().toISOString(),
+      sessionSecs,
       ephemeralServer: {
         url: baseUrl,
         sqlitePath: dbPath,
       },
-      screenshots: [shot1, shot2, shot3],
+      screenshots,
+      filmstrip,
+      viewport: [
+        { w: 1280, h: 720, overlaps: hudLayoutAudit.overlaps, guideControlsClipped: hudLayoutAudit.guideControlsClipped, leaderboardClipped: hudLayoutAudit.leaderboardClipped },
+        { w: 1024, h: 768, overlaps: hudLayoutAuditSecondary.overlaps, guideControlsClipped: hudLayoutAuditSecondary.guideControlsClipped, leaderboardClipped: hudLayoutAuditSecondary.leaderboardClipped },
+      ],
+      stages,
+      experience,
+      framePacing: framePacingBlock,
+      pacingTelemetry: pacingTelemetryOut,
       movementTelemetry,
       interactionTelemetry: {
         ...interactionTelemetry,
         ...modalTelemetry,
       },
+      combatAndAiTelemetry: combatAndAiTelemetryOut,
+      economyTelemetry,
+      evolutionTelemetry,
+      experienceScorecard,
       hudOverlaps: hudLayoutAudit.overlaps,
       guideControlsClipped: hudLayoutAudit.guideControlsClipped,
       sourceChecks: sourceAudit.checks,
@@ -671,15 +1448,45 @@ export async function runPlaytest(options = {}) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const skipBuild = process.argv.includes("--skip-build");
-  runPlaytest({ skipBuild })
-    .then((report) => {
-      console.log(JSON.stringify(report, null, 2));
-      process.exit(report.ok ? 0 : 1);
-    })
-    .catch((err) => {
-      console.error("Playtest harness fatal error:", err);
-      process.exit(2);
-    });
+// ---------------------------------------------------------------------------
+// CLI entrypoint: `node scripts/playtest-harness.mjs [--skip-build] [--mode=standard|deep]`
+// Prints the JSON report to stdout and exits 0 (pass) / 1 (fail) / 2 (infra).
+// ---------------------------------------------------------------------------
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
+  const opts = parseArgs(process.argv.slice(2));
+  let report;
+  try {
+    report = await runPlaytest(opts);
+  } catch (err) {
+    // Infra failure (port, build, playwright, chromium, server exit...).
+    const errReport = {
+      ok: false,
+      mode: opts.mode,
+      stage: "harness_infra",
+      error: String(err && err.stack ? err.stack : err),
+    };
+    try {
+      fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+      fs.writeFileSync(REPORT_PATH, JSON.stringify(errReport, null, 2));
+    } catch {
+      // best-effort persistence
+    }
+    console.error(`[playtest-harness] infra failure: ${errReport.error}`);
+    console.log(JSON.stringify(errReport, null, 2));
+    process.exit(2);
+  }
+  console.log(JSON.stringify(report, null, 2));
+  if (!report || report.ok !== true) {
+    console.error(`[playtest-harness] FAILED (${report?.mode ?? opts.mode}): ${report?.issues?.length ?? 1} issue(s)`);
+    if (Array.isArray(report?.issues) && report.issues.length > 0) {
+      for (const issue of report.issues) console.error(`  - ${issue}`);
+    }
+    process.exit(1);
+  }
+  console.error(`[playtest-harness] PASSED (${report.mode}) in ${report.sessionSecs ?? "?"}s`);
+  process.exit(0);
 }

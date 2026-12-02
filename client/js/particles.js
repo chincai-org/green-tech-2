@@ -1,5 +1,7 @@
 // Pooled particle system: bursts, floating combat text, and screen shake.
 
+import { T } from "./telemetry.js?v=5";
+
 const POOL_SIZE = 512;
 const PARTICLE_STYLES = {
   wood: { color: "#7c521d", gravity: 340, life: 0.7, size: 4 },
@@ -54,6 +56,7 @@ export class ParticleSystem {
       p.life = p.maxLife;
       p.style = { ...style, color: color || style.color, size: style.size * (0.7 + Math.random() * 0.6) };
     }
+    T.recordParticles(count);
   }
 
   /** Diagonal rain streaks falling top-left -> bottom-right (screen-space direction). */
@@ -68,14 +71,17 @@ export class ParticleSystem {
       p.life = p.maxLife;
       p.style = { ...style, size: style.size * (0.7 + Math.random() * 0.6) };
     }
+    T.recordParticles(count);
   }
 
   addFloatingText(x, y, text, color = "#ffffff") {
     this.texts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
     if (this.texts.length > 48) this.texts.shift();
+    T.recordFloatingText();
   }
 
   triggerShake(intensity = 6, duration = 0.25) {
+    T.recordShake();
     if (intensity >= this.shakeIntensity || this.shakeTime <= 0) {
       this.shakeIntensity = intensity;
       this.shakeDuration = duration;

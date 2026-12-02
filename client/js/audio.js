@@ -2,6 +2,8 @@
 // Handles browser autoplay policy by deferring AudioContext resume to the
 // first user gesture.
 
+import { T } from "./telemetry.js?v=5";
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -20,7 +22,9 @@ export class AudioEngine {
   _unlock() {
     const start = () => {
       if (!this.ctx) this._initCtx();
-      if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+      if (this.ctx && this.ctx.state === "suspended")
+        this.ctx.resume().then(() => T.markAudioUnlocked()).catch(() => {});
+      if (this.ctx && this.ctx.state === "running") T.markAudioUnlocked();
       this._startAmbient();
     };
     window.addEventListener("pointerdown", start, { once: true });
@@ -75,7 +79,8 @@ export class AudioEngine {
 
   /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve. */
   playCue(cue) {
-    if (!this.ctx || !this.enabled || this.ctx.state !== "running") return;
+    T.recordAudioCue(cue);
+    if (!this.ctx || !this.enabled || this.ctx.state !== "running") { T.recordAudioDropped(); return; }
     const t = this._now();
     switch (cue) {
       case "chop":
@@ -137,7 +142,7 @@ export class AudioEngine {
       try {
         this.footstep.currentTime = 0;
         this.footstep.volume = sprint ? 0.32 : 0.22;
-        this.footstep.play().catch(() => {});
+        this.footstep.play().then(() => T.recordAudioCue("footstep")).catch(() => {});
       } catch (_) { /* missing/blocked audio */ }
     }
   }
