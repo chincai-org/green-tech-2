@@ -23,7 +23,7 @@ const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
 const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 // Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
 const PIP_COSTS = [40, 80, 140];
-const CONTROLS_LINE = "WASD Move · Shift Sprint · Hold Click / E Chop & Attack · 1–5 Build (Right-Click Cancel) · Space Ability · B Store";
+const CONTROLS_LINE = "WASD Move · Shift Sprint · Click/E Chop & Fight · 1–5 Build (Esc Cancel) · Space Ability · B Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 const el = (id) => document.getElementById(id);
 
@@ -88,15 +88,10 @@ export class HudController {
   _objectiveLine(s) {
     if (!s) return null;
     const p = s.unlocked_pips ?? { grove: 0, law: 0, tech: 0 };
-    const anyPip = (p.grove || 0) + (p.law || 0) + (p.tech || 0) > 0;
-    if (s.wood < 2) return "🌱 Hold Click or E near trees to chop wood";
-    if (s.wood < 25) return "🪵 Keep chopping — aim for 25 wood to build";
-    if (s.wood >= 70 && s.biomass >= 30) return "🔫 [5] Place an Eco-Turret to defend your grove";
-    if (s.wood >= 50) return "🚓 [2] Build a Police Station or [3] Solar Panel near your trees";
-    if (s.wood >= 25) return "☀️ [3] Place a Solar Panel (25🪵 10🌿) to earn passive credits";
-    if (s.level >= 5) return anyPip ? "🌟 Press Space to use your class ability — survive the Lumberjacks!"
-      : "🌟 Spend Carbon Credits on a GROVE/LAW/TECH pip in the right panel";
-    return s.xp > 0 ? "⭐ Reach Lv.5 to evolve your class — keep chopping and fighting" : "🌱 Chop trees and fight Lumberjacks to earn XP";
+    if ((p.grove || 0) + (p.law || 0) + (p.tech || 0) === 0 && (s.carbon_credits ?? 0) >= 40) return "🎯 Step 1: Click GROVE / LAW / TECH (40⚗) on the right panel to upgrade!";
+    if (s.xp === 0) return "🎯 Step 2: Walk to a Tree or 🌿 Bush and Click / press E to harvest!";
+    if (s.level < 5) return "🎯 Step 3: Build [1] Saplings, [2] Police Station & [3] Solar Panel — reach Lv.5 to Evolve!";
+    return "🌟 Press [Space] for Class Ability & upgrade Mature Trees into Ancient World Trees!";
   }
 
   _updateControlsGuide(selfState) {
@@ -110,9 +105,7 @@ export class HudController {
 
   update(selfState, climateState, selectedSlot, entities) {
     if (!selfState) return;
-    this._setBar("resources", `${selfState.wood}/999`,
-      `Wood 🪵 | Biomass 🌿 ${selfState.biomass} | ⚡ ${selfState.energy}`,
-      Math.min(100, (selfState.wood / 999) * 100));
+    this._setBar("resources", `${selfState.wood} 🪵`, `| ${selfState.biomass} 🌿 | ${selfState.carbon_credits ?? 0} ⚗`, Math.min(100, (selfState.wood / 500) * 100));
     this._setBar("carbon-emmision", `${Math.round(climateState?.carbon ?? 500)}/1000`,
       "Carbon emission", ((climateState?.carbon ?? 500) / 1000) * 100);
     const tempC = climateState?.temperature ?? 22;
@@ -217,7 +210,10 @@ export class HudController {
   updateRadar(leaderboard, activeBounties, selfPlayerId) {
     const list = el("leaderboard-list");
     list.innerHTML = "";
-    for (const entry of (leaderboard ?? []).slice(0, 10) || []) {
+    const top = (leaderboard ?? []).slice(0, 5);
+    // Add the local player's row as a 6th entry if outside the top 5.
+    if (selfPlayerId != null && !top.some((e) => e.player_id === selfPlayerId)) { const self = (leaderboard ?? []).find((e) => e.player_id === selfPlayerId); if (self) top.push(self); }
+    for (const entry of top) {
       const li = document.createElement("li");
       if (entry.player_id === selfPlayerId) li.classList.add("self");
       li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${entry.supporter_badge ? "👑 " : ""}${entry.display_name}</span><span>${entry.eco_score}</span>`;
@@ -232,7 +228,7 @@ export class HudController {
 
     const bountyList = el("bounty-list");
     bountyList.innerHTML = "";
-    const bounties = activeBounties ?? [];
+    const bounties = (activeBounties ?? []).slice(0, 2);
     if (bounties.length === 0) { bountyList.innerHTML = "<li>No active bounties</li>"; return; }
     for (const b of bounties) {
       const li = document.createElement("li");

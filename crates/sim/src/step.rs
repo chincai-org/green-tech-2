@@ -274,8 +274,8 @@ impl World {
             return;
         }
 
-        // Find the best melee target within extended reach (~2.5 tiles).
-        let reach = MELEE_REACH * 2.2;
+        // Find the best melee target within extended reach (~2.75 tiles).
+        let reach = MELEE_REACH * 2.5;
         let aoe = matches!(class, SproutClass::GaiaTitan);
         let mut targets: Vec<(EntityId, EntityKind, f32, f32)> = Vec::new();
         for &id in &self.grid.query_radius(px, py, reach + TILE_SIZE) {
@@ -352,6 +352,35 @@ impl World {
             }
             self.pending_events
                 .push(GameEventDto::SoundCue { cue: "chop".into() });
+        }
+        if !hit_any && !p.is_bot {
+            // Out-of-reach hint: a choppable thing is near the click point,
+            // so nudge the human player closer instead of a silent whiff.
+            let near = self
+                .grid
+                .query_radius(target_x, target_y, TILE_SIZE * 5.5)
+                .iter()
+                .any(|&id| {
+                    self.entity(id).is_some_and(|e| {
+                        (e.kind == EntityKind::Tree
+                            || e.kind == EntityKind::OvergrowthPatch
+                            || e.kind.is_lumberjack_faction())
+                            && dist(e.x, e.y, target_x, target_y) <= TILE_SIZE * 5.5
+                    })
+                });
+            if near {
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: px,
+                    y: py - 24.0,
+                    text: "Walk closer to hit!".into(),
+                    color: "#ffd166".into(),
+                });
+                if let Some(e) = self.entity_mut(eid) {
+                    if let EntityBody::Sprout { melee_cooldown, .. } = &mut e.body {
+                        *melee_cooldown = 0.25;
+                    }
+                }
+            }
         }
     }
 
@@ -831,6 +860,29 @@ impl World {
         }
         self.metrics.level_ups += levels.len() as u32;
         let level = *levels.last().unwrap();
+        // Celebratory level-up fanfare at the sprout's position.
+        if let Some((px, py)) = self
+            .players
+            .get(&player_id)
+            .and_then(|p| p.entity_id)
+            .and_then(|eid| self.entity(eid).map(|e| (e.x, e.y)))
+        {
+            self.pending_events.push(GameEventDto::FloatingText {
+                x: px,
+                y: py - 20.0,
+                text: format!("\u{2b50} LEVEL {level}!"),
+                color: "#ffd700".into(),
+            });
+            self.pending_events.push(GameEventDto::ParticleBurst {
+                x: px,
+                y: py,
+                particle: "pollen".into(),
+                count: 18,
+                color: "#ffd700".into(),
+            });
+            self.pending_events
+                .push(GameEventDto::SoundCue { cue: "upgrade".into() });
+        }
         if EVOLUTION_LEVELS.contains(&level) {
             if let Some(p) = self.players.get_mut(&player_id) {
                 p.pending_evolution = Some(level);

@@ -556,6 +556,25 @@ impl World {
                         e.max_hp = target.hp();
                         e.hp = target.hp();
                     }
+                    // Fanfare when a Mature tree ascends into an Ancient
+                    // World Tree or Golden Eco-Shrine.
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: cx,
+                        y: cy - 20.0,
+                        text: if target == TreeStage::GoldenEcoShrine {
+                            "\u{2728} GOLDEN ECO-SHRINE!".into()
+                        } else {
+                            "\u{1f333} ANCIENT WORLD TREE!".into()
+                        },
+                        color: "#ffd700".into(),
+                    });
+                    self.pending_events.push(GameEventDto::ParticleBurst {
+                        x: cx,
+                        y: cy,
+                        particle: "pollen".into(),
+                        count: 20,
+                        color: "#ffd700".into(),
+                    });
                     if let Some(p) = self.player_mut(player_id) {
                         economy::spend(p, wood, biomass);
                     }

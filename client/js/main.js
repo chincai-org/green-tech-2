@@ -54,16 +54,13 @@ class Game {
     this.joined = false;
     this._bindInput();
     // Live client state for automated end-to-end tests.
-    window.__GT2 = {
-      net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
-      renderer: this.renderer, particles: this.particles, audio: this.audio, game: this,
-    };
+    window.__GT2 = { net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
+      renderer: this.renderer, particles: this.particles, audio: this.audio, game: this };
   }
 
   async start() {
     await this.net.ensureSession();
-    await this.net.getCatalog().catch(() => {});
-    await this.modals.init().catch(() => {});
+    await this.net.getCatalog().catch(() => {}); await this.modals.init().catch(() => {});
     this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; } });
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -105,16 +102,17 @@ class Game {
       case "sound_cue": this.audio.playCue(ev.cue); break;
       case "kill_feed":
         this.hud.pushEvent({ type: "kill", killer: ev.killer, victim: ev.victim, cause: ev.cause });
-        this.particles.triggerShake(3, 0.12);
-        break;
+        this.particles.triggerShake(3, 0.12); break;
       case "climate_banner":
         this.hud.pushEvent({ type: "climate", message: ev.message, event: ev.event });
         if (ev.event === "AcidRain") this.audio.playCue("thunder");
-        break;      case "boss_alert":
-        this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
-        this.particles.triggerShake(10, 0.5);
         break;
-      case "emote_bubble": this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id }); break;
+      case "boss_alert":
+        this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
+        this.particles.triggerShake(10, 0.5); break;
+      case "emote_bubble":
+        this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
+        this.renderer.showEmote?.(ev.player_id, ev.emote_id); break;
       default: break;
     }
   }
@@ -142,23 +140,26 @@ class Game {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName)) return;
     this.keys.add(e.code);
     if (e.code === "Space") { e.preventDefault(); this.useAbility(); return; }
+    if (e.code === "Escape") { // cancel build mode first, else toggle menu
+      if (this.selectedSlot != null && this.modals.modal?.classList.contains("hidden")) this.selectSlot(null);
+      else this.modals.toggle();
+      return;
+    }
+    if (e.code === "KeyB") { this.modals.toggle(); return; }
     if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame()
+      if (this.selectedSlot != null) this.selectSlot(null); // E always chops/attacks
       if (!e.repeat) {
         this.lastActionFire = performance.now();
         this._primaryAction(this.mouse.worldX, this.mouse.worldY);
       }
       return;
     }
-    if (e.code === "KeyC") this.net.sendEmote(EMOTES[(Math.random() * EMOTES.length) | 0]);
-    if (e.code === "KeyB" || e.code === "Escape") this.modals.toggle();
+    if (e.code === "KeyC") { // random emote; show own bubble immediately
+      const emote = EMOTES[(Math.random() * EMOTES.length) | 0];
+      this.net.sendEmote(emote);
+      if (this.selfState) this.renderer.showEmote?.(this.selfState.player_id, emote); }
     const slot = KEY_TO_SLOT[e.code];
-    // Select the slot; pressing the SAME key again instantly places at the cursor
-    // (right-click still cancels) so 1/T-style presses build without a click.
-    if (slot != null) {
-      const same = this.selectedSlot === slot;
-      this.selectSlot(slot);
-      if (same) this._placeAt(this.mouse.worldX, this.mouse.worldY, performance.now()); }
-  }
+    if (slot != null) this.selectSlot(this.selectedSlot === slot ? null : slot); } // toggle build mode
 
   _mouseMove(e) {
     this.mouse.x = e.clientX; this.mouse.y = e.clientY;
@@ -180,27 +181,36 @@ class Game {
 
   /** Place the selected structure at world (x, y) with instant local feedback. */
   _placeAt(x, y, now) {
+    const placedSlot = this.selectedSlot;
     const tx = Math.floor(x / 64), ty = Math.floor(y / 64);
-    this.net.sendPlaceStructure(slotName(this.selectedSlot), tx, ty);
-    this.audio.playCue(this.selectedSlot === 0 ? "plant" : "upgrade");
+    this.net.sendPlaceStructure(slotName(placedSlot), tx, ty);
+    this.audio.playCue(placedSlot === 0 ? "plant" : "upgrade");
     this.particles.addBurst(tx * 64 + 32, ty * 64 + 32, "leaves", 6, "#2ecc71");
     this.lastPlacedTile = { tx, ty, time: now };
+    // Auto-exit build mode after major structures unless Shift is held (Sapling/Vine Wall stay for drag-planting).
+    if ((placedSlot === 1 || placedSlot === 2 || placedSlot === 4) &&
+        !this.keys.has("ShiftLeft") && !this.keys.has("ShiftRight")) {
+      this.selectSlot(null); this.mouseDown = false;
+    }
   }
 
   /** Fire the class ability at the cursor (Space key or side-panel click). */
   useAbility() {
-    this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY);
-    this.audio.playCue("ability");
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      this.particles.addBurst(this.camera.x + Math.cos(a) * 80, this.camera.y + Math.sin(a) * 80, "pollen", 1, "#7cf7a5", 90);
-    }
+    const s = this.selfState;
+    // Dash classes lunge toward the cursor locally before the server confirms.
+    if (s && (s.ability_cooldown_remaining ?? 0) <= 0 && (s.energy ?? 0) >= 25 &&
+        ["Sproutling", "Raider", "Stalker", "ApexStalker"].includes(s.sprout_class)) {
+      const aim = this._aimAt(this.mouse);
+      this.snapshots.applyDashImpulse?.(Math.cos(aim) * 400, Math.sin(aim) * 400, 0.24); }
+    this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY); this.audio.playCue("ability");
+    for (let i = 0; i < 12; i++) this.particles.addBurst(
+      this.camera.x + Math.cos((i / 12) * Math.PI * 2) * 80,
+      this.camera.y + Math.sin((i / 12) * Math.PI * 2) * 80, "pollen", 1, "#7cf7a5", 90);
   }
   /** Primary action at world (x, y): chop/aim effects. */
   _primaryAction(x, y) {
-    const aim = this._aimAt({ worldX: x, worldY: y });
     this.net.sendPrimaryAction(x, y);
-    this.renderer.triggerSwing?.(aim);
+    this.renderer.triggerSwing?.(this._aimAt({ worldX: x, worldY: y }));
     this.audio.playCue("chop");
   }
 
@@ -238,8 +248,7 @@ class Game {
     if (this.joined && this.selectedSlot == null &&
         (this.mouseDown || this.keys.has("KeyE")) &&
         now - this.lastActionFire >= CHOP_FIRE_INTERVAL_MS) {
-      this.lastActionFire = now;
-      this._primaryAction(this.mouse.worldX, this.mouse.worldY);
+      this.lastActionFire = now; this._primaryAction(this.mouse.worldX, this.mouse.worldY);
     }
 
     // Drag-to-build: keep placing on new tiles while a slot is selected & held.
@@ -273,8 +282,7 @@ class Game {
     this.audio.updateFootsteps(MOVE_KEYS.some((k) => this.keys.has(k)), this.keys.has("ShiftLeft"), dt);
     this.particles.update(dt);
     const ghost = this.selectedSlot != null
-      ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot }
-      : null;
+      ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot } : null;
     this.renderer.draw(state, this.particles, this.particles.shakeOffset(), { ghost, bossBar: this._boss(state) });
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -282,10 +290,7 @@ class Game {
   _climateAmbient() {
     const ev = this.climate?.active_event;
     if (!ev) return;
-    const at = (fx, fy) => {
-      const p = this.renderer.screenToWorld(fx * innerWidth, fy * innerHeight);
-      return p;
-    };
+    const at = (fx, fy) => this.renderer.screenToWorld(fx * innerWidth, fy * innerHeight);
     if (ev === "AcidRain" && Math.random() < 0.5) { const p = at(Math.random(), 0); this.particles.addBurst(p.x, p.y, "acid", 1, null, 60); }
     else if (ev === "GaiaBloom" && Math.random() < 0.08) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "pollen", 1, null, 20); }
     else if (ev === "SmogHaze" && Math.random() < 0.05) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 10); }
@@ -301,5 +306,4 @@ class Game {
 }
 // Entrypoint: boot when the DOM is ready (index.html loads this as a module).
 export { Game };
-const game = new Game();
-game.start().catch((err) => console.error("GT2 boot failed:", err));
+const game = new Game(); game.start().catch((err) => console.error("GT2 boot failed:", err));

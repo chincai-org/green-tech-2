@@ -33,6 +33,12 @@ export class SnapshotBuffer {
     this.serverSelfPos = null;  // authoritative position co-advanced at 60 FPS
     this.lastSeq = 0;
     this.lastAckSeq = 0;
+    this.dashImpulse = null; // { vx, vy, remaining } client-side dash prediction
+  }
+
+  /** Apply a short local velocity impulse (Dash ability prediction). */
+  applyDashImpulse(vx, vy, duration = 0.24) {
+    this.dashImpulse = { vx, vy, remaining: duration };
   }
 
   reset() {
@@ -42,6 +48,7 @@ export class SnapshotBuffer {
     this.serverSelfPos = null;
     this.lastSeq = 0;
     this.lastAckSeq = 0;
+    this.dashImpulse = null;
   }
 
   setSelfEntity(entityId) {
@@ -87,12 +94,20 @@ export class SnapshotBuffer {
     }
     const stepX = mx * speed * dt;
     const stepY = my * speed * dt;
-    let nx = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.x + stepX));
-    let ny = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.y + stepY));
+    // Dash impulse: extra predicted movement while the impulse is active.
+    let dashX = 0, dashY = 0;
+    if (this.dashImpulse && this.dashImpulse.remaining > 0) {
+      const ddt = Math.min(dt, this.dashImpulse.remaining);
+      this.dashImpulse.remaining -= ddt;
+      dashX = this.dashImpulse.vx * ddt;
+      dashY = this.dashImpulse.vy * ddt;
+    }
+    let nx = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.x + stepX + dashX));
+    let ny = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.localPos.y + stepY + dashY));
     // Co-advance serverSelfPos at the same velocity between 30Hz snapshots so
     // reconciliation never pulls toward a stationary 30Hz staircase!
-    this.serverSelfPos.x = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.x + stepX));
-    this.serverSelfPos.y = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.y + stepY));
+    this.serverSelfPos.x = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.x + stepX + dashX));
+    this.serverSelfPos.y = Math.max(PREDICT_MIN, Math.min(PREDICT_MAX, this.serverSelfPos.y + stepY + dashY));
 
     // Axis-separated slide collision against latest-snapshot blockers.
     const blockers = this._latestBlockers();

@@ -109,12 +109,16 @@ export class ParticleSystem {
     ctx.font = "bold 14px 'Segoe UI', sans-serif";
     for (const t of this.texts) {
       const alpha = Math.min(1, t.life / t.maxLife);
+      const tNorm = t.life / t.maxLife;
+      const scale = tNorm > 0.82 ? 1 + (tNorm - 0.82) * 2.2 : 1; // pop-in punch
       ctx.globalAlpha = alpha;
+      ctx.save(); ctx.translate(t.x, t.y - 40); ctx.scale(scale, scale);
       ctx.strokeStyle = "rgba(0,0,0,0.7)";
       ctx.lineWidth = 3;
-      ctx.strokeText(t.text, t.x, t.y - 40);
+      ctx.strokeText(t.text, 0, 0);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y - 40);
+      ctx.fillText(t.text, 0, 0);
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
   }

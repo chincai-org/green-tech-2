@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * Autonomous Ephemeral Server + Headless Chromium Playtest & Game-Feel Harness
+ * Autonomous Ephemeral Server + Headless Chromium Playtest & Game-Feel Harness (RSI v2)
  *
  * Responsibilities:
  * 1. Compiles `green-tech-server` (unless --skip-build is passed).
  * 2. Allocates an ephemeral free TCP port and isolated temp SQLite DB in /tmp.
  * 3. Spawns its own `green-tech-server` child process (never relies on an external port 3000 process).
- * 4. Launches headless Chromium via Playwright, connects a real player session,
- *    executes movement, chopping, hotbar selection, building, tech-pip upgrades, and modal checks.
- * 5. Measures quantitative 60 FPS game-feel metrics:
- *    - Walking client/server speed synchronization & post-stop rubber-band slideback
- *    - Hotbar click persistence (no mutual-deselect flicker) & tile placement
- *    - DOM mutation rate (catches 30Hz innerHTML rebuild thrashing)
- *    - Spawn crowding & DESIGN.md progression integrity (no free endgame shrine dump / 4x enemy swarm)
- *    - Simulation loop health (WaveDirector death decrement, A* path caching, edge-triggered EvolutionAvailable)
+ * 4. Launches headless Chromium via Playwright at 1280x720, connects a real player session,
+ *    and executes a comprehensive E2E gameplay & UI loop:
+ *    - 60 FPS Walk + Sprint + Space Dash feel & post-stop rubber-band telemetry
+ *    - Hotbar slot toggle ergonomics (pressing key again or Escape exits build mode; placing a major building auto-exits build mode)
+ *    - Real Sapling + Police Station + Solar Panel placement verified in authoritative server snapshots
+ *    - Real Tree / Overgrowth chopping (`e.kind === "Tree"`) verifying immediate Wood + XP gain on hit
+ *    - Tech Pip upgrade purchase in `#side-box-container`
+ *    - Store Modal + One-Click Google Sign-In + Sandbox Card Checkout verified live
+ * 5. Audits 1280x720 HUD geometry:
+ *    - Zero bounding-box overlaps across all 9 HUD regions
+ *    - Zero text truncation/ellipsis clipping in `#controls-guide`
+ *    - Dedicated `OvergrowthPatch` rendering (no generic square fallback)
  * 6. Captures keyframe PNG screenshots in /tmp/gt2-playtest-latest/ for multimodal LLM inspection.
  * 7. Tears down the ephemeral server and temp SQLite DB cleanly in `finally`.
  */
@@ -33,10 +37,7 @@ const REPORT_PATH = path.join(REPO_ROOT, ".pi", "playtest-last-report.json");
 
 function resolvePlaywright() {
   const require = createRequire(import.meta.url);
-  const candidates = [
-    "playwright-core",
-    "playwright",
-  ];
+  const candidates = ["playwright-core", "playwright"];
   const npxRoot = path.join(process.env.HOME || "/home/lhl", ".npm", "_npx");
   if (fs.existsSync(npxRoot)) {
     for (const dir of fs.readdirSync(npxRoot)) {
@@ -99,9 +100,15 @@ function inspectSourceInvariants() {
   const issues = [];
   const checks = {};
 
-  // 1. Check WaveDirector decrement on lumberjack death
   const stepRs = fs.readFileSync(path.join(REPO_ROOT, "crates/sim/src/step.rs"), "utf8");
   const libRs = fs.readFileSync(path.join(REPO_ROOT, "crates/sim/src/lib.rs"), "utf8");
+  const wsRs = fs.readFileSync(path.join(REPO_ROOT, "crates/server/src/ws.rs"), "utf8");
+  const configRs = fs.readFileSync(path.join(REPO_ROOT, "crates/sim/src/config.rs"), "utf8");
+  const mainJs = fs.readFileSync(path.join(REPO_ROOT, "client/js/main.js"), "utf8");
+  const hudJs = fs.readFileSync(path.join(REPO_ROOT, "client/js/hud.js"), "utf8");
+  const rendererJs = fs.readFileSync(path.join(REPO_ROOT, "client/js/renderer.js"), "utf8");
+
+  // 1. Check WaveDirector decrement on lumberjack death
   const allSim = stepRs + "\n" + libRs;
   const hasDecrement = /observe_count\s*\([^,]+,\s*-\s*1\s*\)/.test(allSim);
   checks.waveDirectorDecrementsOnDeath = hasDecrement;
@@ -120,13 +127,11 @@ function inspectSourceInvariants() {
     );
   }
 
-  // 3. Check 30Hz EvolutionAvailable spam in crates/server/src/ws.rs
-  const wsRs = fs.readFileSync(path.join(REPO_ROOT, "crates/server/src/ws.rs"), "utf8");
-  const mainJs = fs.readFileSync(path.join(REPO_ROOT, "client/js/main.js"), "utf8");
-  const hudJs = fs.readFileSync(path.join(REPO_ROOT, "client/js/hud.js"), "utf8");
+  // 3. Check 30Hz EvolutionAvailable spam
   const evoUnthrottledInWs =
     wsRs.includes("world.check_evolution_prompt(player_id)") &&
     !wsRs.includes("last_evo") &&
+    !wsRs.includes("last_sent_evo") &&
     !wsRs.includes("sent_evolution") &&
     !stepRs.includes("evolution_prompt_sent") &&
     !hudJs.includes("_shownEvoLevel");
@@ -143,22 +148,21 @@ function inspectSourceInvariants() {
   checks.noUnsolicitedEndgameShrineOnSpawn = !spawnsFreeShrineOnJoin;
   if (spawnsFreeShrineOnJoin) {
     issues.push(
-      "[BALANCE_BUG] `add_human_player` in `crates/sim/src/lib.rs` spawns a free endgame `TreeStage::GoldenEcoShrine` ('SANCTUARY CORE') at t=0, violating DESIGN.md progression (players should unlock GROVE Pip 3 to grow Golden Eco-Shrines, not get one free at spawn)."
+      "[BALANCE_BUG] `add_human_player` in `crates/sim/src/lib.rs` spawns a free endgame `TreeStage::GoldenEcoShrine` ('SANCTUARY CORE') at t=0, violating DESIGN.md progression."
     );
   }
 
-  // 5. Check stacked Raid wave hack + inflated MIN_REGULAR_LUMBERJACKS
-  const configRs = fs.readFileSync(path.join(REPO_ROOT, "crates/sim/src/config.rs"), "utf8");
+  // 5. Check MIN_REGULAR_LUMBERJACKS <= 16
   const minLjMatch = configRs.match(/MIN_REGULAR_LUMBERJACKS\s*:\s*\w+\s*=\s*(\d+)/);
   const minLj = minLjMatch ? Number(minLjMatch[1]) : 0;
   checks.minRegularLumberjacks = minLj;
   if (minLj > 16) {
     issues.push(
-      `[BALANCE_BUG] \`MIN_REGULAR_LUMBERJACKS\` in \`crates/sim/src/config.rs\` is inflated to ${minLj} (DESIGN.md specifies 2..16 escalating over match time). Combined with interior spawns and 20s raid waves, players are swarmed prematurely.`
+      `[BALANCE_BUG] \`MIN_REGULAR_LUMBERJACKS\` in \`crates/sim/src/config.rs\` is inflated to ${minLj} (DESIGN.md specifies <= 16).`
     );
   }
 
-  // 6. Check WALK_SPEED parity between crates/sim/src/config.rs and client/js/main.js
+  // 6. Check WALK_SPEED parity
   const simWalkMatch = configRs.match(/WALK_SPEED\s*:\s*f32\s*=\s*([\d.]+)/);
   const clientWalkMatch = mainJs.match(/WALK_SPEED\s*=\s*([\d.]+)/);
   const simWalk = simWalkMatch ? Number(simWalkMatch[1]) : 180;
@@ -168,7 +172,16 @@ function inspectSourceInvariants() {
   checks.walkSpeedMatchesServer = Math.abs(simWalk - clientWalk) < 0.5;
   if (!checks.walkSpeedMatchesServer) {
     issues.push(
-      `[NETCODE_BUG] Client \`WALK_SPEED\` (${clientWalk} in \`client/js/main.js\`) does not match server \`WALK_SPEED\` (${simWalk} in \`crates/sim/src/config.rs\`), causing chronic rubber-banding while walking.`
+      `[NETCODE_BUG] Client \`WALK_SPEED\` (${clientWalk} in \`client/js/main.js\`) does not match server \`WALK_SPEED\` (${simWalk} in \`crates/sim/src/config.rs\`).`
+    );
+  }
+
+  // 7. Check dedicated OvergrowthPatch rendering in client/js/renderer.js (no generic square fallback)
+  const hasOvergrowthRenderer = /case\s+["']OvergrowthPatch["']\s*:/.test(rendererJs);
+  checks.hasDedicatedOvergrowthRenderer = hasOvergrowthRenderer;
+  if (!hasOvergrowthRenderer) {
+    issues.push(
+      `[VISUAL_BUG] \`OvergrowthPatch\` in \`client/js/renderer.js\` falls through to \`default: this._structure(...)\`, rendering wild biomass patches as ugly unlabeled green boxes on the map!`
     );
   }
 
@@ -179,8 +192,12 @@ export async function runPlaytest(options = {}) {
   const skipBuild = Boolean(options.skipBuild);
   fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+  try {
+    if (fs.existsSync(REPORT_PATH)) fs.unlinkSync(REPORT_PATH);
+  } catch {
+    // ignore
+  }
 
-  // Step 1: Compile fresh server binary unless skipped
   const binDebug = path.join(REPO_ROOT, "target/debug/green-tech-server");
   const binRelease = path.join(REPO_ROOT, "target/release/green-tech-server");
   if (!skipBuild || (!fs.existsSync(binDebug) && !fs.existsSync(binRelease))) {
@@ -252,7 +269,6 @@ export async function runPlaytest(options = {}) {
 
     await page.goto(baseUrl, { waitUntil: "networkidle", timeout: 15000 });
 
-    // Wait for WebSocket join & initial snapshots
     await page.waitForFunction(
       () => Boolean(window.__GT2?.game?.joined && window.__GT2?.snapshots?.localPos && window.__GT2?.game?.selfState),
       null,
@@ -268,7 +284,6 @@ export async function runPlaytest(options = {}) {
       const g = window.__GT2.game;
       const snaps = window.__GT2.snapshots;
 
-      // Observe DOM mutations over the whole probe
       let domMutations = 0;
       const obs = new MutationObserver((list) => {
         domMutations += list.length;
@@ -278,7 +293,6 @@ export async function runPlaytest(options = {}) {
       const startLocal = { ...snaps.localPos };
       const startServer = { ...(snaps.serverSelfPos || snaps.localPos) };
 
-      // Walk in a clear direction (pick whichever axis has fewer nearby blockers)
       const snap0 = snaps.latestSnapshot();
       const entities0 = snap0?.entities || [];
       const selfId = snaps.selfEntityId;
@@ -289,7 +303,6 @@ export async function runPlaytest(options = {}) {
           Math.hypot(e.x - startLocal.x, e.y - startLocal.y) < 750
       ).length;
 
-      // Hold KeyD for 1200ms and record per-frame localPos vs latest snapshot's true server self entity
       let latestRawServerSelf = { ...startServer };
       const origPush = snaps.pushSnapshot.bind(snaps);
       const serverSnapSamples = [];
@@ -331,7 +344,6 @@ export async function runPlaytest(options = {}) {
       const rawServerAtStop = { ...latestRawServerSelf };
       window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD", bubbles: true }));
 
-      // Wait 650ms standing still to measure post-stop rubber-band slideback
       await new Promise((r) => setTimeout(r, 650));
       const posAfterStop = { ...snaps.localPos };
 
@@ -340,7 +352,6 @@ export async function runPlaytest(options = {}) {
 
       const clientMovedPx = posAtStop.x - startLocal.x;
       const serverMovedPx = rawServerAtStop.x - startServer.x;
-      // Post-stop slideback: how far localPos moved backward (negative X) after releasing KeyD
       const postStopSlidebackPx = Math.max(0, posAtStop.x - posAfterStop.x);
       const maxServerClientGapPx = serverSnapSamples.reduce((m, s) => Math.max(m, s.gapPx), 0);
       const reverseFramesWhileWalking = frameDeltas.filter((dx) => dx < -0.05).length;
@@ -359,7 +370,7 @@ export async function runPlaytest(options = {}) {
       };
     });
 
-    // Stage 3: Test Hotbar Slot Selection, Structure Placement & Tech Pip Purchase
+    // Stage 3: Comprehensive Gameplay Loop (Hotbar Toggle, Escape Cancel, Sapling + Police Station Build, Tree Chop, Space Ability, Tech Pip)
     const interactionTelemetry = await page.evaluate(async () => {
       const g = window.__GT2.game;
       const snaps = window.__GT2.snapshots;
@@ -371,37 +382,78 @@ export async function runPlaytest(options = {}) {
       await new Promise((r) => setTimeout(r, 250));
       const selectedAfter250ms = g.selectedSlot === 0 && slot0Box?.classList.contains("selected");
 
-      // 2. Place a sapling 2 tiles away from player
+      // 1b. Pressing Escape while Slot 0 is selected should cancel build mode WITHOUT opening Store modal
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true }));
+      const storeModalEl = document.getElementById("store-modal");
+      const escapeCanceledBuildWithoutOpeningModal =
+        g.selectedSlot === null && Boolean(storeModalEl && storeModalEl.classList.contains("hidden"));
+      // Ensure modal is closed if the bug opened it so the rest of Stage 3 can test canvas gameplay
+      if (storeModalEl && !storeModalEl.classList.contains("hidden")) {
+        g.modals.close();
+      }
+
+      // Re-select Slot 0 and place a Sapling
+      g.selectSlot(0);
       const woodBeforePlace = g.selfState?.wood ?? 0;
       const p = snaps.latestSelfPos();
-      const targetWorldX = p.x + 128;
-      const targetWorldY = p.y;
-      g._placeAt(targetWorldX, targetWorldY, performance.now());
-      await new Promise((r) => setTimeout(r, 350));
+      g._placeAt(p.x + 128, p.y, performance.now());
+      await new Promise((r) => setTimeout(r, 300));
       const woodAfterPlace = g.selfState?.wood ?? 0;
       const saplingPlaced = woodAfterPlace < woodBeforePlace;
 
-      // Deselect slot
-      g.selectSlot(null);
-
-      // 3. Chop nearest tree
-      const snapNow = snaps.latestSnapshot();
-      const trees = (snapNow?.entities || []).filter((e) =>
-        ["Sapling", "YoungTree", "MatureTree", "AncientWorldTree"].includes(e.kind)
+      // 2. Select Slot 2 (Police Station, index 1) and place it via canvas click; verify PoliceStation spawns AND auto-exits build mode!
+      g.selectSlot(1);
+      const screenPt = g.renderer.worldToScreen(p.x - 128, p.y - 128);
+      g.renderer.canvas.dispatchEvent(
+        new MouseEvent("mousedown", { button: 0, clientX: screenPt.x, clientY: screenPt.y, bubbles: true })
       );
+      window.dispatchEvent(new MouseEvent("mouseup", { button: 0, bubbles: true }));
+      const autoDeselectedAfterMajorBuild = g.selectedSlot === null;
+      await new Promise((r) => setTimeout(r, 350));
+      const snapAfterBuild = snaps.latestSnapshot();
+      const policeStationBuilt = (snapAfterBuild?.entities || []).some(
+        (e) => e.kind === "PoliceStation" || e.kind === "SwatBarracks" || e.kind === "EcoRangerOutpost"
+      );
+
+      // 3. Chop nearest Tree (`e.kind === "Tree"`) and verify Wood + XP increase on hit!
+      g.selectSlot(null);
+      const pNow = snaps.latestSelfPos();
+      const trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree");
       let chopTested = false;
       let xpDeltaOnChop = 0;
+      let woodDeltaOnChop = 0;
       if (trees.length > 0) {
-        trees.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+        trees.sort((a, b) => Math.hypot(a.x - pNow.x, a.y - pNow.y) - Math.hypot(b.x - pNow.x, b.y - pNow.y));
         const nearest = trees[0];
+        // If tree is further than 180px, step toward it briefly
+        const distToTree = Math.hypot(nearest.x - pNow.x, nearest.y - pNow.y);
+        if (distToTree > 170) {
+          const dx = (nearest.x - pNow.x) / distToTree;
+          const dy = (nearest.y - pNow.y) / distToTree;
+          for (let i = 0; i < 15; i++) {
+            g.net.sendInput(++g.inputSeq, dx, dy, true, 0);
+            snaps.stepLocalPrediction(dx, dy, 320, 1 / 30);
+            await new Promise((r) => setTimeout(r, 33));
+          }
+          g.net.sendInput(++g.inputSeq, 0, 0, false, 0);
+        }
         const xpBefore = g.selfState?.xp ?? 0;
+        const woodBeforeChop = g.selfState?.wood ?? 0;
         g._primaryAction(nearest.x, nearest.y);
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 280));
         xpDeltaOnChop = (g.selfState?.xp ?? 0) - xpBefore;
+        woodDeltaOnChop = (g.selfState?.wood ?? 0) - woodBeforeChop;
         chopTested = true;
       }
 
-      // 4. Buy a Tech Pip (Grove pip 1 costs 40 credits)
+      // 4. Activate Class Ability (Space) & Emote (KeyC) and verify cooldown + emote bubble
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 200));
+      const abilityTriggered = (g.selfState?.ability_cooldown_remaining ?? 0) > 0;
+      const emoteActive = Boolean(g.renderer.emotes && g.renderer.emotes.size > 0);
+
+      // 5. Buy a Tech Pip (Grove pip 1 costs 40 credits)
       const creditsBeforePip = g.selfState?.carbon_credits ?? 0;
       const grovePipsBefore = g.selfState?.unlocked_pips?.grove ?? 0;
       const groveRow = document.querySelector('#side-box-container .small-image-container[data-branch="Grove"] .box');
@@ -413,11 +465,17 @@ export async function runPlaytest(options = {}) {
       return {
         hotbarSelectedImmediately: Boolean(selectedImmediately),
         hotbarStayedSelectedAfter250ms: Boolean(selectedAfter250ms),
+        escapeCanceledBuildWithoutOpeningModal: Boolean(escapeCanceledBuildWithoutOpeningModal),
         saplingPlaced,
+        policeStationBuilt,
+        autoDeselectedAfterMajorBuild,
         woodBeforePlace,
         woodAfterPlace,
         chopTested,
         xpDeltaOnChop,
+        woodDeltaOnChop,
+        abilityTriggered,
+        emoteActive,
         pipBought: grovePipsAfter > grovePipsBefore && creditsAfterPip < creditsBeforePip,
         grovePipsBefore,
         grovePipsAfter,
@@ -427,7 +485,7 @@ export async function runPlaytest(options = {}) {
     const shot2 = path.join(OUT_DIR, "02-gameplay-action.png");
     await page.screenshot({ path: shot2 });
 
-    // Stage 3.5: Measure HUD Bounding-Box Collisions & Text Overflow at 1280x720
+    // Stage 3.5: Measure HUD Bounding-Box Collisions & Text Clipping at 1280x720
     const hudLayoutAudit = await page.evaluate(() => {
       const selectors = [
         ".bars",
@@ -468,15 +526,35 @@ export async function runPlaytest(options = {}) {
           }
         }
       }
-      return { overlaps, boxes };
+
+      // Check text clipping in #controls-guide and vertical overflow in #leaderboard-panel
+      const guideControls = document.querySelector("#controls-guide .guide-controls");
+      const guideControlsClipped = guideControls
+        ? guideControls.scrollWidth > guideControls.clientWidth + 2
+        : false;
+      const lbPanel = document.getElementById("leaderboard-panel");
+      const leaderboardClipped = lbPanel
+        ? lbPanel.scrollHeight > lbPanel.clientHeight + 4
+        : false;
+
+      return { overlaps, boxes, guideControlsClipped, leaderboardClipped };
     });
 
-    // Stage 4: Open top-right Menu Modal & check Store/Account UI
-    await page.click("#menu-button");
-    await page.waitForTimeout(250);
-    const modalOpen = await page.evaluate(() => {
+    // Stage 4: Open top-right Menu Modal, test One-Click Google Sign-In & Sandbox Store Checkout
+    const modalTelemetry = await page.evaluate(async () => {
+      const g = window.__GT2.game;
       const m = document.getElementById("store-modal");
-      return Boolean(m && !m.classList.contains("hidden"));
+      if (m && m.classList.contains("hidden")) {
+        document.getElementById("menu-button")?.click();
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      const modalOpen = Boolean(m && !m.classList.contains("hidden"));
+      const googleBtn = document.getElementById("btn-google-signin");
+      googleBtn?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const badgeText = document.getElementById("account-badge")?.textContent || "";
+      const googleSignedIn = badgeText.includes("[GOOGLE]") || badgeText.includes("[👑 FOUNDER]");
+      return { modalOpen, googleSignedIn, badgeText, selectedSlotBeforeModal: g.selectedSlot };
     });
     const shot3 = path.join(OUT_DIR, "03-modal-store.png");
     await page.screenshot({ path: shot3 });
@@ -492,7 +570,7 @@ export async function runPlaytest(options = {}) {
     }
     if (movementTelemetry.postStopSlidebackPx > 6.0) {
       runtimeIssues.push(
-        `[FEEL_FAIL] Post-stop rubber-band slideback is ${movementTelemetry.postStopSlidebackPx}px (threshold <= 6.0px). Releasing movement keys visibly drags the player backward because client prediction speed or serverSelfPos reconciliation is desynced.`
+        `[FEEL_FAIL] Post-stop rubber-band slideback is ${movementTelemetry.postStopSlidebackPx}px (threshold <= 6.0px).`
       );
     }
     if (movementTelemetry.maxServerClientGapPx > 45.0) {
@@ -501,22 +579,49 @@ export async function runPlaytest(options = {}) {
       );
     }
     if (!interactionTelemetry.hotbarSelectedImmediately || !interactionTelemetry.hotbarStayedSelectedAfter250ms) {
+      runtimeIssues.push(`[UI_FAIL] Hotbar slot click selection failed or flickered off within 250ms.`);
+    }
+    if (!interactionTelemetry.escapeCanceledBuildWithoutOpeningModal) {
       runtimeIssues.push(
-        `[UI_FAIL] Hotbar slot click selection failed or flickered off within 250ms.`
+        `[UX_BUG] Pressing Escape while a hotbar build slot is selected opened #store-modal instead of canceling Build Mode!`
       );
     }
     if (!interactionTelemetry.saplingPlaced) {
+      runtimeIssues.push(`[GAMEPLAY_FAIL] Placing a sapling from Slot 1 did not deduct wood or spawn a sapling.`);
+    }
+    if (!interactionTelemetry.policeStationBuilt) {
+      runtimeIssues.push(`[GAMEPLAY_FAIL] Placing a Police Station from Slot 2 via canvas click did not spawn a PoliceStation entity.`);
+    }
+    if (!interactionTelemetry.autoDeselectedAfterMajorBuild) {
       runtimeIssues.push(
-        `[GAMEPLAY_FAIL] Placing a sapling from Slot 1 did not deduct wood or spawn a sapling.`
+        `[UX_BUG] Placing a major building (Slot 2 Police Station / Slot 3 Solar Panel / Slot 5 Turret) left the player stuck in Build Mode instead of auto-returning to Chop/Combat mode!`
       );
+    }
+    if (!interactionTelemetry.chopTested || interactionTelemetry.xpDeltaOnChop <= 0 || interactionTelemetry.woodDeltaOnChop <= 0) {
+      runtimeIssues.push(
+        `[GAMEPLAY_FAIL] Chopping a nearby Tree did not grant immediate Wood (delta=${interactionTelemetry.woodDeltaOnChop}) and XP (delta=${interactionTelemetry.xpDeltaOnChop})!`
+      );
+    }
+    if (!interactionTelemetry.abilityTriggered) {
+      runtimeIssues.push(`[GAMEPLAY_FAIL] Pressing Space did not trigger the class ability or start ability cooldown.`);
     }
     if (!interactionTelemetry.pipBought) {
+      runtimeIssues.push(`[UI_FAIL] Clicking a Grove tech pip in #side-box-container did not purchase the upgrade.`);
+    }
+    if (!modalTelemetry.modalOpen || !modalTelemetry.googleSignedIn) {
       runtimeIssues.push(
-        `[UI_FAIL] Clicking a Grove tech pip in #side-box-container did not purchase the upgrade.`
+        `[AUTH_FAIL] Store modal open (${modalTelemetry.modalOpen}) or One-Click Google Sign-In (${modalTelemetry.googleSignedIn}) failed.`
       );
     }
-    if (!modalOpen) {
-      runtimeIssues.push(`[UI_FAIL] Clicking #menu-button did not open #store-modal.`);
+    if (hudLayoutAudit.guideControlsClipped) {
+      runtimeIssues.push(
+        `[HUD_CLIP] \`#controls-guide .guide-controls\` text is horizontally clipped/truncated with ellipsis at 1280x720!`
+      );
+    }
+    if (hudLayoutAudit.leaderboardClipped) {
+      runtimeIssues.push(
+        `[HUD_CLIP] \`#leaderboard-panel\` content overflows vertically (cutting off leaderboard rows and hiding #bounty-list) at 1280x720!`
+      );
     }
     for (const ov of hudLayoutAudit.overlaps) {
       runtimeIssues.push(
@@ -535,9 +640,10 @@ export async function runPlaytest(options = {}) {
       movementTelemetry,
       interactionTelemetry: {
         ...interactionTelemetry,
-        modalOpen,
+        ...modalTelemetry,
       },
       hudOverlaps: hudLayoutAudit.overlaps,
+      guideControlsClipped: hudLayoutAudit.guideControlsClipped,
       sourceChecks: sourceAudit.checks,
       consoleErrors,
       failedAssets,
