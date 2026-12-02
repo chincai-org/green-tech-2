@@ -36,6 +36,11 @@ impl Rng {
         }
         min + (self.next_u64() % ((max - min + 1) as u64)) as i64
     }
+
+    /// Current raw stream position (for state hashing / determinism checks).
+    pub fn state(&self) -> u64 {
+        self.state
+    }
 }
 
 /// FNV-1a 64-bit incremental hasher for deterministic state hashing.

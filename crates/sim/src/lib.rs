@@ -813,6 +813,11 @@ impl World {
         let eid = self
             .spawn_sprout(pid)
             .expect("free tile for human spawn");
+        // Spawn protection: 150 HP spawn shield so nearby bots/turrets cannot
+        // spawn-kill a newly joined player before they take their first step.
+        if let Some(e) = self.entity_mut(eid) {
+            e.shield = 150;
+        }
         // Human starter content: scatter nearby wild trees, overgrowth, and
         // a couple of Regular Lumberjacks so the screen is immediately alive.
         let (px, py) = self
@@ -825,9 +830,9 @@ impl World {
         // the player must earn, DESIGN.md §3.1).
         for _ in 0..3 {
             let ox = self.rng.next_range(2, 4) as i32
-                * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+                * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
             let oy = self.rng.next_range(2, 4) as i32
-                * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+                * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
             let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
             let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
             if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, 4) {
@@ -851,8 +856,8 @@ impl World {
         // Wild starter forest: 4 unowned Young/Mature trees within 2..6 tiles.
         for _ in 0..4 {
             let (min_d, max_d) = (2, 6);
-            let ox = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
-            let oy = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let ox = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
+            let oy = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
             let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
             let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
             let mature = self.rng.next_f32() < 0.6;
@@ -885,8 +890,8 @@ impl World {
             }
         }
         for _ in 0..3 {
-            let ox = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
-            let oy = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
+            let ox = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
+            let oy = self.rng.next_range(3, 8) as i32 * (if self.rng.next_u64().is_multiple_of(2) { 1 } else { -1 });
             let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
             let ty = (cty as i32 + oy).clamp(0, GRID_HEIGHT as i32 - 1) as u16;
             if let Some((tx, ty)) = self.find_free_tile_near(tx, ty, 4) {
@@ -1187,6 +1192,12 @@ impl World {
             h.write_u32(self.director.counts[i]);
         }
         h.write_f32(self.director.time_secs);
+        // RNG stream position + id allocators: two worlds that diverged only
+        // through RNG consumption or entity/projectile id allocation must
+        // hash differently (covers late-tick divergence).
+        h.write_u64(self.rng.state());
+        h.write_u64(self.next_fresh_id);
+        h.write_u64(self.next_projectile_id);
         h.hash
     }
 }

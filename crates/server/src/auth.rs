@@ -114,9 +114,10 @@ fn urlencoding_lite(s: &str) -> String {
     out
 }
 
-/// `POST /api/auth/google` — real OIDC mode (`credential`) when configured,
-/// otherwise Dev/Sandbox mock mode (`mock_email` / `mock_name`). Guest-to-
-/// Google linking rides on `link_session_token` or the session header.
+/// `POST /api/auth/google` — real OIDC mode (`credential`) when configured
+/// (mock login strictly disabled then), otherwise Dev/Sandbox mock mode
+/// (`mock_email` / `mock_name`). Guest-to-Google linking rides on
+/// `link_session_token` or the session header.
 pub async fn google_login_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -129,17 +130,20 @@ pub async fn google_login_handler(
         .or_else(|| extract_session_token(&headers));
 
     let identity = match state.config.google_client_id.as_deref() {
-        Some(client_id) if payload.get("credential").is_some() => {
+        // Real OIDC mode: a `credential` is mandatory; missing or unverified
+        // credentials are rejected (never fall back to the mock identity).
+        Some(client_id) => {
             let credential = payload
                 .get("credential")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| err(StatusCode::BAD_REQUEST, "missing credential"))?;
+                .filter(|c| !c.trim().is_empty())
+                .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "missing credential"))?;
             verify_google_id_token(client_id, credential)
                 .await
                 .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid google id token"))?
         }
-        _ => GoogleIdentity {
-            // Dev/Sandbox mock Google sign-in.
+        // Dev/Sandbox mock Google sign-in (only when no client id is set).
+        None => GoogleIdentity {
             sub: format!(
                 "google-mock:{}",
                 payload

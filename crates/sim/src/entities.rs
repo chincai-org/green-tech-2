@@ -297,7 +297,7 @@ impl Entity {
 
     /// Applies shield-then-HP damage. Returns `true` when HP reached zero.
     pub fn take_damage(&mut self, raw: u16) -> bool {
-        let mut dmg = raw.max(1).min(u16::MAX);
+        let mut dmg = raw.max(1);
         if self.shield > 0 {
             let absorbed = self.shield.min(dmg);
             self.shield -= absorbed;

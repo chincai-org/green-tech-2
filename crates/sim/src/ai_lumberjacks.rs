@@ -26,6 +26,12 @@ pub const LJ_BULLDOZER: usize = 2;
 pub const LJ_CEO: usize = 3;
 pub const LJ_MEGA: usize = 4;
 
+impl Default for WaveDirector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WaveDirector {
     pub fn new() -> Self {
         WaveDirector {
@@ -100,7 +106,7 @@ impl WaveDirector {
     pub fn tick_second(&mut self, temperature: f32) {
         self.time_secs += 1.0;
         self.next_ceo_check -= 1.0;
-        if self.next_ceo_check <= -1.0 {
+        if self.next_ceo_check <= 0.0 {
             self.next_ceo_check = 240.0;
         }
         self.mega_wave_active = temperature >= 26.0;
@@ -215,8 +221,8 @@ mod tests {
         let mut rng = Rng::new(5);
         for _ in 0..100 {
             let (x, y) = spawn_position(&mut rng);
-            assert!(x >= 0.0 && x <= WORLD_SIZE);
-            assert!(y >= 0.0 && y <= WORLD_SIZE);
+            assert!((0.0..=WORLD_SIZE).contains(&x));
+            assert!((0.0..=WORLD_SIZE).contains(&y));
         }
     }
 }

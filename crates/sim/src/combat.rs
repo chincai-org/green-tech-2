@@ -16,7 +16,7 @@ pub struct DamageOutcome {
 /// Applies `raw` damage to `target`, returns whether the entity died.
 /// The caller resolves drops/XP/banners on death.
 pub fn apply_damage(target: &mut Entity, raw: u16) -> bool {
-    let raw = raw.max(1).min(u16::MAX);
+    let raw = raw.max(1);
     target.take_damage(raw)
 }
 

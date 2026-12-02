@@ -20,7 +20,7 @@ export class AudioEngine {
   _unlock() {
     const start = () => {
       if (!this.ctx) this._initCtx();
-      if (this.ctx && this.ctx.state === "suspended") this.ctx.resume();
+      if (this.ctx && this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
       this._startAmbient();
     };
     window.addEventListener("pointerdown", start, { once: true });
@@ -73,7 +73,7 @@ export class AudioEngine {
     src.start(start);
   }
 
-  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability. */
+  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve. */
   playCue(cue) {
     if (!this.ctx || !this.enabled || this.ctx.state !== "running") return;
     const t = this._now();
@@ -114,6 +114,12 @@ export class AudioEngine {
         break;
       case "frenzy":
         [1046.5, 1318.5, 1568.0].forEach((f, i) => this._osc("sine", f, t + i * 0.07, 0.3, 0.22)); // C6 -> E6 -> G6
+        break;
+      case "evolve": // rising major arpeggio: C5 -> E5 -> G5 -> C6 shimmer
+        this._osc("sine", 523.25, t, 0.5, 0.26, 1046.5);
+        [659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+          this._osc("triangle", f, t + 0.09 + i * 0.09, 0.35, 0.2));
+        this._osc("sine", 2093.0, t + 0.45, 0.4, 0.1);
         break;
       default:
         break;

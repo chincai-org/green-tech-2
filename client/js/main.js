@@ -18,6 +18,14 @@ const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
 const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1, KeyR: 3 };
 // Must exactly match crates/sim/src/config.rs (WALK_SPEED: 180.0, SPRINT_SPEED: 320.0).
 const SPRINT_SPEED = 320, WALK_SPEED = 180;
+// Sprint speed bonuses, matching crates/sim/src/config.rs:
+// RAIDER_SPEED_BONUS 0.15 (Raider lineage, sprint only), FIREBIRD_SPEED_BONUS 0.35,
+// additive and hard-capped at SPEED_BONUS_CAP 0.50.
+const RAIDER_SPEED_BONUS = 0.15;
+const FIREBIRD_SPEED_BONUS = 0.35;
+const SPEED_BONUS_CAP = 0.50;
+const DASH_SPEED_MULTIPLIER = 3.0; // DASH_SPEED_MULTIPLIER * WALK_SPEED dash impulse (server begin_dash)
+const SLOWED_SPEED_FACTOR = 0.6;   // client-side slow prediction when selfState.slowed
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const CHOP_FIRE_INTERVAL_MS = 260; // hold-to-chop auto-fire cadence
 
@@ -29,7 +37,7 @@ class Game {
       onSelectSlot: (s) => { this.selectedSlot = s; },
       onUseAbility: () => this.useAbility(),
       onBuyTechPip: (b) => this.net.sendBuyTechPip(b),
-      onSelectEvolution: (c) => this.net.sendSelectEvolution(c),
+      onSelectEvolution: (c) => this._onEvolve(c),
       onPlaceBounty: (p) => this.net.sendPlaceBounty(p),
       onToggleMenu: () => this.modals.toggle(),
     });
@@ -90,7 +98,10 @@ class Game {
       case "floating_text": this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff"); break;
       case "particle_burst":
         this.particles.addBurst(ev.x, ev.y, ev.particle, ev.count || 8, ev.color);
-        if ((ev.count || 8) >= 20) this.particles.triggerShake(4, 0.15);
+        { // scale screen shake to burst size: crisp melee, heavy Titan Stomp
+          const c = ev.count || 8;
+          if (c >= 20) this.particles.triggerShake(7, 0.25);
+          else if (c >= 8) this.particles.triggerShake(3, 0.12); }
         break;
       case "sound_cue": this.audio.playCue(ev.cue); break;
       case "kill_feed":
@@ -129,6 +140,10 @@ class Game {
     // Ignore gameplay hotkeys while typing in modal inputs.
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target?.tagName)) return;
     this.keys.add(e.code);
+    // Evolution modal owns Digit1-3 while visible: pick a class, not a hotbar slot.
+    if (this.hud.isEvolutionModalOpen?.()) {
+      const evoIdx = { Digit1: 0, Digit2: 1, Digit3: 2 }[e.code];
+      if (evoIdx !== undefined) { e.preventDefault(); this.hud.selectEvolutionIndex(evoIdx); return; } }
     if (e.code === "Space") { e.preventDefault(); this.useAbility(); return; }
     if (e.code === "Escape") { // cancel build mode first, else toggle menu
       if (this.selectedSlot != null && this.modals.modal?.classList.contains("hidden")) this.selectSlot(null);
@@ -182,15 +197,27 @@ class Game {
     if (this.isDead()) return;
     const s = this.selfState;
     // Dash classes lunge toward the cursor locally before the server confirms.
+    // Impulse magnitude mirrors server `begin_dash`: WALK_SPEED * DASH_SPEED_MULTIPLIER
+    // adjusted for the same additive sprint/firebird bonuses (capped).
     if (s && (s.ability_cooldown_remaining ?? 0) <= 0 && (s.energy ?? 0) >= 25 &&
         ["Sproutling", "Raider", "Stalker", "ApexStalker"].includes(s.sprout_class)) {
       const aim = this._aimAt(this.mouse);
-      this.snapshots.applyDashImpulse?.(Math.cos(aim) * 400, Math.sin(aim) * 400, 0.24); }
+      const dashSpeed = this._effectiveSpeed(true) * DASH_SPEED_MULTIPLIER;
+      this.snapshots.applyDashImpulse?.(Math.cos(aim) * dashSpeed, Math.sin(aim) * dashSpeed, 0.24); }
     this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY); this.audio.playCue("ability");
     for (let i = 0; i < 12; i++) this.particles.addBurst(
       this.camera.x + Math.cos((i / 12) * Math.PI * 2) * 80,
       this.camera.y + Math.sin((i / 12) * Math.PI * 2) * 80, "pollen", 1, "#7cf7a5", 90);
   }
+  /** Evolve juice: petal burst, rising chime, kill-feed announcement. */
+  _onEvolve(choice) {
+    this.net.sendSelectEvolution(choice);
+    this.particles.addBurst(this.camera.x, this.camera.y, "petal", 24, "#ffb7c5", 220);
+    this.audio.playCue("evolve");
+    const name = typeof choice === "string" ? choice : (choice?.name ?? String(choice));
+    this.hud.pushEvent({ type: "kill_feed", killer: "You", victim: `evolved into ${name}`, cause: "evolution" });
+  }
+
   /** Primary action at world (x, y): chop/aim effects. */
   _primaryAction(x, y) {
     if (this.isDead()) return;
@@ -200,6 +227,26 @@ class Game {
   }
 
   selectSlot(slot) { this.selectedSlot = slot; this.hud.setSelectedSlot(slot); }
+
+  /**
+   * Predicted local movement speed mirroring crates/sim/src/step.rs: base
+   * walk/sprint, additive Raider-lineage (sprint) + Firebird bonuses capped
+   * at +50%, then the slowed debuff multiplier. Rooted/stunned = zero movement.
+   * Only local-state effects (selfState) are predicted from here.
+   */
+  _effectiveSpeed(sprint) {
+    if (this.selfState?.rooted || this.selfState?.stunned) return 0;
+    let speed = sprint ? SPRINT_SPEED : WALK_SPEED;
+    let bonus = 0;
+    if (sprint && ["Raider", "Stalker", "ApexStalker"].includes(this.selfState?.sprout_class)) {
+      bonus += RAIDER_SPEED_BONUS;
+    }
+    if ((this.selfState?.firebird_secs_remaining ?? 0) > 0) bonus += FIREBIRD_SPEED_BONUS;
+    speed *= 1.0 + Math.min(bonus, SPEED_BONUS_CAP);
+    if (this.selfState?.slowed) speed *= SLOWED_SPEED_FACTOR;
+    return speed;
+  }
+
   _moveVec() {
     let mx = 0, my = 0;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) my -= 1;
@@ -216,9 +263,7 @@ class Game {
 
     const { mx, my } = this._moveVec();
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-    let speed = sprint ? SPRINT_SPEED : WALK_SPEED;
-    // Firebird Frenzy: +35% prediction speed (matches server FIREBIRD_SPEED_BONUS 0.35) to avoid rubber-banding.
-    if ((this.selfState?.firebird_secs_remaining ?? 0) > 0) speed *= 1.35;
+    const speed = this._effectiveSpeed(sprint);
 
     // While dead: no input effects, no build mode, no prediction.
     if (this.joined && this.isDead()) { this.mouseDown = false; if (this.selectedSlot != null) this.selectSlot(null); }
@@ -270,7 +315,7 @@ class Game {
     this.particles.update(dt);
     const ghost = this.selectedSlot != null
       ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot } : null;
-    this.renderer.draw(state, this.particles, this.particles.shakeOffset(), { ghost, bossBar: this._boss(state) });
+    this.renderer.draw(state, this.particles, this.particles.shakeOffset(), { ghost });
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -283,13 +328,6 @@ class Game {
     else if (ev === "SmogHaze" && Math.random() < 0.05) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 10); }
   }
 
-  _boss(state) {
-    if (!state) return null;
-    for (const e of state.entities || []) {
-      if (e.kind === "MegaLumberjack" || e.kind === "CeoPolluterBoss") return { label: e.label || e.kind, hp: e.hp, maxHp: e.max_hp };
-    }
-    return null;
-  }
 }
 // Entrypoint: boot when the DOM is ready (index.html loads this as a module).
 export { Game };

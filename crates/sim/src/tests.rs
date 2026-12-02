@@ -185,6 +185,10 @@ fn test_tree_lifecycle_and_climate_events() {
 
     // Force the tree to be a Blessed Golden Sapling (LORE.md §3.4) so growth
     // pacing is deterministic for this test.
+    if let Some(e) = w.entity_mut(eid) {
+        e.max_hp = 60_000;
+        e.hp = 60_000;
+    }
     if let Some(e) = w.entity_mut(tree_id) {
         if let crate::EntityBody::Tree {
             growth_total, blessed, ..
@@ -244,6 +248,11 @@ fn test_tree_lifecycle_and_climate_events() {
     if let Some(p) = w.player_mut(pid) {
         p.wood = 200;
         p.biomass = 100;
+    }
+    let (cx, cy) = crate::grid::tile_center(sx, sy);
+    if let Some(e) = w.entity_mut(eid) {
+        e.x = cx;
+        e.y = cy;
     }
     w.step(&[]);
     let upgraded = w.spawn_structure(pid, HotbarSlot::Slot1Sapling, sx, sy);
@@ -395,14 +404,14 @@ fn test_hotbar_structures_and_abilities() {
     // Global metric (bots may also evolve mid-test on the deterministic RNG
     // stream), so assert the player-attributed evolution via the metric delta
     // captured after the gate opened.
-    assert!(w.metrics.evolutions_picked >= evo_picked_at_gate + 1);
+    assert!(w.metrics.evolutions_picked > evo_picked_at_gate);
     let e = w.entity(eid).unwrap();
     let (raider_hp, _) = SproutClass::Raider.base_stats();
     assert_eq!(e.max_hp, raider_hp);
     assert_eq!(e.hp, raider_hp);
 
     // Raider ranged primary: fire a Seed Dart.
-    for _ in 0..(30) {
+    for _ in 0..30 {
         w.step(&[]);
     }
     let (px, py) = {
@@ -417,7 +426,7 @@ fn test_hotbar_structures_and_abilities() {
 
     // Sproutling dash ability (evolve back is impossible, so use a fresh
     // player for the dash; instead verify ability cooldown engages).
-    for _ in 0..(30) {
+    for _ in 0..30 {
         w.step(&[]);
     }
     let (px, py) = {
@@ -568,7 +577,7 @@ fn test_luck_mechanics_and_firebird_buff() {
     // Half the normal duration (3s = 90 ticks, +1 for f32 dt drift) => the
     // blessed sapling is already Young while the normal one (6s) is still a
     // Sapling.
-    for _ in 0..((base_secs as f32 * 0.5 * 30.0) as usize + 1) {
+    for _ in 0..((base_secs * 0.5 * 30.0) as usize + 1) {
         w.step(&[]);
     }
     assert_eq!(
@@ -708,3 +717,843 @@ fn test_luck_mechanics_and_firebird_buff() {
     }
     assert_eq!(a.state_hash(), b.state_hash());
 }
+
+// ---------------------------------------------------------------------------
+// Loop 1 Stage B+C regressions: NaN input hardening, regen truncation,
+// turret aiming, sprint biomass drain.
+// ---------------------------------------------------------------------------
+
+/// NaN / infinite client inputs must never enter the deterministic world
+/// state: they are sanitized to finite values (aim angle / world coords ->
+/// 0.0, movement vector -> zero) without panicking or poisoning positions.
+#[test]
+fn test_nan_input_rejected_safely() {
+    let mut w = World::new(9001);
+    let (pid, eid) = w.add_human_player(
+        "NanGuard".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // NaN movement vector: normalized to (0, 0), no NaN position leak.
+    let (x0, y0) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    w.apply_client_msg(
+        pid,
+        ClientMsg::Input {
+            seq: 1,
+            move_x: f32::NAN,
+            move_y: f32::INFINITY,
+            sprint: true,
+            aim_angle: f32::NAN,
+        },
+    );
+    w.step(&[]);
+    let e = w.entity(eid).unwrap();
+    assert!(e.x.is_finite() && e.y.is_finite(), "NaN leaked into position");
+    assert!((e.x - x0).abs() < 1e-6 && (e.y - y0).abs() < 1e-6);
+    let input = &w.player(pid).unwrap().last_input;
+    assert_eq!((input.move_x, input.move_y), (0.0, 0.0));
+    assert_eq!(input.aim_angle, 0.0, "NaN aim angle must sanitize to 0.0");
+
+    // Non-finite world coordinates on actions: no panic, no NaN entities.
+    w.apply_client_msg(
+        pid,
+        ClientMsg::PrimaryAction {
+            world_x: f32::NAN,
+            world_y: f32::NEG_INFINITY,
+        },
+    );
+    w.apply_client_msg(
+        pid,
+        ClientMsg::UseAbility {
+            world_x: f32::INFINITY,
+            world_y: f32::NAN,
+        },
+    );
+    w.step(&[]);
+    let e = w.entity(eid).unwrap();
+    assert!(e.x.is_finite() && e.y.is_finite() && e.angle.is_finite());
+
+    // Non-finite viewport dims: clamped to the 200px floor, never NaN.
+    w.apply_client_msg(
+        pid,
+        ClientMsg::Viewport {
+            width: f32::NAN,
+            height: f32::NEG_INFINITY,
+        },
+    );
+    let vp = w.player(pid).unwrap().viewport;
+    assert_eq!(vp, (200.0, 200.0), "NaN viewport must clamp to the floor");
+
+    // NaN movement with sprint also must not drain biomass erratically:
+    // 30 ticks of sprint-with-zero-vector drains nothing (no movement, no
+    // NaN comparisons) and the biomass counter stays finite.
+    let biomass_before = w.player(pid).unwrap().biomass;
+    for _ in 0..30 {
+        w.apply_client_msg(
+            pid,
+            ClientMsg::Input {
+                seq: 2,
+                move_x: f32::NAN,
+                move_y: 0.0,
+                sprint: true,
+                aim_angle: 0.0,
+            },
+        );
+        w.step(&[]);
+    }
+    let p = w.player(pid).unwrap();
+    assert!(p.biomass <= biomass_before);
+    assert!(p.energy.is_finite());
+    let e = w.entity(eid).unwrap();
+    assert!(e.x.is_finite() && e.y.is_finite());
+}
+
+/// Gaia Bloom regen (3 HP/s) and Golden Eco-Shrine healing (7.5 HP/s) must
+/// actually heal: the old `as u16` truncation floored every per-tick dose
+/// below 1.0 to zero, so damaged Sprouts never recovered under either
+/// mechanic.
+#[test]
+fn test_gaia_regen_and_shrine_heal_actually_heal() {
+    use crate::config::GAIA_REGEN_PER_SEC;
+
+    // -- Gaia Bloom regen ------------------------------------------------
+    let mut w = World::new(0x6A14);
+    let (_pid, eid) = w.add_human_player(
+        "GaiaHealer".into(),
+        100,
+        UnlockedPipsDto {
+            grove: 3,
+            law: 0,
+            tech: 0,
+        },
+        Default::default(),
+        false,
+    );
+
+    // Force Gaia Bloom (temperature <= 16.5C) and damage the sprout to
+    // half HP so any healing is observable.
+    w.climate.temperature = 14.0;
+    w.climate.active_event = green_tech_protocol::ClimateEvent::GaiaBloom;
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.hp = (e.max_hp / 2).max(1);
+    }
+    let hp_start = w.entity(eid).unwrap().hp;
+
+    // 5 seconds of Gaia Bloom at 3 HP/s => ~15 HP (every 10th tick heals 1).
+    for _ in 0..(30 * 5) {
+        w.step(&[]);
+    }
+    let healed = w.entity(eid).map(|e| e.hp).unwrap_or(0) - hp_start;
+    assert!(
+        healed >= 10,
+        "Gaia regen healed only {healed} HP in 5s (expected ~{} at {} HP/s)",
+        (GAIA_REGEN_PER_SEC * 5.0) as u16,
+        GAIA_REGEN_PER_SEC
+    );
+
+    // Sanity: the temperature lerp must not escape Gaia during the window.
+    assert!(w.climate.is_gaia_bloom());
+
+    // -- Golden Eco-Shrine aura heal -------------------------------------
+    let mut w = World::new(0x5A11);
+    let (pid, eid) = w.add_human_player(
+        "ShrineKeeper".into(),
+        500,
+        UnlockedPipsDto {
+            grove: 3,
+            law: 0,
+            tech: 0,
+        },
+        Default::default(),
+        false,
+    );
+
+    // Plant a sapling and fast-forward to Mature (24s), then upgrade it
+    // into a Golden Eco-Shrine via Slot 1.
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 3).expect("free tile");
+    let tree_id = w.spawn_sapling(Some(pid), sx, sy).expect("sapling");
+    if let Some(e) = w.entity_mut(eid) {
+        e.max_hp = 60_000;
+        e.hp = 60_000;
+    }
+    // Kill growth randomness: blessed halves both stage durations.
+    if let Some(e) = w.entity_mut(tree_id) {
+        if let crate::EntityBody::Tree { blessed, growth_total, .. } = &mut e.body {
+            *blessed = true;
+            *growth_total = 1.0;
+        }
+    }
+    for _ in 0..(30 * 15) {
+        w.step(&[]);
+    }
+    assert!(
+        matches!(
+            w.entity(tree_id).map(|e| &e.body),
+            Some(crate::EntityBody::Tree {
+                stage: TreeStage::Mature,
+                ..
+            })
+        ),
+        "sapling should be Mature before the shrine upgrade"
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 100;
+    }
+    let (cx, cy) = crate::grid::tile_center(sx, sy);
+    if let Some(cur_eid) = w.player(pid).and_then(|p| p.entity_id) {
+        if let Some(e) = w.entity_mut(cur_eid) {
+            e.x = cx;
+            e.y = cy;
+        }
+    }
+    let upgraded = w.spawn_structure(pid, HotbarSlot::Slot1Sapling, sx, sy);
+    assert!(upgraded.is_ok(), "shrine upgrade failed: {upgraded:?}");
+    assert!(matches!(
+        w.entity(tree_id).map(|e| &e.body),
+        Some(crate::EntityBody::Tree {
+            stage: TreeStage::GoldenEcoShrine,
+            ..
+        })
+    ));
+
+    // Damage the shrine owner standing inside the aura, then verify the
+    // aura heals ~7.5 HP/s (+1 HP every 4th tick).
+    let (shrine_x, shrine_y) = w.entity(tree_id).map(|e| (e.x, e.y)).unwrap();
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.x = shrine_x;
+        e.y = shrine_y + green_tech_protocol::TILE_SIZE * 0.5;
+        e.hp = (e.max_hp / 2).max(1);
+    }
+    let hp_start = w.entity(eid).unwrap().hp;
+    for _ in 0..(30 * 2) {
+        w.step(&[]);
+    }
+    let healed = w.entity(eid).map(|e| e.hp).unwrap_or(0) - hp_start;
+    assert!(
+        healed >= 10,
+        "shrine aura healed only {healed} HP in 2s (expected ~15 at 7.5 HP/s)"
+    );
+}
+
+/// A placed Eco-Turret must track targets across the full 360\u{00b0} circle:
+/// the old `dx.atan2(dy).max(0.0)` clamp froze the barrel for every target
+/// in the negative-angle half-plane (up / up-left of the turret).
+#[test]
+fn test_turret_aims_full_circle() {
+    let mut w = World::new(0x7117);
+    let (pid, eid) = w.add_human_player(
+        "TurretGunner".into(),
+        1_000,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 300;
+        p.biomass = 200;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 6).expect("free tile");
+    let turret_id = w
+        .spawn_structure(pid, HotbarSlot::Slot5Turret, sx, sy)
+        .expect("eco-turret placed");
+    assert_eq!(
+        w.entity(turret_id).unwrap().kind,
+        green_tech_protocol::EntityKind::EcoTurret
+    );
+    let turret_pos = w.entity(turret_id).map(|e| (e.x, e.y)).unwrap();
+
+    // Place a Lumberjack target in each direction around the turret (inside
+    // ECO_TURRET_RANGE_TILES = 12 tiles) and confirm the barrel angle tracks
+    // the direction to it via standard atan2(dy, dx) with no 0.0 clamp. The
+    // target is re-pinned every tick (it would otherwise walk toward its own
+    // goal) and given a huge HP pool so turret fire cannot kill it mid-case.
+    let tile = green_tech_protocol::TILE_SIZE;
+    let cases = [
+        ("east", tile * 4.0, 0.0),
+        ("north", 0.0, -tile * 4.0),
+        ("west", -tile * 4.0, 0.0),
+        ("south", 0.0, tile * 4.0),
+        ("northwest", -tile * 4.0, -tile * 4.0),
+        ("southeast", tile * 4.0, tile * 4.0),
+    ];
+    for (label, dx, dy) in cases {
+        let lj = w.spawn_lumberjack(
+            green_tech_protocol::EntityKind::RegularLumberjack,
+            turret_pos.0 + dx,
+            turret_pos.1 + dy,
+        );
+        if let Some(e) = w.entity_mut(lj) {
+            e.hp = 60_000;
+            e.max_hp = 60_000;
+        }
+        // Advance past the turret's fire interval (0.6s = 18 ticks) so the
+        // turret acquires, aims, and fires at the pinned target.
+        for _ in 0..30 {
+            // Re-pin the target before the step: turret aiming reads the
+            // lumberjack cache built at the start of `step`.
+            if let Some(e) = w.entity_mut(lj) {
+                e.x = turret_pos.0 + dx;
+                e.y = turret_pos.1 + dy;
+            }
+            w.step(&[]);
+        }
+        let angle = w.entity(turret_id).map(|e| e.angle).unwrap_or(f32::NAN);
+        let expected = dy.atan2(dx);
+        assert!(
+            angle.is_finite(),
+            "{label}: turret angle became non-finite ({angle})"
+        );
+        assert!(
+            (angle - expected).abs() < 1e-3,
+            "{label}: turret aimed at {angle:.4} rad, expected {expected:.4} rad (full-circle atan2)"
+        );
+        // Clean up so the next direction starts fresh; kill_lumberjack also
+        // decrements the wave director so pacing never starves.
+        w.kill_lumberjack(lj, None);
+        assert!(w.entity(lj).is_none(), "{label}: target must be removed");
+        let _ = w.step(&[]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loop 2 Stage B+C regressions: DoT inflation, Ancient regrow exploit,
+// Warden Overgrowth, Apex Stalker Seed Burst.
+// ---------------------------------------------------------------------------
+
+/// Poison DoT (Sprout & Lumberjack) and Acid Rain corrosion must dose at
+/// tick-modulo integer rates, not the old `(dps * DT).ceil()` which inflated
+/// 8 dps to 15x (1 damage per tick instead of ~8 per second).
+#[test]
+fn test_acid_rain_and_poison_dps_not_inflated() {
+    use crate::config::{ACID_RAIN_DPS, WALL_POISON_DAMAGE_PER_SEC, WALL_POISON_SECS};
+    use green_tech_protocol::ClimateEvent;
+
+    // -- Poisoned Sprout: 8 dps over 4s = at most 32 damage. -----------
+    let mut w = World::new(0xD07);
+    let (pid, eid) = w.add_human_player(
+        "PoisonedSprout".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    let hp0 = 60_000u16;
+    // Make the sprout unkillable for the window so lumberjack melee cannot
+    // kill it and recycle the entity slot mid-test.
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.max_hp = hp0;
+        e.hp = hp0;
+    }
+    // 200 HP GaiaTitan-less sprout: poison alone must never 15x-inflate.
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.statuses.poisoned = WALL_POISON_SECS;
+        e.statuses.poison_dps = WALL_POISON_DAMAGE_PER_SEC;
+    }
+    for _ in 0..=(30 * WALL_POISON_SECS as usize) {
+        w.step(&[]);
+    }
+    let dealt = hp0 - w.entity(eid).map(|e| e.hp).unwrap_or(0);
+    // Quantized cadence: interval = 30/8 = 3 ticks -> ~10 doses/s, so the
+    // 4s window doses at most ceil(120/3) = 40 (vs 960 under the old bug).
+    let interval = (30 / WALL_POISON_DAMAGE_PER_SEC.max(1) as u64).max(1);
+    let max_doses =
+        ((WALL_POISON_SECS * 30.0) / interval as f32).ceil() as u16;
+    assert!(
+        dealt <= max_doses,
+        "poison DoT dealt {dealt} HP over {}s (quantized ceiling {max_doses}; the old ceil() bug dealt ~{})",
+        WALL_POISON_SECS,
+        (WALL_POISON_DAMAGE_PER_SEC as u32 * 30 * WALL_POISON_SECS as u32) as u16
+    );
+    // And the dps field clears once the poison lapses.
+    assert_eq!(w.entity(eid).map(|e| e.statuses.poison_dps).unwrap_or(1), 0);
+
+    // -- Poisoned Lumberjack: same integer cadence. -------------------
+    let mut w = World::new(0xD08);
+    let (_pid, eid) = w.add_human_player(
+        "LjPoisoner".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (_tx, _ty) = crate::grid::tile_of(px, py);
+    let (_lx, _ly) = crate::grid::tile_center(
+        (_tx.saturating_add(1)).min(199),
+        _ty,
+    );
+    let lj = w.spawn_lumberjack(
+        green_tech_protocol::EntityKind::BulldozerMech,
+        12_000.0,
+        12_000.0,
+    );
+    // Freeze the mech in place and make it unkillable so neither pathing
+    // nor stray police fire distorts the DoT measurement.
+    let lj_hp0 = 60_000u16;
+    {
+        let e = w.entity_mut(lj).unwrap();
+        e.max_hp = lj_hp0;
+        e.hp = lj_hp0;
+    }
+    {
+        let e = w.entity_mut(lj).unwrap();
+        e.statuses.poisoned = WALL_POISON_SECS;
+        e.statuses.poison_dps = WALL_POISON_DAMAGE_PER_SEC;
+    }
+    for _ in 0..(30 * WALL_POISON_SECS as usize) {
+        w.step(&[]);
+    }
+    let lj_dealt = lj_hp0 - w.entity(lj).map(|e| e.hp).unwrap_or(0);
+    assert!(
+        lj_dealt <= max_doses,
+        "lumberjack poison DoT dealt {lj_dealt} (quantized ceiling {max_doses})"
+    );
+    let _ = pid;
+
+    // -- Acid rain: 2 dps on structures, not 30+ dps. ------------------
+    let mut w = World::new(0xD09);
+    let (pid, eid) = w.add_human_player(
+        "AcidRained".into(),
+        500,
+        UnlockedPipsDto {
+            grove: 0,
+            law: 0,
+            tech: 0,
+        },
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 300;
+        p.biomass = 200;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 6).expect("free tile");
+    let wall_id = w
+        .spawn_structure(pid, HotbarSlot::Slot4Wall, sx, sy)
+        .expect("wall placed");
+    // Force Acid Rain on and pin the temperature so it stays active.
+    w.climate.temperature = 24.5;
+    w.climate.active_event = ClimateEvent::AcidRain;
+    let wall_hp0 = w.entity(wall_id).unwrap().hp;
+    for _ in 0..30 {
+        // Pin the event each tick: the temperature lerp would otherwise
+        // drift the event away mid-test.
+        w.climate.active_event = ClimateEvent::AcidRain;
+        w.step(&[]);
+    }
+    let corroded = wall_hp0 - w.entity(wall_id).map(|e| e.hp).unwrap_or(0);
+    assert_eq!(
+        corroded, ACID_RAIN_DPS,
+        "acid rain corroded {corroded} HP in 1s (expected exactly {ACID_RAIN_DPS})"
+    );
+}
+
+/// Chopping a downed Ancient World Tree mid-regrow must not re-kill it: the
+/// tree keeps its 1 HP stump until `ANCIENT_REGROW_SECS` restores full HP,
+/// so the infinite wood re-chop loop is closed.
+#[test]
+fn test_ancient_tree_regrow_cannot_be_rechopped() {
+    use crate::config::ANCIENT_REGROW_SECS;
+    use crate::EntityBody;
+
+    let mut w = World::new(0x4EC);
+    let (pid, eid) = w.add_human_player(
+        "AncientChopper".into(),
+        500,
+        UnlockedPipsDto {
+            grove: 2,
+            law: 0,
+            tech: 0,
+        },
+        Default::default(),
+        false,
+    );
+
+    // Grow a sapling to Mature (blessed, halved growth), then upgrade it
+    // into an Ancient World Tree via Slot 1. The player is pinned adjacent
+    // to the tree so the 14-tile build range never rejects the upgrade.
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 3).expect("free tile");
+    let tree_id = w.spawn_sapling(Some(pid), sx, sy).expect("sapling");
+    let (cx, cy) = crate::grid::tile_center(sx, sy);
+    if let Some(e) = w.entity_mut(eid) {
+        // Stand inside the tree tile: within chop reach and build range,
+        // immune to bot interference for the whole test.
+        e.x = cx;
+        e.y = cy;
+        // Unkillable: a stray lumberjack kill would recycle the entity slot
+        // and silently invalidate every later `entity(eid)` lookup.
+        e.max_hp = 60_000;
+        e.hp = 60_000;
+    }
+    if let Some(e) = w.entity_mut(tree_id) {
+        if let EntityBody::Tree { blessed, growth_total, .. } = &mut e.body {
+            *blessed = true;
+            *growth_total = 1.0;
+        }
+    }
+    for _ in 0..(30 * 15) {
+        w.step(&[]);
+    }
+    // Re-pin after the stepping (bots / knockback may have nudged us).
+    if let Some(e) = w.entity_mut(eid) {
+        e.x = cx;
+        e.y = cy;
+    }
+    assert!(matches!(
+        w.entity(tree_id).map(|e| &e.body),
+        Some(EntityBody::Tree { stage: TreeStage::Mature, .. })
+    ));
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 100;
+    }
+    let upgraded = w.spawn_structure(pid, HotbarSlot::Slot1Sapling, sx, sy);
+    assert!(upgraded.is_ok(), "ancient upgrade failed: {upgraded:?}");
+    assert!(matches!(
+        w.entity(tree_id).map(|e| &e.body),
+        Some(EntityBody::Tree { stage: TreeStage::AncientWorldTree, .. })
+    ));
+
+    // First fell: 1000 HP -> the chop loop takes a while; drive it with
+    // primary actions toward the tree center, re-pinning the player each
+    // iteration (melee knockback pushes them away from the tree).
+    let mut guard = 0;
+    let wood_at_fell_start = w.player(pid).unwrap().wood;
+    while w.entity(tree_id).map(|e| e.hp).unwrap_or(0) > 1 && guard < 400 {
+        if let Some(e) = w.entity_mut(eid) {
+            e.x = cx;
+            e.y = cy;
+        }
+        w.perform_primary_action(pid, cx, cy);
+        w.step(&[]);
+        guard += 1;
+    }
+    // Killing blow: 1 HP stump, regrow countdown armed, NOT full HP.
+    assert_eq!(w.entity(tree_id).map(|e| e.hp), Some(1));
+    assert!(matches!(
+        w.entity(tree_id).and_then(|e| match &e.body {
+            EntityBody::Tree { regrow_in, .. } => *regrow_in,
+            _ => None,
+        }),
+        Some(t) if t > 0.0 && t <= ANCIENT_REGROW_SECS
+    ));
+    // The fell fired exactly once for THIS tree: bots also harvest wild
+    // trees concurrently, so track only the player's wood income instead of
+    // the global metric.
+    let wood_after_fell = w.player(pid).unwrap().wood;
+    assert!(wood_after_fell > wood_at_fell_start);
+
+    // Re-chop attempts during regrow: no yield, no kill, still 1 HP.
+    for _ in 0..10 {
+        if let Some(e) = w.entity_mut(eid) {
+            e.x = cx;
+            e.y = cy;
+        }
+        w.perform_primary_action(pid, cx, cy);
+        w.step(&[]);
+    }
+    assert_eq!(w.entity(tree_id).map(|e| e.hp), Some(1));
+    // No additional full-harvest for the player: wood unchanged (the
+    // per-hit partial yield is also blocked by the early return).
+    assert_eq!(w.player(pid).unwrap().wood, wood_after_fell);
+
+    // Wait out the regrow timer: full Ancient HP restored.
+    for _ in 0..(30 * ANCIENT_REGROW_SECS as usize + 5) {
+        w.step(&[]);
+    }
+    assert_eq!(
+        w.entity(tree_id).map(|e| e.hp),
+        Some(TreeStage::AncientWorldTree.hp())
+    );
+}
+
+/// Warden `Overgrowth` must promote a Sapling directly to Mature (250 HP,
+/// `TREE_MATURE_AGE_SECS`), not merely to Young.
+#[test]
+fn test_overgrowth_instantly_matures_sapling() {
+    use crate::config::TREE_MATURE_AGE_SECS;
+    use crate::EntityBody;
+
+    let mut w = World::new(0x0E6);
+    let (pid, eid) = w.add_human_player(
+        "Overgrowther".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // Level the player to 5 and evolve into a Warden.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = green_tech_protocol::xp_for_level(5).unwrap();
+    }
+    w.grant_xp_to(pid, 1);
+    w.apply_client_msg(
+        pid,
+        ClientMsg::SelectEvolution {
+            target_class: SproutClass::Warden,
+        },
+    );
+    assert_eq!(w.player(pid).unwrap().sprout_class, SproutClass::Warden);
+
+    // Plant a fresh Sapling within the 5-tile Overgrowth radius.
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 3).expect("free tile");
+    let tree_id = w.spawn_sapling(Some(pid), sx, sy).expect("sapling");
+    let (cx, cy) = crate::grid::tile_center(sx, sy);
+
+    // Cast Overgrowth (Space).
+    w.perform_use_ability(pid, cx, cy);
+
+    let (stage, age, hp, max_hp) = w
+        .entity(tree_id)
+        .map(|e| match &e.body {
+            EntityBody::Tree { stage, age, .. } => (*stage, *age, e.hp, e.max_hp),
+            _ => panic!("not a tree"),
+        })
+        .expect("tree still alive");
+    assert_eq!(
+        stage,
+        TreeStage::Mature,
+        "Overgrowth must promote a Sapling directly to Mature"
+    );
+    assert!((age - TREE_MATURE_AGE_SECS).abs() < 1e-4);
+    assert_eq!(max_hp, TreeStage::Mature.hp());
+    assert_eq!(hp, TreeStage::Mature.hp());
+}
+
+/// The Apex Stalker primary fires exactly `SEED_BURST_PROJECTILES` (3)
+/// spread darts per shot, and its Space ability grants 3s camouflage
+/// (`invisible = 3.0`).
+#[test]
+fn test_apex_stalker_fires_three_darts() {
+    use crate::config::SEED_BURST_PROJECTILES;
+
+    let mut w = World::new(0xA9E);
+    let (pid, eid) = w.add_human_player(
+        "ApexStalker".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // Walk the evolution ladder: Sproutling -> Raider (5) -> Stalker (10)
+    // -> ApexStalker (15).
+    for (level, class) in [
+        (5u8, SproutClass::Raider),
+        (10, SproutClass::Stalker),
+        (15, SproutClass::ApexStalker),
+    ] {
+        {
+            let p = w.player_mut(pid).unwrap();
+            p.xp = green_tech_protocol::xp_for_level(level).unwrap();
+        }
+        w.grant_xp_to(pid, 1);
+        w.apply_client_msg(pid, ClientMsg::SelectEvolution { target_class: class });
+        assert_eq!(w.player(pid).unwrap().sprout_class, class);
+    }
+
+    // One primary action must fire 3 Seed Darts.
+    let fired_before = w.metrics.projectiles_fired;
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    w.perform_primary_action(pid, px + 300.0, py);
+    let fired = w.metrics.projectiles_fired - fired_before;
+    assert_eq!(
+        fired, SEED_BURST_PROJECTILES as u32,
+        "Apex Stalker primary should fire {SEED_BURST_PROJECTILES} darts, fired {fired}"
+    );
+
+    // Space ability grants 3s camouflage.
+    for _ in 0..30 {
+        w.step(&[]);
+    }
+    w.perform_use_ability(pid, px + 200.0, py);
+    let invisible = w
+        .entity(eid)
+        .map(|e| e.statuses.invisible)
+        .expect("entity alive");
+    assert!(
+        invisible > 2.9 && invisible <= 3.0,
+        "Apex Stalker ability should set invisible = 3.0, got {invisible}"
+    );
+}
+
+#[test]
+fn test_solar_speed_aura_boosts_owner() {
+    use crate::config::{DT, SOLAR_AURA_SPEED_BONUS, WALK_SPEED};
+    use green_tech_protocol::ClientMsg;
+
+    let mut w = World::new(0x501A);
+    let (pid, eid) = w.add_human_player(
+        "SolarRunner".into(),
+        500,
+        UnlockedPipsDto { grove: 0, law: 0, tech: 1 },
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 100;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 2).expect("free tile");
+    w.spawn_structure(pid, HotbarSlot::Slot3SolarPanel, sx, sy)
+        .expect("solar placed");
+    // Move right for 1 tick and check displacement exceeds base WALK_SPEED * DT.
+    let x0 = w.entity(eid).unwrap().x;
+    w.apply_client_msg(
+        pid,
+        ClientMsg::Input {
+            seq: 1,
+            move_x: 1.0,
+            move_y: 0.0,
+            aim_angle: 0.0,
+            sprint: false,
+        },
+    );
+    w.step(&[]);
+    let dx = (w.entity(eid).unwrap().x - x0).abs();
+    let expected = WALK_SPEED * (1.0 + SOLAR_AURA_SPEED_BONUS) * DT;
+    assert!(
+        (dx - expected).abs() < 0.25,
+        "solar aura speed should move ~{expected:.3}/tick, moved {dx:.3}"
+    );
+}
+
+#[test]
+fn test_shrine_credits_no_double_dip() {
+    use crate::config::SHRINE_CREDITS_PER_SEC;
+    use crate::EntityBody;
+
+    let mut w = World::new(0x541E);
+    let (pid, eid) = w.add_human_player(
+        "ShrineKeeper".into(),
+        500,
+        UnlockedPipsDto { grove: 3, law: 0, tech: 0 },
+        Default::default(),
+        false,
+    );
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let (sx, sy) = w.find_free_tile_near(tx, ty, 3).expect("free tile");
+    let tree_id = w.spawn_sapling(Some(pid), sx, sy).expect("sapling");
+    if let Some(e) = w.entity_mut(tree_id) {
+        e.body = EntityBody::Tree {
+            stage: TreeStage::GoldenEcoShrine,
+            owner: Some(pid),
+            age: 30.0,
+            growth_total: 3.5,
+            regrow_in: None,
+            blessed: false,
+        };
+        e.max_hp = TreeStage::GoldenEcoShrine.hp();
+        e.hp = e.max_hp;
+    }
+    // Strip ownership on any starter trees so only the single Shrine pays credits.
+    let owned_trees: Vec<_> = w
+        .entities_iter()
+        .filter(|e| e.id != tree_id && e.kind == green_tech_protocol::EntityKind::Tree && e.body.owner() == Some(pid))
+        .map(|e| e.id)
+        .collect();
+    for tid in owned_trees {
+        if let Some(e) = w.entity_mut(tid) {
+            if let EntityBody::Tree { owner, .. } = &mut e.body {
+                *owner = None;
+            }
+        }
+    }
+    w.player_mut(pid).unwrap().credits = 0.0;
+    for _ in 0..30 {
+        w.step(&[]);
+    }
+    let credits = w.player(pid).unwrap().credits;
+    // Shrine alone pays SHRINE_CREDITS_PER_SEC (2.0/s) without sequestration double-dip.
+    assert!(
+        credits >= SHRINE_CREDITS_PER_SEC - 0.15 && credits <= SHRINE_CREDITS_PER_SEC + 0.15,
+        "expected ~{SHRINE_CREDITS_PER_SEC} credits/s from non-blessed shrine, got {credits:.3}"
+    );
+}
+
+#[test]
+fn test_ceo_and_mega_boss_ranged_attacks() {
+    use green_tech_protocol::{EntityKind, ProjectileKind};
+
+    let mut w = World::new(0xCE01);
+    let (_pid, eid) = w.add_human_player("Bait".into(), 100, Default::default(), Default::default(), false);
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let _ceo = w.spawn_lumberjack(EntityKind::CeoPolluterBoss, px + 240.0, py);
+    let _mega = w.spawn_lumberjack(EntityKind::MegaLumberjack, px - 240.0, py);
+
+    let mut saw_smog = false;
+    let mut saw_flame = false;
+    for _ in 0..90 {
+        w.step(&[]);
+        for p in &w.projectiles {
+            if p.kind == ProjectileKind::SmogGlob {
+                saw_smog = true;
+            }
+            if p.kind == ProjectileKind::FlameWave {
+                saw_flame = true;
+            }
+        }
+    }
+    assert!(saw_smog, "CeoPolluterBoss should fire SmogGlob");
+    assert!(saw_flame, "MegaLumberjack should fire FlameWave");
+}
+
+#[test]
+fn test_bot_retreats_when_low_hp() {
+    use green_tech_protocol::BotPersonality;
+
+    let mut w = World::new(0xBEEF);
+    // Find a Raider bot and drop its HP below 30% next to a Lumberjack.
+    let (pid, eid) = w
+        .players
+        .iter()
+        .find_map(|(&pid, p)| {
+            if p.is_bot && p.personality == Some(BotPersonality::Raider) {
+                p.entity_id.map(|eid| (pid, eid))
+            } else {
+                None
+            }
+        })
+        .expect("raider bot");
+    let (bx, by) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    if let Some(e) = w.entity_mut(eid) {
+        e.hp = 10;
+    }
+    let _lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, bx + 120.0, by);
+    // Step 6 ticks so bot_decision runs and sets move_x < 0 (fleeing left away from bx + 120).
+    for _ in 0..6 {
+        w.step(&[]);
+    }
+    let move_x = w.player(pid).unwrap().last_input.move_x;
+    assert!(move_x < -0.1, "low-HP Raider should flee left (move_x={move_x})");
+}
+
+

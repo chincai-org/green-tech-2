@@ -79,7 +79,7 @@ pub const TREE_MATURE_AGE_SECS: f32 = TreeStage::MATURE_AGE_SECS;
 /// Ancient World Tree chop regrow delay (seconds, `DESIGN.md` §2.3).
 pub const ANCIENT_REGROW_SECS: f32 = 8.0;
 /// Credits generated per second by a Golden Eco-Shrine for its owner.
-pub const SHRINE_CREDITS_PER_SEC: f32 = 2.5;
+pub const SHRINE_CREDITS_PER_SEC: f32 = 2.0;
 /// HP per second healed by a Golden Eco-Shrine aura (8-tile radius).
 pub const SHRINE_HEAL_PER_SEC: f32 = 8.0;
 /// Golden Eco-Shrine aura radius (tiles).
@@ -96,7 +96,7 @@ pub const SWAT_BARRACKS_HP: u16 = 650;
 /// Eco-Ranger Outpost HP (LAW pip 3).
 pub const ECO_RANGER_OUTPOST_HP: u16 = 850;
 /// Police officer spawn interval per station (seconds).
-pub const POLICE_SPAWN_INTERVAL_SECS: f32 = 4.5;
+pub const POLICE_SPAWN_INTERVAL_SECS: f32 = 3.0;
 /// Officer spawn cap per station; `5` with LAW pip 1.
 pub const POLICE_SPAWN_CAP_BASE: u8 = 3;
 pub const POLICE_SPAWN_CAP_LAW1: u8 = 5;
@@ -291,9 +291,10 @@ pub const LUMBERJACK_RADIUS: f32 = TILE_SIZE * 0.45;
 pub const LUMBERJACK_PATHFIND_RANGE_TILES: i32 = 50;
 /// Minimum simultaneous regular Lumberjacks ("always" present; DESIGN.md
 /// caps the escalation at 16 via `MAX_REGULAR_LUMBERJACKS`).
-pub const MIN_REGULAR_LUMBERJACKS: u32 = 12;
-/// Maximum simultaneous regular Lumberjacks (time & carbon escalation cap).
-pub const MAX_REGULAR_LUMBERJACKS: u32 = 40;
+/// Minimum simultaneous regular Lumberjacks (time & carbon baseline).
+pub const MIN_REGULAR_LUMBERJACKS: u32 = 4;
+/// Maximum simultaneous regular Lumberjacks (DESIGN.md §5.2: 2–16 active).
+pub const MAX_REGULAR_LUMBERJACKS: u32 = 16;
 /// Knockback: moveBy impulse decayed over this many ticks (`SPEC.md` §4.2).
 pub const KNOCKBACK_TICKS: u32 = 6;
 /// Knockback impulse magnitude relative to displacement (legacy `1.5×`).

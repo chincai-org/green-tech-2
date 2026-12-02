@@ -1,6 +1,8 @@
 // 60 FPS canvas renderer: legacy PNG sprites, rich structure/rock art, projectiles,
 // climate-tinted world, tile grid, aim/swing combat, build ghost, emote bubbles,
 // Sanctuary Core / raid-radar compass visuals.
+// Status FX: invisible (alpha), dashing (afterimages), shield (cyan ring),
+// rooted (vine ring), stunned (spinning stars). Projectile art per ProjectileKind.
 
 const TILE = 64;
 const IMG_PATHS = { tree: "assets/img/tree.png", lumberjack: "assets/img/lumberjack.png", sproutFront: "assets/img/sproutFront.png", sproutBack: "assets/img/sproutBack.png", sproutLeft: "assets/img/sproutLeft.png", sproutRight: "assets/img/sproutRight.png" };
@@ -8,10 +10,18 @@ const SPROUT_IMGS = { Front: "sproutFront", Back: "sproutBack", Left: "sproutLef
 const CLIMATE_TINTS = { GaiaBloom: "rgba(160,255,170,0.10)", Cool: null, SmogHaze: "rgba(90,90,80,0.16)", AcidRain: "rgba(140,200,60,0.14)", MegaLumberjackBoss: "rgba(120,60,0,0.12)", ClimateCatastrophe: "rgba(200,60,20,0.22)" };
 // Lumberjack faction visuals: [scale, tint, aura].
 const LJ = { RegularLumberjack: [1, "#808080", null], ChainsawBrute: [1.35, "#a0522d", "#ff8c00"], BulldozerMech: [1.7, "#4a4a5a", "#ff4500"], CeoPolluterBoss: [2.1, "#1a1a2e", "#a020f0"], MegaLumberjack: [2.8, "#3a3a3a", "#ff0000"] };
-const STRUCT = { PoliceStation: { color: "#ff0000", badge: "P" }, SwatBarracks: { color: "#00008b", badge: "S" }, EcoRangerOutpost: { color: "#0e7c66", badge: "E" }, SolarPanel: { color: "#f1c40f" }, VineWall: { color: "#2e8b57" }, PoisonThornWall: { color: "#8a2be2" }, EcoTurret: { color: "#40E0D0" }, SeedMortar: { color: "#228b22" }, Rock: { color: "#808080" }, OvergrowthPatch: { color: "#1e7a4a" } };
+const STRUCT = { PoliceStation: { color: "#ff0000", badge: "P" }, SwatBarracks: { color: "#00008b", badge: "S" }, EcoRangerOutpost: { color: "#0e7c66", badge: "E" }, SolarPanel: { color: "#f1c40f" }, WindCapacitor: { color: "#ecf0f1" }, VineWall: { color: "#2e8b57" }, PoisonThornWall: { color: "#8a2be2" }, EcoTurret: { color: "#40E0D0" }, SeedMortar: { color: "#228b22" }, Rock: { color: "#808080" }, OvergrowthPatch: { color: "#1e7a4a" } };
+// Entities that permanently block new placement on a tile (Rocks, bushes,
+// and every built structure). Trees are special-cased: Slot 1 on your own
+// Mature Tree is an upgrade, not a blocked placement.
+const BLOCKING_KINDS = new Set(["Rock", "OvergrowthPatch", "PoliceStation", "SwatBarracks", "EcoRangerOutpost", "SolarPanel", "WindCapacitor", "VineWall", "PoisonThornWall", "EcoTurret", "SeedMortar"]);
+// Per-structure effect radius shown while placing (px, screen == world units).
+const GHOST_RINGS = { 0: { r: 192, rgba: "rgba(80,255,120,0.5)" }, 1: { r: 320, rgba: "rgba(0,229,255,0.5)" }, 2: { r: 384, rgba: "rgba(255,215,0,0.5)" }, 4: { r: 768, rgba: "rgba(64,224,208,0.55)" } };
 const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, GoldenEcoShrine: 70 };
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
-const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8 };
+// Fallback dash direction when snapshot velocity is zero: sprite facing.
+const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
+const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8 };
 const GHOST_LABELS = ["1: Sapling (2🪵)", "2: Police Station (50🪵)", "3: Solar Panel (25🪵 10🌿)", "4: Vine Wall (12🪵 4🌿)", "5: Eco-Turret (70🪵 30🌿)"];
 const SWING_MS = 300, HIT_FLASH_MS = 160, BUILD_RANGE = 896, HOME_ARROW_DIST = 70, THREAT_ARROW_DIST = 60, HOME_OFFSCREEN = 450, THREAT_RANGE = 900;
 
@@ -33,11 +43,12 @@ export class Renderer {
   showEmote(playerId, emoteId) { // canvas speech bubble for ~2.8s
     this.emotes.set(playerId, { icon: EMOTE_ICONS[emoteId] ?? "🌱", expires: performance.now() + 2800 }); }
 
-  /** Main frame draw. state: renderState; opts: { ghost, bossBar }. */
+  /** Main frame draw. state: renderState; opts: { ghost }. */
   draw(state, particles, shake = { x: 0, y: 0 }, opts = {}) {
     const ctx = this.ctx, now = performance.now();
     this.swingTimer = Math.max(0, this.swingTimer - Math.max(0, now - this._lastDraw)); this._lastDraw = now;
-    if (this.lastHpById.size > 500) { this.lastHpById.clear(); this.hitFlashById.clear(); }
+    if (state?.entities) this._pruneTrackedIds(state.entities);
+    for (const [id, em] of this.emotes) { if (em.expires <= now) this.emotes.delete(id); } // prune expired bubbles
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#1c6340"; ctx.fillRect(0, 0, this.w, this.h); // dark forest green
     if (!state) return;
     this._gridLines(shake);
@@ -48,8 +59,12 @@ export class Renderer {
     if (particles) { ctx.save(); ctx.translate(-this.camera.x + this.w / 2 + shake.x, -this.camera.y + this.h / 2 + shake.y); particles.draw(ctx); ctx.restore(); }
     const tint = state.climate && CLIMATE_TINTS[state.climate.active_event];
     if (tint) { ctx.fillStyle = tint; ctx.fillRect(0, 0, this.w, this.h); }
-    if (opts.bossBar) this._bossBar(ctx, opts.bossBar);
+    this._offscreenBossArrows(ctx, state, this.camera.x + shake.x, this.camera.y + shake.y, this.w, this.h);
     this._compass(ctx, state); }
+  _pruneTrackedIds(entities) { // keep only IDs present in this snapshot: never wipe live hit flashes
+    const seen = new Set(entities.map((e) => e.id));
+    for (const id of this.lastHpById.keys()) if (!seen.has(id)) this.lastHpById.delete(id);
+    for (const id of this.hitFlashById.keys()) if (!seen.has(id)) this.hitFlashById.delete(id); }
   _gridLines(shake) { // Legacy 1px black grid, matching reference/green-tech/sketch.js.
     const ctx = this.ctx, offX = ((this.camera.x - this.w / 2 + shake.x) % TILE + TILE) % TILE, offY = ((this.camera.y - this.h / 2 + shake.y) % TILE + TILE) % TILE;
     ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 1; ctx.beginPath();
@@ -66,21 +81,62 @@ export class Renderer {
       if (prevHp !== undefined && e.hp < prevHp) this.hitFlashById.set(e.id, now + HIT_FLASH_MS);
       this.lastHpById.set(e.id, e.hp);
       const flashing = (this.hitFlashById.get(e.id) ?? 0) > now; if (flashing) s.x += Math.sin(now * 0.08) * 4;
+      if (e.dashing) this._dashFx(ctx, e, s, now);
+      if (e.shield_hp > 0) this._shieldRing(ctx, s, now);
+      if (e.rooted) this._rootRing(ctx, s, now);
+      ctx.save();
+      if (e.invisible) ctx.globalAlpha = 0.38; // camouflage: ghosted sprite
       switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
         case "PoliceOfficer": this._officer(ctx, e, s); break;
         case "SolarPanel": this._solar(ctx, e, s); break;
+        case "WindCapacitor": this._wind(ctx, e, s); break;
         case "Rock": this._rock(ctx, s); break;
         case "OvergrowthPatch": this._overgrowth(ctx, e, s); break;
-        case "RegularLumberjack": case "ChainsawBrute": case "BulldozerMech": case "CeoPolluterBoss": case "MegaLumberjack": this._lumberjack(ctx, e, s); break;
+        case "RegularLumberjack": case "ChainsawBrute": case "BulldozerMech": case "CeoPolluterBoss": case "MegaLumberjack": this._lumberjack(ctx, e, s, now); break;
         default: this._structure(ctx, e, s, state); break; }
+      ctx.restore();
       if (flashing) this._aura(ctx, s.x, s.y, 30, "rgba(255,255,255,0.4)");
       if (e.max_hp > 0 && (e.hp < e.max_hp || e.kind === "Sprout" || String(e.kind).includes("Lumberjack")))
         this._hpBar(ctx, s, e.hp / e.max_hp, e.shield_hp > 0 ? e.shield_hp : null);
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
-      if (e.stunned) this._dot(ctx, s, "#ffff00", 0); } }
+      if (e.stunned) this._stunStars(ctx, s, now); } }
+  _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
+    const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
+    ctx.save();
+    ctx.strokeStyle = `rgba(120,220,255,${(0.55 * pulse).toFixed(2)})`; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(s.x, s.y, 30, dir - 2.2, dir + 2.2); ctx.stroke();
+    for (let i = 1; i <= 3; i++) {
+      const d = i * 18;
+      ctx.globalAlpha = 0.30 * (1 - i / 4); ctx.fillStyle = "#9cf3ff";
+      ctx.beginPath(); ctx.arc(s.x - Math.cos(dir) * d, s.y - Math.sin(dir) * d, 16 * (1 - i * 0.18), 0, 6.284); ctx.fill(); }
+    ctx.restore(); }
+  _shieldRing(ctx, s, now) { // cyan energy shield aura ring
+    const pulse = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+    ctx.save(); ctx.strokeStyle = `rgba(0,229,255,${(0.75 * pulse).toFixed(2)})`;
+    ctx.lineWidth = 3; ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 10 * pulse;
+    ctx.beginPath(); ctx.arc(s.x, s.y - 4, 34, 0, 6.284); ctx.stroke();
+    ctx.globalAlpha = 0.12 * pulse; ctx.fillStyle = "#00e5ff";
+    ctx.beginPath(); ctx.arc(s.x, s.y - 4, 34, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+  _rootRing(ctx, s, now) { // green vine ring coiled at the feet with thorn ticks
+    ctx.save(); ctx.strokeStyle = "rgba(70,180,80,0.85)"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 16, 26, 10, 0, 0, 6.284); ctx.stroke();
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.284 + Math.sin(now * 0.004) * 0.3;
+      const vx = s.x + Math.cos(a) * 26, vy = s.y + 16 + Math.sin(a) * 10;
+      ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(vx + Math.cos(a) * 5, vy - 7); ctx.stroke(); }
+    ctx.restore(); }
+  _stunStars(ctx, s, now) { // spinning gold star dots orbiting above the head
+    ctx.save(); ctx.font = "bold 12px 'Segoe UI Emoji','Noto Color Emoji',sans-serif"; ctx.textAlign = "center";
+    for (let i = 0; i < 3; i++) {
+      const a = now * 0.006 + (i / 3) * 6.284;
+      const x = s.x + Math.cos(a) * 16, y = s.y - 44 + Math.sin(a) * 5;
+      ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 3; ctx.strokeText("⭐", x, y);
+      ctx.fillStyle = "#ffd700"; ctx.fillText("⭐", x, y); }
+    ctx.restore(); }
   _tree(ctx, e, s, state) {
     const stage = e.tree_stage || "Sapling", size = TREE_SZ[stage] ?? 48, img = this._img("tree");
     if (e.blessed) { this._aura(ctx, s.x, s.y, size * 0.65, "rgba(255, 215, 0, 0.32)"); // Blessed Golden Sapling: shimmer + ✨
@@ -99,6 +155,13 @@ export class Renderer {
     if (stage === "AncientWorldTree") this._aura(ctx, s.x, s.y, size * 0.75, "rgba(255,215,0,0.35)"); // golden aura
     if (stage === "GoldenEcoShrine") {
       this._aura(ctx, s.x, s.y, size * 0.7, "rgba(0,255,255,0.3)"); this._aura(ctx, s.x, s.y, size * 0.55, "rgba(255,215,0,0.25)"); // cyan/gold aura
+      { // pulsing golden concentric aura rings radiating outward
+        const t = performance.now(), p = (t % 1600) / 1600;
+        ctx.save(); ctx.strokeStyle = "#ffd700"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 8;
+        for (let i = 0; i < 3; i++) { const q = (p + i / 3) % 1, r = size * 0.35 + q * size * 0.85;
+          ctx.globalAlpha = 0.55 * (1 - q); ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.stroke(); }
+        ctx.restore(); }
       if (e.owner_id != null && e.owner_id === state?.self_state?.player_id) {
         // Dashed golden Sanctuary Healing Zone (180px) + Home Base label.
         ctx.save(); ctx.setLineDash([12, 10]); ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,215,0,0.55)";
@@ -159,10 +222,32 @@ export class Renderer {
     ctx.save(); ctx.fillStyle = bee ? "#ffd700" : "#40E0D0"; ctx.beginPath(); ctx.arc(s.x, s.y, 12, 0, 6.284); ctx.fill();
     if (bee) { ctx.fillStyle = "#1a1a1a"; ctx.fillRect(s.x - 12, s.y - 2, 24, 4); ctx.fillRect(s.x - 9, s.y + 5, 18, 4); } else { ctx.fillStyle = "#ffffff"; ctx.fillRect(s.x - 3, s.y - 3, 6, 6); }
     ctx.restore(); }
-  _solar(ctx, e, s) {
-    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate((e.angle || 0) * 0.2); ctx.fillStyle = "#f1c40f"; ctx.fillRect(-24, -16, 48, 32);
+  _solar(ctx, e, s) { // Solar Capacitor: animated cyan energy shimmer pulse over the gold grid.
+    const now = performance.now(), pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.003));
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate((e.angle || 0) * 0.2);
+    ctx.fillStyle = "#f1c40f"; ctx.fillRect(-24, -16, 48, 32);
     ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 2;
     for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-24 + i * 12, -16); ctx.lineTo(-24 + i * 12, 16); ctx.stroke(); }
+    ctx.globalAlpha = 0.35 * pulse; ctx.fillStyle = "#00e5ff"; ctx.fillRect(-24, -16, 48, 32); // cyan shimmer wash
+    ctx.globalAlpha = 0.85 * pulse; ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 2; ctx.strokeRect(-24, -16, 48, 32); // pulsing cyan border
+    ctx.globalAlpha = pulse; ctx.fillStyle = "#d0fbff";
+    const sweep = ((now * 0.0006) % 1) * 48 - 24; // sweeping glint band
+    ctx.fillRect(sweep - 5, -16, 10, 32);
+    ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 10 * pulse;
+    ctx.globalAlpha = 0.9 * pulse; ctx.fillStyle = "#a0fff0"; ctx.beginPath(); ctx.arc(0, 0, 5, 0, 6.284); ctx.fill(); // energy core
+    ctx.restore(); }
+  _wind(ctx, e, s) { // Wind Capacitor: tower + smoothly rotating 3-blade rotor (now * 3.0).
+    const now = performance.now(), spin = now * 0.003; // 3.0 rad/s
+    ctx.save(); ctx.translate(s.x, s.y);
+    ctx.fillStyle = "#ecf0f1"; ctx.strokeStyle = "#95a5a6"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-6, 26); ctx.lineTo(-4, -12); ctx.lineTo(4, -12); ctx.lineTo(6, 26); ctx.closePath(); ctx.fill(); ctx.stroke(); // tapered tower
+    ctx.fillStyle = "#2c3e50"; ctx.fillRect(-3, -18, 6, 8); // nacelle
+    ctx.fillStyle = "#b8860b"; ctx.fillRect(-9, 22, 18, 6); ctx.strokeStyle = "#8a6508"; ctx.strokeRect(-9, 22, 18, 6); // gold base capacitor
+    ctx.translate(0, -18); ctx.rotate(spin);
+    ctx.fillStyle = "#eaf6ff"; ctx.strokeStyle = "#7fb3d5"; ctx.lineWidth = 1.5; // 3 blades
+    for (let i = 0; i < 3; i++) { ctx.rotate(6.284 / 3);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(6, -14, 4, -28); ctx.lineTo(0, -29); ctx.quadraticCurveTo(1, -14, 0, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, 6.284); ctx.fillStyle = "#ffd700"; ctx.fill(); // hub
     ctx.restore(); }
   _structure(ctx, e, s, state) {
     const st = STRUCT[e.kind] || { color: "#888888" };
@@ -172,6 +257,7 @@ export class Renderer {
       this._station(ctx, s, e.kind === "PoliceStation" ? "#2e3d4d" : e.kind === "SwatBarracks" ? "#1b2a4a" : "#144d3e", st.badge);
     else if (e.kind === "EcoTurret" || e.kind === "SeedMortar")
       this._turret(ctx, s, e.angle || 0, e.kind === "EcoTurret" ? "#40E0D0" : "#50e07a");
+    else if (e.kind === "WindCapacitor") this._wind(ctx, e, s);
     else if (e.kind === "VineWall" || e.kind === "PoisonThornWall") this._vineWall(ctx, s, e.kind === "VineWall");
     else { ctx.fillStyle = st.color; ctx.fillRect(s.x - 24, s.y - 24, 48, 48); // generic square fallback
       ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 2; ctx.strokeRect(s.x - 24, s.y - 24, 48, 48); }
@@ -218,44 +304,195 @@ export class Renderer {
     for (const [tx, ty, a] of [[s.x - 14, s.y - 15, -0.5], [s.x + 14, s.y - 15, 0.5], [s.x - 17, s.y + 6, -2.6], [s.x + 17, s.y + 6, 2.6]]) {
       ctx.save(); ctx.translate(tx, ty); ctx.rotate(a); ctx.beginPath(); ctx.moveTo(0, 5); ctx.lineTo(-3.5, -1); ctx.lineTo(0, -8); ctx.lineTo(3.5, -1); ctx.closePath();
       ctx.fill(); ctx.stroke(); ctx.restore(); } }
-  _lumberjack(ctx, e, s) {
+  _lumberjack(ctx, e, s, now = performance.now()) {
     const [scale, tint, aura] = LJ[e.kind] || LJ.RegularLumberjack, size = 48 * scale;
     if (aura) this._aura(ctx, s.x, s.y, size * 0.6, this._hexA(aura, 0.3));
     const img = this._img("lumberjack");
     if (img) { ctx.save(); ctx.globalAlpha = 0.85; ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
       ctx.globalAlpha = 0.3; ctx.fillStyle = tint; ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size); ctx.restore(); }
     else { ctx.fillStyle = tint; ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size); }
+    if (e.kind === "CeoPolluterBoss" || e.kind === "MegaLumberjack") {
+      const enraged = e.max_hp > 0 && e.hp / e.max_hp <= 0.5;
+      this._bossAuraRing(ctx, s, size, now, enraged, aura);
+      this._bossCrown(ctx, s, size, now, e.kind); }
+    else if (e.kind === "BulldozerMech") this._mechTreads(ctx, s, size, now);
+    else if (e.kind === "ChainsawBrute") this._sawGleam(ctx, s, size, now);
     if (e.label) { ctx.save(); ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
       ctx.fillStyle = "#ff6b6b"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
       ctx.strokeText(e.label, s.x, s.y - size / 2 - 10); ctx.fillText(e.label, s.x, s.y - size / 2 - 10); ctx.restore(); } }
-  _projectiles(ctx, projectiles, shake) {
-    for (const p of projectiles) { const s = this.worldToScreen(p.x, p.y, shake), dir = Math.atan2(p.vy, p.vx), color = p.color || "#ffff00";
-      for (let i = 0; i < 5; i++) { // 5-segment legacy tracer trail behind the bullet head
-        const d = (i + 1) * 6; ctx.globalAlpha = (1 - i / 5) * 0.9; ctx.fillStyle = color; ctx.beginPath();
-        ctx.arc(s.x - Math.cos(dir) * d, s.y - Math.sin(dir) * d, Math.max(1.5, (p.radius || 3) * (1 - i / 6)), 0, 6.284); ctx.fill(); }
-      ctx.globalAlpha = 1; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x, s.y, p.radius || 3, 0, 6.284); ctx.fill(); } }
+  _bossAuraRing(ctx, s, size, now, enraged, aura) { // pulsing double boss ring; faster + red/purple sparks when enraged
+    const speed = enraged ? 0.014 : 0.007, color = enraged ? "#ff2040" : (aura || "#ffd700");
+    const pulse = 0.5 + 0.5 * Math.abs(Math.sin(now * speed));
+    ctx.save(); ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 12 * pulse; ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.45 + 0.55 * pulse;
+    ctx.beginPath(); ctx.arc(s.x, s.y, size * 0.62, 0, 6.284); ctx.stroke();
+    const p2 = 0.5 + 0.5 * Math.abs(Math.sin(now * speed + 1.5708));
+    ctx.globalAlpha = 0.35 + 0.65 * p2; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(s.x, s.y, size * 0.75 + 4 * pulse, 0, 6.284); ctx.stroke();
+    if (enraged) { // red/purple sparks orbiting the enraged boss
+      for (let i = 0; i < 8; i++) {
+        const a = now * 0.004 + (i / 8) * 6.284, r = size * 0.68 + 6 * Math.sin(now * 0.01 + i);
+        ctx.globalAlpha = 1; ctx.shadowBlur = 6;
+        ctx.fillStyle = i % 2 ? "#b020f0" : "#ff4020";
+        ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, 2.5, 0, 6.284); ctx.fill(); } }
+    ctx.restore(); }
+  _bossCrown(ctx, s, size, now, kind) { // golden boss crown/emblem bobbing above the label
+    const y = s.y - size / 2 - 36 - Math.sin(now * 0.004) * 2;
+    ctx.save(); ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 10 * (0.5 + 0.5 * Math.abs(Math.sin(now * 0.005)));
+    this._crown(ctx, s.x, y);
+    if (kind === "CeoPolluterBoss") { // purple smokestack emblems flanking the crown
+      ctx.shadowColor = "#a020f0"; ctx.fillStyle = "#c860ff";
+      ctx.beginPath(); ctx.arc(s.x - 13, y + 8, 3, 0, 6.284); ctx.fill();
+      ctx.beginPath(); ctx.arc(s.x + 13, y + 8, 3, 0, 6.284); ctx.fill(); }
+    ctx.restore(); }
+  _mechTreads(ctx, s, size, now) { // BulldozerMech: heavy steel tread bars under the chassis
+    const w = size * 0.9, h = Math.max(8, size * 0.2), x = s.x - w / 2, y = s.y + size * 0.3;
+    ctx.save();
+    ctx.fillStyle = "#2f3a45"; ctx.strokeStyle = "#141a20"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 5); ctx.fill(); ctx.stroke();
+    const n = 7, gap = w / n, roll = (now * 0.002) % gap;
+    for (let i = 0; i <= n; i++) { // rolling track links
+      const bx = x + i * gap + roll;
+      if (bx + 5 > x + w) continue;
+      ctx.fillStyle = "#8e9aa6"; ctx.fillRect(bx, y + 2, 5, h - 4);
+      ctx.fillStyle = "#c9d4de"; ctx.fillRect(bx, y + 2, 5, 2); }
+    ctx.restore(); }
+  _sawGleam(ctx, s, size, now) { // ChainsawBrute: spinning orange saw blade with sweeping gleam
+    const r = size * 0.32, x = s.x + size * 0.38, y = s.y - size * 0.18, spin = now * 0.02;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
+    ctx.fillStyle = "#ff8c00"; ctx.shadowColor = "#ff8c00"; ctx.shadowBlur = 8;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { // toothed blade
+      const a0 = (i / 10) * 6.284, a1 = a0 + 0.314, a2 = a0 + 0.628;
+      ctx.lineTo(Math.cos(a0) * r, Math.sin(a0) * r);
+      ctx.lineTo(Math.cos(a1) * r * 0.78, Math.sin(a1) * r * 0.78);
+      ctx.lineTo(Math.cos(a2) * r, Math.sin(a2) * r); }
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = "#5a3a1a"; ctx.beginPath(); ctx.arc(0, 0, r * 0.25, 0, 6.284); ctx.fill();
+    ctx.restore();
+    ctx.save(); ctx.translate(x, y); ctx.rotate(-spin * 1.7); // counter-rotating gleam sweep
+    ctx.strokeStyle = "rgba(255,230,150,0.85)"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0.5, 1.1); ctx.stroke();
+    ctx.restore(); }
+  _projectiles(ctx, projectiles, shake) { // distinct visual per ProjectileKind
+    for (const p of projectiles) {
+      const s = this.worldToScreen(p.x, p.y, shake), dir = Math.atan2(p.vy, p.vx), r = p.radius || 3;
+      switch (p.kind) {
+        case "SeedDart": this._seedDart(ctx, s, dir, r); break;
+        case "PoliceLaser": case "TwinLaser": case "CryoRound": this._laserBolt(ctx, s, dir, r, p.kind); break;
+        case "SeedShot": this._plasmaBolt(ctx, s, r); break;
+        case "MortarShell": this._mortarShell(ctx, s, dir, r); break;
+        case "SmogGlob": this._smogGlob(ctx, s, r); break;
+        case "FlameWave": this._flameOrb(ctx, s, r); break;
+        default: this._tracer(ctx, s, dir, r, p.color || "#ffff00"); break; } } }
+  _tracer(ctx, s, dir, r, color) { // legacy 5-segment tracer trail + bullet head (fallback)
+    for (let i = 0; i < 5; i++) {
+      const d = (i + 1) * 6; ctx.globalAlpha = (1 - i / 5) * 0.9; ctx.fillStyle = color; ctx.beginPath();
+      ctx.arc(s.x - Math.cos(dir) * d, s.y - Math.sin(dir) * d, Math.max(1.5, r * (1 - i / 6)), 0, 6.284); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.fill(); }
+  _seedDart(ctx, s, dir, r) { // tapered leaf dart: green blade + stem trail
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    ctx.fillStyle = "#3fae4a"; ctx.beginPath();
+    ctx.moveTo(r * 3, 0); ctx.quadraticCurveTo(0, -r * 1.4, -r * 3.2, 0); ctx.quadraticCurveTo(0, r * 1.4, r * 3, 0); ctx.fill();
+    ctx.strokeStyle = "#7dffa8"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(r * 3, 0); ctx.lineTo(-r * 3, 0); ctx.stroke();
+    ctx.globalAlpha = 0.5; ctx.strokeStyle = "#3fae4a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * 2, 0); ctx.lineTo(-r * 5, 0); ctx.stroke();
+    ctx.restore(); }
+  _laserBolt(ctx, s, dir, r, kind) { // bright cyan laser: glow beam + white-hot core
+    const color = kind === "CryoRound" ? "#a8e8ff" : kind === "TwinLaser" ? "#7df9ff" : "#00e5ff";
+    const len = r * 5;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    ctx.shadowColor = color; ctx.shadowBlur = 10; ctx.strokeStyle = color; ctx.lineWidth = r * 1.6; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-len, 0); ctx.lineTo(r, 0); ctx.stroke();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(1, r * 0.5);
+    ctx.beginPath(); ctx.moveTo(-len * 0.6, 0); ctx.lineTo(r, 0); ctx.stroke();
+    ctx.restore(); }
+  _plasmaBolt(ctx, s, r) { // glowing turquoise plasma bolt (Eco-Turret seed)
+    ctx.save(); ctx.shadowColor = "#40E0D0"; ctx.shadowBlur = 14;
+    ctx.fillStyle = "rgba(64,224,208,0.4)"; ctx.beginPath(); ctx.arc(s.x, s.y, r * 2, 0, 6.284); ctx.fill();
+    ctx.fillStyle = "#a0fff0"; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+  _mortarShell(ctx, s, dir, r) { // heavy golden-green shell: rim, nose cone, smoke puffs
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    ctx.fillStyle = "#2f7d32"; ctx.beginPath(); ctx.ellipse(0, 0, r * 2, r * 1.3, 0, 0, 6.284); ctx.fill();
+    ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.moveTo(r * 2, 0); ctx.lineTo(r * 0.8, -r); ctx.lineTo(r * 0.8, r); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 0.35; ctx.fillStyle = "#7dffa8";
+    for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(-r * 1.5 * i, 0, r * (1 - i * 0.2), 0, 6.284); ctx.fill(); }
+    ctx.restore(); }
+  _smogGlob(ctx, s, r) { // toxic purple glob: pulsing blob + inner bubbles
+    const pulse = 1 + 0.15 * Math.sin(performance.now() * 0.012);
+    ctx.save(); ctx.shadowColor = "#8a2be2"; ctx.shadowBlur = 10;
+    ctx.fillStyle = "rgba(138,43,226,0.75)"; ctx.beginPath(); ctx.arc(s.x, s.y, r * 1.6 * pulse, 0, 6.284); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = "rgba(190,120,255,0.9)";
+    for (const [dx, dy, rr] of [[-r * 0.6, -r * 0.4, r * 0.45], [r * 0.5, r * 0.3, r * 0.35], [0, r * 0.5, r * 0.3]]) {
+      ctx.beginPath(); ctx.arc(s.x + dx, s.y + dy, rr, 0, 6.284); ctx.fill(); }
+    ctx.restore(); }
+  _flameOrb(ctx, s, r) { // orange flame orb: flickering tongues + yellow core
+    ctx.save(); ctx.shadowColor = "#ff8c00"; ctx.shadowBlur = 12;
+    ctx.fillStyle = "rgba(255,123,37,0.8)"; ctx.beginPath(); ctx.arc(s.x, s.y, r * 1.5, 0, 6.284); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = "rgba(255,215,0,0.95)";
+    for (let i = 0; i < 3; i++) { const a = performance.now() * 0.01 + i * 2.1, d = r * 0.9;
+      ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d, r * 0.5, 0, 6.284); ctx.fill(); }
+    ctx.fillStyle = "#fff3b0"; ctx.beginPath(); ctx.arc(s.x, s.y, r * 0.55, 0, 6.284); ctx.fill();
+    ctx.restore(); }
   _ghost(ctx, ghost, state) {
-    // Build preview: dashed 480px (7.5 tile) range ring around the player,
-    // hovered tile highlight (green in range / red out of range), slot cost label.
-    const selfId = state?.self_state?.entity_id, self = selfId != null && state?.entities?.find ? state.entities.find((e) => e.id === selfId) : null;
+    // Build preview: dashed 480px-range style rings, hovered-tile validity
+    // (green = buildable / red = blocked or out of BUILD_RANGE), a translucent
+    // ghost icon of the selected structure, and a per-structure effect ring.
+    const selfId = state?.self_state?.entity_id, pid = state?.self_state?.player_id;
+    const self = selfId != null && state?.entities?.find ? state.entities.find((e) => e.id === selfId) : null;
     const px = self ? self.x : this.camera.x, py = self ? self.y : this.camera.y, w = this.screenToWorld(ghost.screenX, ghost.screenY);
-    const tx = Math.floor(w.x / TILE) * TILE + TILE / 2, ty = Math.floor(w.y / TILE) * TILE + TILE / 2;
+    const tileX = Math.floor(w.x / TILE), tileY = Math.floor(w.y / TILE);
+    const tx = tileX * TILE + TILE / 2, ty = tileY * TILE + TILE / 2;
     const s = this.worldToScreen(tx, ty), c = this.worldToScreen(px, py);
-    const inRange = Math.hypot(tx - px, ty - py) <= BUILD_RANGE, color = inRange ? "#00ff00" : "#ff0000";
+    const inRange = Math.hypot(tx - px, ty - py) <= BUILD_RANGE;
+    // Occupied tile check: Rocks, bushes, any structure, or any Tree blocks —
+    // except your own Mature Tree with Slot 1 (the Ancient/Shrine upgrade path).
+    let blocked = false, upgrade = false;
+    if (state?.entities) for (const e of state.entities) {
+      if (Math.floor(e.x / TILE) !== tileX || Math.floor(e.y / TILE) !== tileY) continue;
+      if (ghost.slot === 0 && e.kind === "Tree" && e.owner_id != null && e.owner_id === pid && e.tree_stage === "Mature") { upgrade = true; break; }
+      if (BLOCKING_KINDS.has(e.kind) || e.kind === "Tree") { blocked = true; break; } }
+    const ok = inRange && !blocked, color = ok ? "#00ff00" : "#ff0000";
     ctx.save(); ctx.setLineDash([10, 8]); ctx.lineWidth = 2; ctx.strokeStyle = inRange ? "rgba(0,255,0,0.6)" : "rgba(255,0,0,0.6)";
     ctx.beginPath(); ctx.arc(c.x, c.y, BUILD_RANGE, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+    // Per-structure effect radius, centered on the hovered tile.
+    const ring = GHOST_RINGS[ghost.slot];
+    if (ring) { ctx.setLineDash([12, 9]); ctx.strokeStyle = ring.rgba; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(s.x, s.y, ring.r, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = 0.05; ctx.fillStyle = ring.rgba; ctx.beginPath(); ctx.arc(s.x, s.y, ring.r, 0, 6.284); ctx.fill(); }
     ctx.globalAlpha = 0.45; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
     ctx.globalAlpha = 0.15; ctx.fillStyle = color; ctx.fillRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
-    const label = GHOST_LABELS[ghost.slot] || "";
-    ctx.globalAlpha = 1; ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.globalAlpha = 1;
+    this._ghostIcon(ctx, s, ghost.slot, color);
+    const label = upgrade ? (GHOST_LABELS[0] + " → upgrade") : (GHOST_LABELS[ghost.slot] || "");
+    ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
     ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(label, s.x, s.y - TILE / 2 - 8);
     ctx.fillStyle = color; ctx.fillText(label, s.x, s.y - TILE / 2 - 8); ctx.restore(); }
-  _bossBar(ctx, b) {
-    const w = Math.min(520, this.w * 0.5), x = (this.w - w) / 2, y = 64;
-    ctx.save(); ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(x - 4, y - 4, w + 8, 28); ctx.fillStyle = "#3a0000"; ctx.fillRect(x, y, w, 20);
-    ctx.fillStyle = "#ff2222"; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, b.hp / b.maxHp)), 20);
-    ctx.font = "bold 14px 'Segoe UI', sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "#ffffff";
-    ctx.fillText(`${b.label}  ${Math.max(0, b.hp)} / ${b.maxHp}`, this.w / 2, y + 15); ctx.restore(); }
+  _ghostIcon(ctx, s, slot, color) { // translucent preview of the structure inside the hovered tile
+    ctx.save(); ctx.globalAlpha = 0.5; ctx.translate(s.x, s.y);
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    switch (slot) {
+      case 0: // sapling: trunk + round canopy
+        ctx.fillStyle = "#7c521d"; ctx.fillRect(-3, -2, 6, 18);
+        ctx.fillStyle = "#2ecc71"; ctx.beginPath(); ctx.arc(0, -9, 13, 0, 6.284); ctx.fill(); ctx.stroke(); break;
+      case 1: // station: rounded armored box + badge
+        ctx.fillStyle = "#2e3d4d"; ctx.beginPath(); ctx.roundRect(-22, -22, 44, 44, 6); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#40E0D0"; ctx.fillRect(-13, 2, 26, 10);
+        ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(0, -8, 8, 0, 6.284); ctx.fill();
+        ctx.fillStyle = "#2e3d4d"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("P", 0, -7); ctx.textBaseline = "alphabetic"; break;
+      case 2: // solar capacitor: gold grid panel
+        ctx.fillStyle = "#f1c40f"; ctx.fillRect(-24, -16, 48, 32); ctx.strokeRect(-24, -16, 48, 32);
+        ctx.beginPath(); for (let i = 1; i < 4; i++) { ctx.moveTo(-24 + i * 12, -16); ctx.lineTo(-24 + i * 12, 16); } ctx.stroke(); break;
+      case 3: // wall: rounded organic hedge
+        ctx.fillStyle = "#1e6b3c"; ctx.beginPath(); ctx.roundRect(-24, -18, 48, 38, 17); ctx.fill(); ctx.stroke(); break;
+      case 4: // turret: octagon plate + barrels
+        ctx.fillStyle = "#2e3d4d"; ctx.beginPath();
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.284 + 0.3927, p = i === 0 ? "moveTo" : "lineTo"; ctx[p](Math.cos(a) * 18, Math.sin(a) * 18); }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#1b2a4a"; ctx.fillRect(3, -3, 20, 2.5); ctx.fillRect(3, 1, 20, 2.5);
+        ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(0, 0, 7, 0, 6.284); ctx.fill(); break; }
+    ctx.restore(); }
   _rock(ctx, s) { // 3D facets: light top-left, dark bottom-right
     ctx.save();
     const pts = [[s.x - 20, s.y + 16], [s.x - 10, s.y - 16], [s.x + 12, s.y - 12], [s.x + 20, s.y + 16]];
@@ -287,6 +524,31 @@ export class Renderer {
   _crown(ctx, x, y) { // 👑 supporter badge
     ctx.save(); ctx.fillStyle = "#ffd700"; ctx.beginPath();
     ctx.moveTo(x - 8, y + 4); ctx.lineTo(x - 8, y - 4); ctx.lineTo(x - 4, y); ctx.lineTo(x, y - 7); ctx.lineTo(x + 4, y); ctx.lineTo(x + 8, y - 4); ctx.lineTo(x + 8, y + 4); ctx.closePath(); ctx.fill(); ctx.restore(); }
+  _offscreenBossArrows(ctx, state, camX, camY, w, h) { // edge-clamped pulsing arrows pointing at off-screen bosses
+    const ents = state?.entities; if (!ents) return;
+    const now = performance.now(), margin = 36;
+    for (const e of ents) {
+      if (e.kind !== "CeoPolluterBoss" && e.kind !== "MegaLumberjack") continue;
+      const sx = e.x - camX + w / 2, sy = e.y - camY + h / 2;
+      const onScreen = sx >= 0 && sx <= w && sy >= 0 && sy <= h;
+      if (onScreen) continue;
+      const cx = Math.max(margin, Math.min(w - margin, sx)), cy = Math.max(margin, Math.min(h - margin, sy));
+      const ang = Math.atan2(sy - h / 2, sx - w / 2);
+      const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.008));
+      const color = e.kind === "MegaLumberjack" ? "#ff2020" : "#b020f0";
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
+      ctx.shadowColor = color; ctx.shadowBlur = 10 * pulse; ctx.globalAlpha = 0.5 + 0.5 * pulse;
+      ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -10); ctx.lineTo(-3, 0); ctx.lineTo(-8, 10); ctx.closePath();
+      ctx.fillStyle = color; ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.restore();
+      const icon = e.kind === "MegaLumberjack" ? "🔥" : "🏭"; // boss icon tag beside the arrow
+      ctx.save(); ctx.font = "bold 14px 'Segoe UI Emoji','Noto Color Emoji',sans-serif"; ctx.textAlign = "center";
+      ctx.globalAlpha = 0.55 + 0.45 * pulse;
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(icon, cx - Math.cos(ang) * 26, cy - Math.sin(ang) * 26 + 5);
+      ctx.fillText(icon, cx - Math.cos(ang) * 26, cy - Math.sin(ang) * 26 + 5);
+      ctx.restore(); } }
   _compass(ctx, state) {
     // Raid radar: green/gold Home pointer when the player's Sanctuary is
     // off-screen, plus a pulsing red chevron toward the nearest Lumberjack.

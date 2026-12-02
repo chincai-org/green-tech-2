@@ -8,6 +8,12 @@ const CLASS_ABILITY = { Sproutling: "Dash", Warden: "Overgrowth", BioEngineer: "
   Raider: "Razor Dash", GroveWarden: "Overgrowth+", BioArchitect: "EMP+",
   Stalker: "Razor Dash+", GaiaTitan: "Titan Stomp", EcoMogul: "EMP+",
   ApexStalker: "Razor Dash++" };
+// Short archetype hints per evolution card (DESIGN.md §4 evolution tree).
+const CLASS_HINT = { Warden: "Guardian — tanky tree-healer", BioEngineer: "Builder — cheaper structures",
+  Raider: "Skirmisher — fast ranged melee", GroveWarden: "Fortify — armored structures",
+  BioArchitect: "Engineer — double turret cap", Stalker: "Hunter — dual darts, structure bane",
+  GaiaTitan: "Colossus — knockback immune", EcoMogul: "Tycoon — passive credits",
+  ApexStalker: "Apex — burst darts + camouflage" };
 const CLIMATE_LABEL = { GaiaBloom: "Leshy's Bloom 🌸", Cool: "Temperate Grove 🌤️",
   SmogHaze: "Koschei's Smog 💨", AcidRain: "Acid Rain 🌧️",
   MegaLumberjackBoss: "⚠ Iron Giant Alert! ⚠", ClimateCatastrophe: "🔥 WORLD FEVER CATASTROPHE" };
@@ -17,6 +23,12 @@ const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 const PIP_COSTS = [40, 80, 140];
 const CONTROLS_LINE = "WASD Move · Shift Sprint · Click/E Chop & Fight · 1–5 Build (Esc Cancel) · Space Ability · B Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
+// Hover tooltips per side-box branch row (DESIGN.md §3.2 pip effects).
+// Used as the native `title` fallback and as CSS ::after tooltip text.
+const BRANCH_TIPS = {
+  Grove: "🌳 GROVE (Forestry & Sequestration)\nPip 1 (40⚗): Fast Saplings — growth 6.0s → 3.5s, chop yield +25%\nPip 2 (80⚗): Ancient World Tree — upgrade Mature Trees (1,000 HP, −4.0/s carbon, regrows when chopped)\nPip 3 (140⚗): Golden Eco-Shrine — upgrade Trees (−6.5/s carbon, heals allies, +2⚗/s credits)",
+  Law: "🚓 LAW (Police & Fortifications)\nPip 1 (40⚗): Patrol Surge — officer cap 3 → 5, officers 150 HP & +35% speed\nPip 2 (80⚗): SWAT Barracks — stations 650 HP, cryo-net rounds (40% slow, 42 dmg)\nPip 3 (140⚗): Eco-Ranger Outpost — 220 HP energy shields, 55 dmg twin lasers, repairs nearby structures +8 HP/s",
+  Tech: "⚡ TECH (Energy, Walls & Heavy Ordnance)\nPip 1 (40⚗): Overcharged Grid — solar capacitors +6⚡/s and +15% speed aura within 6 tiles\nPip 2 (80⚗): Poison Thorn Walls — Slot 4 walls 700 HP, stackable 8 dmg/s bio-poison\nPip 3 (140⚗): Seed Mortar Artillery — Slot 5 becomes long-range mortars (16-tile range, 45 AoE dmg, spawns Saplings)" };
 const el = (id) => document.getElementById(id);
 
 // 14..=30 C -> hue 210 (blue) .. 8 (red).
@@ -39,6 +51,8 @@ export class HudController {
     // Whole branch row is clickable, not just the tiny pip squares.
     for (const row of document.querySelectorAll(".small-image-container[data-branch]")) {
       row.style.cursor = "pointer";
+      const tip = BRANCH_TIPS[row.dataset.branch];
+      if (tip) { row.title = tip; row.dataset.tip = tip; } // native + CSS ::after tooltip
       row.addEventListener("click", () => this.onBuyTechPip?.(row.dataset.branch));
     }
     // Class ability card: activate by click as well as the Space hotkey.
@@ -145,7 +159,7 @@ export class HudController {
     if (!dead) return;
     // A death must never leave the evolution modal stuck half-open.
     const evo = el("evolution-modal");
-    if (evo && !evo.classList.contains("hidden")) { evo.classList.add("hidden"); this._shownEvoLevel = null; }
+    if (evo && !evo.classList.contains("hidden")) { evo.classList.add("hidden"); this._shownEvoLevel = null; this._evoOptions = []; }
   }
 
   _className(selfState) {
@@ -205,8 +219,14 @@ export class HudController {
     const boss = entities?.find ? entities.find((e) => BOSS_KINDS.has(e.kind)) : null;
     if (!boss) { banner.classList.add("hidden"); return; }
     banner.classList.remove("hidden");
-    el("boss-hp-name").textContent = boss.label || boss.kind;
-    el("boss-hp-fill").style.width = `${Math.max(0, (boss.hp / Math.max(1, boss.max_hp)) * 100).toFixed(1)}%`;
+    const icon = boss.kind === "MegaLumberjack" ? "🔥" : "🏭"; // 🏭 CEO Polluter / 🔥 Mega-Lumberjack
+    const maxHp = Math.max(1, boss.max_hp);
+    const pct = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
+    const enraged = boss.hp / maxHp <= 0.5;
+    el("boss-hp-name").textContent = `${icon} ${boss.label || boss.kind} — ${pct.toFixed(0)}%${enraged ? " ⚡ ENRAGED" : ""}`;
+    const fill = el("boss-hp-fill");
+    fill.style.width = `${pct.toFixed(1)}%`;
+    fill.classList.toggle("enraged", enraged);
   }
 
   updateRadar(leaderboard, activeBounties, selfPlayerId) {
@@ -246,15 +266,38 @@ export class HudController {
     const cards = el("evolution-cards");
     cards.innerHTML = "";
     el("evolution-title").textContent = `Level ${level} — Evolution Available!`;
+    this._evoOptions = [];
     for (const opt of options ?? []) {
       const name = typeof opt === "string" ? opt : (opt?.name ?? String(opt));
       const card = document.createElement("div");
-      card.className = "evo-card";
-      card.innerHTML = `<div class="evo-emoji">${CLASS_EMOJI[name] ?? "🌱"}</div><h3>${name}</h3><p>Tier ${level === 5 ? 1 : level === 10 ? 2 : 3} evolution — permanent choice.</p>`;
-      card.addEventListener("click", () => { this.onSelectEvolution?.(opt); modal.classList.add("hidden"); this._shownEvoLevel = null; });
+      card.className = "evo-card"; card.dataset.evoIndex = this._evoOptions.length;
+      const ability = CLASS_ABILITY[name] ? `<p class="evo-ability">Ability: ${CLASS_ABILITY[name]}</p>` : "";
+      const hint = CLASS_HINT[name] ? `<p class="evo-hint">${CLASS_HINT[name]}</p>` : "";
+      card.innerHTML = `<div class="evo-emoji">${CLASS_EMOJI[name] ?? "🌱"}</div><h3>${name}</h3>${ability}<p>Tier ${level === 5 ? 1 : level === 10 ? 2 : 3} evolution — permanent choice.</p>${hint}<p class="evo-key">Press ${this._evoOptions.length + 1} to choose</p>`;
+      card.addEventListener("click", () => this._selectEvolution(opt));
       cards.appendChild(card);
+      this._evoOptions.push(opt);
     }
     modal.classList.remove("hidden"); this._shownEvoLevel = level; }
+
+  /** Select the option at index (keyboard 1/2/3 or click); no-op when closed. */
+  selectEvolutionIndex(index) {
+    const modal = el("evolution-modal");
+    if (!modal || modal.classList.contains("hidden")) return false;
+    if (index < 0 || index >= (this._evoOptions?.length ?? 0)) return false;
+    this._selectEvolution(this._evoOptions[index]);
+    return true; }
+
+  /** True while the evolution modal is visible (main.js hotkey guard). */
+  isEvolutionModalOpen() {
+    const modal = el("evolution-modal");
+    return !!modal && !modal.classList.contains("hidden"); }
+
+  _selectEvolution(opt) {
+    const modal = el("evolution-modal");
+    if (!modal || modal.classList.contains("hidden")) return; // already chosen / closed
+    modal.classList.add("hidden"); this._shownEvoLevel = null; this._evoOptions = [];
+    this.onSelectEvolution?.(opt); }
 
   pushEvent(ev) {
     if (!ev) return;
@@ -303,4 +346,4 @@ export class HudController {
     if (box) box.classList.toggle("selected", slot === this.selectedSlot); }
 }
 
-export { CLASS_EMOJI, CLIMATE_LABEL, tempToColor };
+export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor };

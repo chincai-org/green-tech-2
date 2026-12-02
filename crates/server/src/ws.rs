@@ -87,6 +87,12 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                     session_token,
                 } = client_msg
                 {
+                    // A second Join on the same socket must never leak a new
+                    // player, entity, or sender slot: ignore it.
+                    if joined.is_some() {
+                        tracing::warn!("duplicate Join on already-joined socket ignored");
+                        continue;
+                    }
                     let account = session_token
                         .as_deref()
                         .and_then(|tok| state.db.get_session_user(tok).ok().flatten());
@@ -108,7 +114,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                     };
 
                     let (player_id, entity_id) = {
-                        let mut world = state.world.lock().expect("world mutex");
+                        let mut world = lock_world(&state);
                         world.add_human_player(display_name, credits, pips, cosmetics, supporter)
                     };
 
@@ -129,7 +135,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                     }
 
                     let (snapshot, radar) = {
-                        let world = state.world.lock().expect("world mutex");
+                        let world = lock_world(&state);
                         (
                             world.build_snapshot_for_player(
                                 player_id,
@@ -235,6 +241,12 @@ fn cleanup_player(state: &AppState, player_id: PlayerId) {
     }
 }
 
+/// Locks the world mutex, recovering from poisoning instead of panicking in
+/// the connection handler.
+fn lock_world(state: &AppState) -> std::sync::MutexGuard<'_, green_tech_sim::World> {
+    state.world.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// `(credits, pips)` snapshot before a wallet mutation.
 fn world_player_summary(state: &AppState, player_id: PlayerId) -> (u32, UnlockedPipsDto) {
     state
@@ -259,19 +271,20 @@ fn persist_if_changed(state: &AppState, player_id: PlayerId, before: (u32, Unloc
     let Some(uid) = uid else { return };
     let after = world_player_summary(state, player_id);
     if after.0 != before.0 || after.1 != before.1 {
-        let _ = state.db.set_user_credits_and_xp(uid, after.0, 0, 0);
+        let _ = state.db.set_user_credits_and_pips(uid, after.0, &after.1);
     }
 }
 
-/// Saves the player's latest credits and xp on disconnect.
+/// Saves the player's latest credits, pips, and xp on disconnect.
 fn persist_player_progress(state: &AppState, user_id: i64, player_id: PlayerId) {
     if let Ok(world) = state.world.lock() {
         if let Some(p) = world.player(player_id) {
             let credits = p.credits.max(0.0) as u32;
             let eco = p.eco_score;
+            let pips = p.unlocked_pips.clone();
             let _ = state
                 .db
-                .set_user_credits_and_xp(user_id, credits, p.xp, eco);
+                .set_user_credits_pips_and_xp(user_id, credits, &pips, p.xp, eco);
         }
     }
 }
@@ -344,7 +357,7 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
             }
 
             // Radar/leaderboard broadcast every 15 ticks.
-            if tick % 15 == 0 {
+            if tick.is_multiple_of(15) {
                 let radar = state
                     .world
                     .lock()

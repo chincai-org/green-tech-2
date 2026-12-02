@@ -80,7 +80,13 @@ img { display: block; max-width: 100%; }
 .credits-pill { color: #ffd700; font-weight: bold; font-size: 0.82rem; background: hsla(0, 0%, 0%, 0.55); border: 1px solid rgba(255, 215, 0, 0.4); border-radius: 100vh; padding: 2px 10px; white-space: nowrap; }
 .ability-badge { width: 100%; text-align: center; font-size: 0.75rem; font-weight: bold; background: linear-gradient(135deg, #2ecc71, #1b7a43); color: #fff; border: 1px solid #7dffa8; border-radius: 6px; padding: 5px 8px; margin-top: 6px; cursor: pointer; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); }
 .ability-badge.on-cooldown { background: rgba(60, 70, 65, 0.85); border-color: rgba(255, 255, 255, 0.2); color: #aaa; box-shadow: none; }
-.small-image-container { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 4px 8px; margin-block: 2px; display: flex; width: 100%; height: auto; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.small-image-container { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 4px 8px; margin-block: 2px; display: flex; width: 100%; height: auto; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color 0.15s, background 0.15s; position: relative; }
+/* Branch-row hover tooltip: pops LEFT of the right-edge side-box so it never
+   overlaps #leaderboard-panel / #minimap-container in the HUD collision audit
+   (pseudo-elements are not DOM boxes; they extend into unused screen space). */
+.small-image-container[data-tip]::after { content: attr(data-tip); position: absolute; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); width: 21rem; max-width: 60vw; background: hsla(0, 0%, 0%, 0.92); border: 1px solid rgba(46, 204, 113, 0.55); border-radius: 8px; padding: 8px 12px; color: #eaffea; font-size: 0.68rem; line-height: 1.5; white-space: pre-line; text-align: left; pointer-events: none; opacity: 0; transition: opacity 0.15s ease 0.15s; z-index: 9; box-shadow: 0 0 14px rgba(0, 0, 0, 0.6); }
+.small-image-container[data-tip]:hover::after { opacity: 1; }
+.small-image-container[data-tip]:hover { border-color: rgba(46, 204, 113, 0.6); background: rgba(46, 204, 113, 0.12); }
 .small-image-container.affordable { border-color: #ffd700; background: rgba(255, 215, 0, 0.10); box-shadow: 0 0 10px rgba(255, 215, 0, 0.25); }
 .box-container { display: flex; flex-direction: row; gap: 5px; }
 .small-image { color: #eaffea; font-size: 0.8rem; width: auto; flex: 1; display: flex; align-items: center; justify-content: center; font-weight: bold; text-align: right; }
@@ -113,7 +119,7 @@ img { display: block; max-width: 100%; }
 #death-banner .death-title { font-size: 1.6rem; font-weight: bold; color: #ff6b81; text-shadow: 0 0 6px #000; letter-spacing: 0.04em; }
 #death-banner .death-sub { font-size: 0.85rem; color: #dcdde1; margin-top: 6px; }
 @keyframes climate-pop { from { opacity: 0; transform: translate(-50%, -1rem) scale(0.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
-.kill-feed { position: absolute; top: calc(1vh + clamp(3rem, 6vh, 4rem) + 2.6rem); right: 1vh; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; z-index: 5; pointer-events: none; max-width: 22rem; }
+.kill-feed { position: absolute; top: 132px; left: 12px; right: auto; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 4px; z-index: 5; pointer-events: none; max-width: 22rem; }
 .kill-feed .feed-line { background: hsla(0, 0%, 0%, 0.65); color: #f0f0f0; border-radius: 4px; padding: 2px 8px; font-size: 0.72rem; animation: feed-fade 6s forwards; }
 .kill-feed .feed-line b { color: #ffd700; }
 @keyframes feed-fade { 0% { opacity: 0; } 5% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }

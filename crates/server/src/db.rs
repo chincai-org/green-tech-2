@@ -151,6 +151,43 @@ fn insert_ledger(
     .map_err(|e| e.to_string())
 }
 
+/// Rewrites an existing (previously declined) ledger row in place so a retry
+/// with the same `idem_key` never trips the UNIQUE constraint.
+fn update_ledger(
+    conn: &Connection,
+    row_id: i64,
+    user_id: i64,
+    idem_key: &str,
+    tx_type: &str,
+    sku: &str,
+    amount_cents: i64,
+    credits_delta: i64,
+    status: &str,
+) -> DbResult<LedgerEntryDto> {
+    conn.execute(
+        "UPDATE ledger SET user_id = ?2, idem_key = ?3, tx_type = ?4, sku = ?5, \
+         amount_cents = ?6, credits_delta = ?7, status = ?8, created_at = ?9 WHERE id = ?1",
+        params![
+            row_id,
+            user_id,
+            idem_key,
+            tx_type,
+            sku,
+            amount_cents,
+            credits_delta,
+            status,
+            now_secs()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.query_row(
+        &format!("{LEDGER_SQL} WHERE id = ?1"),
+        params![row_id],
+        ledger_row,
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn save_profile_core(conn: &Connection, id: i64, p: &ProfileDto) -> DbResult<()> {
     conn.execute(
         "UPDATE profiles SET carbon_credits = ?2, lifetime_xp = ?3, matches_played = ?4, \
@@ -404,6 +441,52 @@ impl Database {
         Ok(())
     }
 
+    /// Persists wallet + unlocked tech pips (mid-session, after a pip purchase).
+    pub fn set_user_credits_and_pips(
+        &self,
+        user_id: i64,
+        credits: u32,
+        pips: &UnlockedPipsDto,
+    ) -> DbResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE profiles SET carbon_credits = ?2, unlocked_pips_json = ?3 WHERE user_id = ?1",
+            params![
+                user_id,
+                credits,
+                serde_json::to_string(pips).unwrap_or_default()
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Persists wallet + unlocked tech pips + XP/eco-score (on disconnect).
+    pub fn set_user_credits_pips_and_xp(
+        &self,
+        user_id: i64,
+        credits: u32,
+        pips: &UnlockedPipsDto,
+        add_xp: u32,
+        eco_score: u32,
+    ) -> DbResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE profiles SET carbon_credits = ?2, unlocked_pips_json = ?3, \
+             lifetime_xp = lifetime_xp + ?4, high_eco_score = MAX(high_eco_score, ?5) \
+             WHERE user_id = ?1",
+            params![
+                user_id,
+                credits,
+                serde_json::to_string(pips).unwrap_or_default(),
+                add_xp,
+                eco_score
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Idempotent store fulfillment: a completed `idem_key` replays its
     /// receipt without touching the wallet twice; declines and entitlement
     /// grants run inside one transaction.
@@ -425,29 +508,52 @@ impl Database {
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        if let Some(receipt) = existing.filter(|r| r.status == "completed") {
+        if let Some(receipt) = existing.clone().filter(|r| r.status == "completed") {
             return Ok(Ok(CheckoutResponse::Completed {
                 sku: receipt.sku.clone().unwrap_or_else(|| sku_id.to_string()),
                 credits_granted: receipt.credits_delta.max(0) as u32,
                 receipt,
             }));
         }
+        let retrying_after_decline = existing
+            .as_ref()
+            .map(|r| r.status == "declined")
+            .unwrap_or(false);
 
         let sku = get_sku(sku_id).ok_or_else(|| format!("unknown sku: {sku_id}"))?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let mut profile = load_profile(&tx, user_id)?;
 
         if card_declined {
-            insert_ledger(
-                &tx,
-                user_id,
-                idem_key,
-                tx_type,
-                sku_id,
-                amount_cents,
-                0,
-                "declined",
-            )?;
+            // Reuse the prior declined row (or insert one) instead of tripping
+            // the `idem_key` UNIQUE constraint on a repeat decline.
+            match existing.as_ref().map(|r| r.id) {
+                Some(prior_id) => {
+                    update_ledger(
+                        &tx,
+                        prior_id,
+                        user_id,
+                        idem_key,
+                        tx_type,
+                        sku_id,
+                        amount_cents,
+                        0,
+                        "declined",
+                    )?;
+                }
+                None => {
+                    insert_ledger(
+                        &tx,
+                        user_id,
+                        idem_key,
+                        tx_type,
+                        sku_id,
+                        amount_cents,
+                        0,
+                        "declined",
+                    )?;
+                }
+            }
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(Err(DeclineErrorDto {
                 error: "card_declined".into(),
@@ -499,16 +605,32 @@ impl Database {
         }
 
         save_profile_core(&tx, user_id, &profile)?;
-        let receipt = insert_ledger(
-            &tx,
-            user_id,
-            idem_key,
-            tx_type,
-            sku_id,
-            amount_cents,
-            credits_delta,
-            "completed",
-        )?;
+        let receipt = if retrying_after_decline {
+            // Retry after a prior decline: flip the existing declined row to
+            // completed instead of tripping the `idem_key` UNIQUE constraint.
+            update_ledger(
+                &tx,
+                existing.as_ref().map(|r| r.id).unwrap_or(0),
+                user_id,
+                idem_key,
+                tx_type,
+                sku_id,
+                amount_cents,
+                credits_delta,
+                "completed",
+            )?
+        } else {
+            insert_ledger(
+                &tx,
+                user_id,
+                idem_key,
+                tx_type,
+                sku_id,
+                amount_cents,
+                credits_delta,
+                "completed",
+            )?
+        };
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Ok(CheckoutResponse::Completed {
             sku: sku_id.to_string(),
@@ -566,7 +688,7 @@ impl Database {
             return Err("battle pass premium required".to_string());
         }
         let marker = format!("bp_s1_tier_{tier}");
-        if profile.owned_cosmetics.iter().any(|c| *c == marker) {
+        if profile.owned_cosmetics.contains(&marker) {
             return Ok(profile); // already claimed
         }
         let (credits, cosmetic): (u32, Option<&str>) = match tier {

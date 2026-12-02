@@ -348,19 +348,53 @@ mod tests {
 
         // Expect the Welcome handshake frame.
         let welcome = read_server_msg(&mut ws).await;
-        match &welcome {
+        let first_player_id = match &welcome {
             ServerMsg::Welcome {
                 grid_width,
                 grid_height,
                 tick_rate,
+                player_id,
                 ..
             } => {
                 assert_eq!(*grid_width, 200);
                 assert_eq!(*grid_height, 200);
                 assert_eq!(*tick_rate, 30);
+                *player_id
             }
             other => panic!("expected Welcome, got {other:?}"),
-        }
+        };
+
+        // A duplicate Join on the SAME socket must be ignored: it must not
+        // spawn a second player/entity/sender. The only observable frames
+        // remain snapshots/radar addressed to the ORIGINAL player id.
+        ws.send(Message::Text(join.into())).await.unwrap();
+        let human_players_after_dup = state
+            .world
+            .lock()
+            .map(|w| {
+                let human = w
+                    .players()
+                    .values()
+                    .filter(|p| !p.is_bot)
+                    .count();
+                // All outbound senders must still address the first player id.
+                let sender_ids_ok = state
+                    .client_senders
+                    .lock()
+                    .map(|m| m.keys().all(|&pid| pid == first_player_id))
+                    .unwrap_or(false);
+                (human, sender_ids_ok)
+            })
+            .unwrap_or((usize::MAX, false));
+        let (human_players, senders_address_first) = human_players_after_dup;
+        assert_eq!(
+            human_players, 1,
+            "duplicate Join must not create a second player"
+        );
+        assert!(
+            senders_address_first,
+            "duplicate Join must not leak a sender for a second player"
+        );
 
         // Movement input.
         ws.send(Message::Text(
@@ -407,6 +441,59 @@ mod tests {
 
         let _ = ws.close(None).await;
         server.abort();
+    }
+
+    /// When `GOOGLE_CLIENT_ID` is configured, mock Google login is strictly
+    /// disabled: a payload with `mock_email`/`mock_name` (no credential)
+    /// returns 401 instead of falling back to a mock identity.
+    #[tokio::test]
+    async fn test_mock_google_login_rejected_when_client_id_set() {
+        let db = db::Database::open_in_memory().expect("in-memory db");
+        let mut config = AppConfig::for_test();
+        config.google_client_id = Some("real-client-id.apps.googleusercontent.com".to_string());
+        let state = AppState::new(db, config);
+        let router = build_router(state.clone());
+
+        // No credential at all -> 401, never a mock session.
+        let (status, body) = post_json(
+            &router,
+            "/api/auth/google",
+            json!({
+                "mock_email": "attacker@gmail.com",
+                "mock_name": "Not Real"
+            }),
+        )
+        .await;
+        assert_eq!(
+            status, 401,
+            "mock login must be rejected when google_client_id is set: {body}"
+        );
+
+        // Empty-string credential -> 401 as well.
+        let (status, body) = post_json(
+            &router,
+            "/api/auth/google",
+            json!({
+                "credential": "",
+                "mock_email": "attacker@gmail.com"
+            }),
+        )
+        .await;
+        assert_eq!(status, 401, "empty credential rejected: {body}");
+
+        // A non-empty but invalid credential fails verification (401), not a
+        // mock fallback. `verify_google_id_token` hits the network; the fake
+        // token is rejected there (aud mismatch / bad request).
+        let (status, body) = post_json(
+            &router,
+            "/api/auth/google",
+            json!({
+                "credential": "fake-id-token",
+                "mock_email": "attacker@gmail.com"
+            }),
+        )
+        .await;
+        assert_eq!(status, 401, "invalid credential rejected: {body}");
     }
 
     /// JSON-text helpers building raw `ClientMsg` wire payloads.

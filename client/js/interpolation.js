@@ -7,9 +7,10 @@
 const RENDER_DELAY_MS = 85; // ~2.5 server ticks of jitter buffer for remote entities
 const MAX_SNAPSHOTS = 12;
 // Entity kinds that block Sprout movement (must mirror `EntityKind::blocks_tiles`
-// for the client-side prediction, minus choppable Trees).
+// exactly, including Trees).
 const BLOCKING_KINDS = new Set([
   "Rock",
+  "Tree",
   "PoliceStation",
   "SwatBarracks",
   "EcoRangerOutpost",
@@ -19,9 +20,9 @@ const BLOCKING_KINDS = new Set([
   "EcoTurret",
   "SeedMortar",
 ]);
-const PREDICT_RADIUS = 20; // local prediction collision radius
-const PREDICT_MIN = 20;    // world clamp low (matches spec task)
-const PREDICT_MAX = 12780; // world clamp high
+const PREDICT_RADIUS = 28.8; // local prediction collision radius (SPROUT_RADIUS = TILE_SIZE * 0.45)
+const PREDICT_MIN = 28.8;    // world clamp low (SPROUT_RADIUS)
+const PREDICT_MAX = 12771.2; // world clamp high (WORLD_SIZE 12800 - SPROUT_RADIUS)
 const BLOCKER_RADIUS = 32; // TILE_SIZE / 2 default body radius
 
 export class SnapshotBuffer {

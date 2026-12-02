@@ -373,9 +373,9 @@ pub enum TreeStage {
 
 impl TreeStage {
     /// Seconds a newly planted Sapling spends in the Sapling stage
-    /// (6.0s legacy; 2.0s snappy floor with GROVE pip 1, `DESIGN.md` §3.2).
+    /// (6.0s legacy; 3.5s with GROVE pip 1, `DESIGN.md` §3.2).
     pub const SAPLING_GROWTH_SECS: f32 = 6.0;
-    pub const GROVE_PIP1_GROWTH_SECS: f32 = 2.0;
+    pub const GROVE_PIP1_GROWTH_SECS: f32 = 3.5;
     /// Age (seconds since planting) at which a tree reaches Mature stage.
     pub const MATURE_AGE_SECS: f32 = 14.0;
 
@@ -568,21 +568,11 @@ pub struct InputCmd {
 // Snapshot DTOs — SPEC.md §3.3
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnlockedPipsDto {
     pub grove: u8,
     pub law: u8,
     pub tech: u8,
-}
-
-impl Default for UnlockedPipsDto {
-    fn default() -> Self {
-        UnlockedPipsDto {
-            grove: 0,
-            law: 0,
-            tech: 0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -635,6 +625,12 @@ pub struct SelfHudState {
     /// Firebird Frenzy buff seconds remaining (LORE.md §3.2; 0 = inactive).
     #[serde(default)]
     pub firebird_secs_remaining: f32,
+    /// Rooted (Vine Wall / Titan Stomp) status flag for HUD tinting.
+    #[serde(default)]
+    pub rooted: bool,
+    /// Slowed (Poison Wall / seed slow) status flag for HUD tinting.
+    #[serde(default)]
+    pub slowed: bool,
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -688,6 +684,15 @@ pub struct EntitySnapshotDto {
     /// Firebird Frenzy active flag on Sprouts (LORE.md §3.2).
     #[serde(default)]
     pub firebird_active: bool,
+    /// Dash i-frames active flag on Sprouts (Sproutling / Raider lineage).
+    #[serde(default)]
+    pub dashing: bool,
+    /// Apex Stalker camouflage active flag on Sprouts.
+    #[serde(default)]
+    pub invisible: bool,
+    /// Rooted (Vine Wall / Titan Stomp) status flag.
+    #[serde(default)]
+    pub rooted: bool,
 }
 
 /// One live projectile in a `Snapshot`.
@@ -839,6 +844,7 @@ pub enum ClientMsg {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ServerMsg {
     /// Initial handshake response with world dimensions & player entity assignment
     Welcome {
@@ -1333,6 +1339,8 @@ mod tests {
             }),
             supporter_badge: true,
             firebird_secs_remaining: 4.2,
+            rooted: false,
+            slowed: true,
         }
     }
 
@@ -1372,6 +1380,9 @@ mod tests {
             shield_hp: 220,
             blessed: false,
             firebird_active: true,
+            dashing: true,
+            invisible: false,
+            rooted: true,
         }
     }
 
@@ -1408,6 +1419,9 @@ mod tests {
                     shield_hp: 0,
                     blessed: false,
                     firebird_active: false,
+                    dashing: false,
+                    invisible: false,
+                    rooted: false,
                 },
                 EntitySnapshotDto {
                     id: 3,
@@ -1434,6 +1448,9 @@ mod tests {
                     shield_hp: 0,
                     blessed: true,
                     firebird_active: false,
+                    dashing: false,
+                    invisible: false,
+                    rooted: false,
                 },
             ],
             projectiles: vec![ProjectileDto {
