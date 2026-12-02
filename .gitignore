@@ -30,4 +30,6 @@ reference/
 *.db-wal
 *.db-shm
 .env
+.pi/playtest-last-report.json
+
 

@@ -52,13 +52,42 @@ Execute Phases 1 through 6 sequentially, running parallel `ilmucode/ilmu-glm-5.3
   - Implement 60 FPS snapshot interpolation, local movement prediction, pooled particle effects, floating combat/harvest text, screen shake, cosmetic skin rendering, and the hybrid WebAudio engine (`footstep.mp3` + procedural synth SFX & ambient music).
   - Gate 4: Validate all JS files with `node --check`.
 
-- **Phase 5 (Live End-to-End Server & Automated Playtest Verification):**
-  - Launch the compiled server binary in the background, run an automated end-to-end verification script / headless browser check verifying HTTP 200 on all static assets, Google Mock Login, Sandbox Store purchase + equip persistence, and a multi-second live WebSocket bot-arena gameplay session.
+- **Phase 5 (Live End-to-End Ephemeral Server & Visual/Feel Playtest Gate):**
+  - Never rely on an external server on port `3000`.
+  - Call the **`playtest_verify`** tool (provided by `.pi/extensions/playtest-gate.ts` / `scripts/playtest-harness.mjs`), which automatically compiles `green-tech-server`, spawns an isolated server on an ephemeral port with a clean `/tmp` SQLite DB, drives headless Chromium (`1280×720`) through a full gameplay session, measures 60 FPS movement feel, HUD bounding-box overlaps, interaction responsiveness, and simulation invariants, and returns live PNG screenshots.
+  - Gate 5: Inspect the attached screenshots and fix every item in `issues` and `hudOverlaps` until `playtest_verify` returns `"ok": true`.
 
 - **Phase 6 (Final Polish & Release Audit):**
   - Run `cargo test --workspace --release` and `cargo clippy --workspace` (or `cargo check --workspace` with zero warnings).
+  - Run `playtest_verify` one final time to confirm `"ok": true` (required by `.pi/extensions/playtest-gate.ts` before `git commit` is permitted).
   - Run Milestone Audit #3 on `tokenharbor/deepseek-v4.1-flash` (`bifrost` or `omniroute`) to confirm 100% completion against `SPEC.md` and `DESIGN.md`.
-  - Present a final summary of the completed game and how to launch it.
+  - Commit and present a final summary of the completed game and how to launch it.
+```
+
+---
+
+## Copy-Paste Reprompt to Break Out of the Loop & Fix Gameplay/UI Now
+
+First run `/reload` in your Pi session so `.pi/extensions/playtest-gate.ts` loads (registering the `playtest_verify` tool and `/playtest` command), then paste this prompt into the main agent:
+
+```text
+Read the updated `AGENTS.md` (especially §5 Anti-Loop & Game-Feel Invariants).
+
+You now have the `playtest_verify` tool (backed by `.pi/extensions/playtest-gate.ts` and `scripts/playtest-harness.mjs`). It automatically compiles `green-tech-server`, spawns its own isolated ephemeral server on a free port with a clean SQLite DB (do NOT rely on port 3000), runs headless Chromium at 1280x720, measures quantitative game-feel & HUD layout overlap metrics, and attaches 3 live PNG screenshots directly to the tool output. Note that `.pi/extensions/playtest-gate.ts` will block `git commit` until `playtest_verify` passes with `"ok": true`.
+
+Execute the following workflow now:
+1. Call `playtest_verify` first and inspect both the attached screenshots (`01-spawn-hud.png`, `02-gameplay-action.png`, `03-modal-store.png`) and the `issues` / `hudOverlaps` telemetry.
+2. Dispatch parallel `bifrost/ilmucode/ilmu-glm-5.3` worker subagents (strictly partitioned by directory: Worker A on `crates/sim` + `crates/server`, Worker B on `client/`) to fix every reported issue:
+   - **Worker A (`crates/sim` & `crates/server`):**
+     a. In `crates/sim/src/step.rs` (`kill_lumberjack` and climate removals), call `self.director.observe_count(kind, -1)` when Lumberjacks die so `WaveDirector` wave and boss spawns never starve.
+     b. In `crates/sim/src/step.rs`, stop clearing `lpath.clear(); *path_index = 0;` on every tick immediately after computing A* paths so Lumberjacks and bots actually follow cached paths around obstacles; also wire enemy-Sprout targeting for Police Officers and Eco-Turrets.
+     c. In `crates/sim/src/lib.rs` (`add_human_player`) and `crates/sim/src/config.rs`, remove the unsolicited free `TreeStage::GoldenEcoShrine` ("SANCTUARY CORE") spawned at t=0 and restore `MIN_REGULAR_LUMBERJACKS` to `<= 16` per `DESIGN.md` so players build their own base instead of being handed an endgame shrine and swarmed by 30+ floor lumberjacks + 20s raids.
+     d. In `crates/server/src/ws.rs`, edge-trigger `EvolutionAvailable` so it is sent once per level gate instead of spamming at 30 Hz every tick.
+   - **Worker B (`client/`):**
+     a. Fix `WALK_SPEED` in `client/js/main.js` from `210` to `180` (matching `crates/sim/src/config.rs`) so walking prediction does not drift/rubber-band against server snapshots.
+     b. Fix all `1280x720` HUD bounding-box collisions in `client/style.css` / `client/js/hud.js`: eliminate the overlap between `#side-box-container` and `#leaderboard-panel` on the right edge, eliminate the overlap between `.health-bars` and `#inventory-container` at the bottom, and ensure `#controls-guide` never collides with `.bars` at the top.
+     c. In `client/js/hud.js`, make `showEvolutionPrompt` idempotent per level gate so it never wipes `cards.innerHTML` at 30 Hz.
+3. After both workers finish, run `cargo test --workspace` and call `playtest_verify` again. Inspect the new screenshots and verify `"ok": true` with `issues: []` and `hudOverlaps: []` before committing.
 ```
 
 ---

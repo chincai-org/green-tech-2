@@ -118,17 +118,41 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
     - Uses original `assets/audio/footstep.mp3` for movement + procedural WebAudio API synthesis for tree chopping, planting, police laser shots, upgrade chimes, bounty alerts, acid rain thunder, and ambient eco-synth background music.
 - **Hard Gate 4:** All JS modules pass `node --check`, all assets exist and resolve with HTTP 200 from the running Rust server.
 
-### Phase 5: End-to-End Live Server & Headless Browser Verification
+### Phase 5: End-to-End Live Server & Headless Browser Verification (`playtest_verify`)
 - **Deliverables:**
-  - Start `cargo run --release -p green-tech-server` in the background on a free port.
-  - Verify via automated headless browser / Playwright / WebSocket client script that:
-    - `index.html`, CSS, JS modules, and all PNG/MP3 assets load with zero HTTP 404s and zero JS console/page errors.
-    - One-click Google Sign-In flow authenticates and updates the UI badge.
-    - In-Game Shop opens, completes a Sandbox transaction (`4242 4242 4242 4242`), unlocks a cosmetic skin & Supporter Pass, equips the skin, and persists across page reloads.
-    - Player joins the live 24-entity PvPvE arena, moves, chops trees, plants saplings, buys a side-box pip, spawns a Police Station, and receives live 30 TPS updates alongside 23 active AI Sprout bots and Lumberjacks.
+  - Never rely on an operator-started server on port `3000` (which may run a stale binary or dirty DB).
+  - Run the **`playtest_verify`** tool (powered by `.pi/extensions/playtest-gate.ts` and `scripts/playtest-harness.mjs`), which automatically:
+    1. Compiles the latest `green-tech-server` binary.
+    2. Spawns an isolated ephemeral server on a free TCP port with a fresh temporary SQLite DB in `/tmp`.
+    3. Drives headless Chromium (`1280×720`) through a live session (spawn, 60 FPS walk/stop rubber-band telemetry, hotbar slot selection & sapling placement, tree chopping, side-box tech pip purchase, store modal open, and HUD bounding-box collision audit).
+    4. Attaches live PNG screenshots (`01-spawn-hud.png`, `02-gameplay-action.png`, `03-modal-store.png`) directly into the tool result and tears down the ephemeral server.
+- **Hard Gate 5:** `playtest_verify` returns `"ok": true` with `issues: []` and `hudOverlaps: []`, and visual inspection of the attached screenshots confirms clean layout and smooth gameplay feel.
 
 ### Phase 6: Gameplay Polish, Balance Tuning & Final Council Sign-Off
 - **Deliverables:**
   - Run `cargo test --workspace --release` and confirm 100% green tests and zero compiler warnings.
+  - Run `playtest_verify` one final time after all edits (required by `.pi/extensions/playtest-gate.ts` before `git commit` is allowed).
   - Run **Milestone Audit #3 (`tokenharbor/deepseek-v4.1-flash` via `bifrost` or `omniroute`)** to verify every requirement in `SPEC.md` and `DESIGN.md` is met with zero placeholders or `TODO`s.
   - Commit clean, production-ready code to git.
+
+---
+
+## 5. Anti-Loop & Game-Feel Invariants (Enforced by `.pi/extensions/playtest-gate.ts`)
+
+To prevent blind code-only patching loops, the project-local extension `.pi/extensions/playtest-gate.ts` enforces the following invariants and **blocks `git commit`** until `playtest_verify` passes all of them:
+
+1. **Self-Managed Ephemeral Server Only:**
+   - Never assume port `3000` has your latest Rust changes. Always test via `playtest_verify` (or `node scripts/playtest-harness.mjs`), which builds and runs an isolated server instance per run.
+2. **Zero Client/Server Speed Drift (`[NETCODE_BUG]` / `[FEEL_FAIL]`):**
+   - `WALK_SPEED` (`180.0`) and `SPRINT_SPEED` (`320.0`) in `client/js/main.js` must exactly match `crates/sim/src/config.rs`, and `client/js/interpolation.js` must not drag `localPos` backward (`postStopSlidebackPx <= 6.0px`).
+3. **Zero HUD Bounding-Box Overlaps at `1280×720` (`[HUD_OVERLAP]`):**
+   - `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, and `#account-badge` must have **zero bounding-box collisions** at `1280×720`.
+   - Never stack `#side-box-container` on top of `#leaderboard-panel`, and ensure `.health-bars` does not collide with `#inventory-container`.
+4. **Simulation & AI Loop Integrity (`[SIM_BUG]`):**
+   - `WaveDirector::observe_count(kind, -1)` must be called whenever a Lumberjack dies (`kill_lumberjack` and climate removals) so wave/boss spawns never starve.
+   - Computed A* paths in `crates/sim/src/step.rs` must be cached and traversed across ticks—never call `lpath.clear(); *path_index = 0;` immediately after computing a path on every tick.
+5. **Progression & Pacing Integrity (`[BALANCE_BUG]`):**
+   - Never spawn a free endgame `TreeStage::GoldenEcoShrine` ("SANCTUARY CORE") on human join in `add_human_player`, and keep `MIN_REGULAR_LUMBERJACKS <= 16` as specified in `DESIGN.md` instead of stacking multiple overlapping raid hacks.
+6. **No Spec Tampering:**
+   - Editing `DESIGN.md` or `SPEC.md` is blocked by the extension. Fix the code to satisfy the design, not the reverse.
+
