@@ -31,6 +31,13 @@ const BRANCH_TIPS = {
   Tech: "⚡ TECH (Energy, Walls & Heavy Ordnance)\nPip 1 (40⚗): Overcharged Grid — solar capacitors +6⚡/s and +15% speed aura within 6 tiles\nPip 2 (80⚗): Poison Thorn Walls — Slot 4 walls 700 HP, stackable 8 dmg/s bio-poison\nPip 3 (140⚗): Seed Mortar Artillery — Slot 5 becomes long-range mortars (16-tile range, 45 AoE dmg, spawns Saplings)" };
 const el = (id) => document.getElementById(id);
 
+// P1 XSS fix: escape untrusted strings (display names, kill-feed) before innerHTML.
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 // 14..=30 C -> hue 210 (blue) .. 8 (red).
 function tempToColor(tempC) { const t = Math.max(0, Math.min(1, (tempC - 14) / 16)); return `hsl(${(210 - t * 202).toFixed(0)}, 80%, 45%)`; }
 
@@ -40,6 +47,7 @@ export class HudController {
     this.onBuyTechPip = onBuyTechPip; this.onSelectEvolution = onSelectEvolution;
     this.onPlaceBounty = onPlaceBounty;
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
+    this._catastropheBanner = false;
     this._shownEvoLevel = null;
     this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
@@ -125,7 +133,8 @@ export class HudController {
     }
     const tempC = climateState?.temperature ?? 22, eventName = climateState?.active_event ?? "Cool";
     const tempEl = el("temp");
-    tempEl.dataset.number = `${tempC.toFixed(1)}°C`; tempEl.dataset.label = CLIMATE_LABEL[eventName] ?? eventName;
+    tempEl.dataset.number = `${tempC.toFixed(1)}°C`;
+    tempEl.dataset.label = this._updateCatastropheBanner(climateState) ?? (CLIMATE_LABEL[eventName] ?? eventName);
     tempEl.style.setProperty("--temp-color", tempToColor(tempC));
     tempEl.style.setProperty("--width", (((tempC - 14) / 16) * 100).toFixed(1));
 
@@ -149,6 +158,24 @@ export class HudController {
     this._updateClassShowcase(selfState);
     this._updateBossBanner(entities);
     this.setSelectedSlot(selectedSlot === undefined ? this.selectedSlot : selectedSlot);
+  }
+
+  /** Keep a persistent firestorm countdown banner while the Catastrophe runs.
+   *  Returns the countdown label for the #temp bar, or null when inactive. */
+  _updateCatastropheBanner(climateState) {
+    const banner = el("climate-banner");
+    if (!banner) return null;
+    const timer = climateState?.active_event === "ClimateCatastrophe" ? climateState.catastrophe_timer : null;
+    if (timer != null && timer > 0) {
+      const msg = `🔥 FIRESTORM IN ${Math.ceil(timer)}s — COOL BELOW 28°C!`;
+      if (banner.textContent !== msg) banner.textContent = msg;
+      banner.classList.remove("hidden");
+      clearTimeout(this._climateBannerTimer); // persistent: overrides the 5s auto-hide
+      this._catastropheBanner = true;
+      return msg;
+    }
+    if (this._catastropheBanner) { this._catastropheBanner = false; banner.classList.add("hidden"); }
+    return null;
   }
 
   _updateDeathBanner(selfState) {
@@ -238,7 +265,7 @@ export class HudController {
     for (const entry of top) {
       const li = document.createElement("li");
       if (entry.player_id === selfPlayerId) li.classList.add("self");
-      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${entry.supporter_badge ? "👑 " : ""}${entry.display_name}</span><span>${entry.eco_score}</span>`;
+      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${entry.supporter_badge ? "👑 " : ""}${escapeHtml(entry.display_name)}</span><span>${entry.eco_score}</span>`;
       if (this.onPlaceBounty && entry.player_id !== selfPlayerId) {
         const btn = document.createElement("button");
         btn.className = "btn-bounty"; btn.textContent = "+💰";
@@ -319,7 +346,7 @@ export class HudController {
     const feed = el("kill-feed");
     const line = document.createElement("div");
     line.className = "feed-line";
-    line.innerHTML = `<b>${ev.killer ?? "?"}</b> eliminated ${ev.victim ?? "?"} ${ev.cause ? `(${ev.cause})` : ""}`;
+    line.innerHTML = `<b>${escapeHtml(ev.killer ?? "?")}</b> eliminated ${escapeHtml(ev.victim ?? "?")} ${ev.cause ? `(${escapeHtml(ev.cause)})` : ""}`;
     feed.appendChild(line);
     while (feed.children.length > 6) feed.removeChild(feed.firstChild);
     setTimeout(() => line.remove(), 6000); }

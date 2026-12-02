@@ -29,6 +29,40 @@ const GUEST_START_CREDITS: u32 = 150;
 /// Snapshot viewport fallback (world units) for Viewport-less clients.
 const DEFAULT_VIEWPORT: (f32, f32) = (1920.0, 1080.0);
 
+/// Maximum accepted `display_name` length (chars) on Join.
+const DISPLAY_NAME_MAX_CHARS: usize = 24;
+
+/// Hard clamp bounds for client-reported viewport dimensions (world units),
+/// preventing full-map snapshot amplification from malicious clients.
+const VIEWPORT_CLAMP: ((f32, f32), (f32, f32)) = ((200.0, 2560.0), (200.0, 1440.0));
+
+/// Sanitizes a client-supplied `display_name`: trims whitespace, strips
+/// HTML/XML-significant characters, caps the length, and falls back to
+/// `"Sprout"` when nothing usable remains.
+fn sanitize_display_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | '&' | '"' | '\''))
+        .take(DISPLAY_NAME_MAX_CHARS)
+        .collect();
+    if cleaned.is_empty() {
+        "Sprout".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Clamps a client-reported viewport into the accepted bounds.
+fn clamp_viewport(width: f32, height: f32) -> (f32, f32) {
+    let (w_min, w_max) = VIEWPORT_CLAMP.0;
+    let (h_min, h_max) = VIEWPORT_CLAMP.1;
+    (
+        width.clamp(w_min, w_max),
+        height.clamp(h_min, h_max),
+    )
+}
+
 pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(state, socket))
 }
@@ -83,7 +117,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
 
                 // Authenticated joins carry DB-loaded stats; guests use defaults.
                 if let ClientMsg::Join {
-                    display_name,
+                    display_name: raw_display_name,
                     session_token,
                 } = client_msg
                 {
@@ -113,6 +147,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                         ),
                     };
 
+                    let display_name = sanitize_display_name(&raw_display_name);
                     let (player_id, entity_id) = {
                         let mut world = lock_world(&state);
                         world.add_human_player(display_name, credits, pips, cosmetics, supporter)
@@ -198,6 +233,20 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                             world.apply_client_msg(player_id, client_msg);
                         }
                         persist_if_changed(&state, player_id, before);
+                    }
+                    // Client-supplied viewport dimensions are clamped server-side
+                    // so a malicious client cannot request full-map snapshots.
+                    ClientMsg::Viewport { width, height } => {
+                        let (w, h) = clamp_viewport(width, height);
+                        if let Ok(mut world) = state.world.lock() {
+                            world.apply_client_msg(
+                                player_id,
+                                ClientMsg::Viewport {
+                                    width: w,
+                                    height: h,
+                                },
+                            );
+                        }
                     }
                     // All other variants are forwarded verbatim to the world.
                     other => {

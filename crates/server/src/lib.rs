@@ -342,8 +342,11 @@ mod tests {
 
         let (mut ws, _resp) = connect_async(format!("ws://{addr}/ws")).await.unwrap();
 
-        // Join the arena (guest, no session token).
-        let join = ClientMsgJson::join("Test Sprout", None);
+        // Join the arena (guest, no session token) with a hostile display
+        // name: HTML-injection characters must be stripped and the length
+        // must be capped at 24 chars (falling back to "Sprout" when empty).
+        const MALICIOUS_NAME: &str = "  <script>alert('x&y')\"'</script>AAAAABBBBBCCCCCDDDDDEEEEE  ";
+        let join = ClientMsgJson::join(MALICIOUS_NAME, None);
         ws.send(Message::Text(join.clone().into())).await.unwrap();
 
         // Expect the Welcome handshake frame.
@@ -362,6 +365,53 @@ mod tests {
                 *player_id
             }
             other => panic!("expected Welcome, got {other:?}"),
+        };
+
+        // The world-stored display name must be the sanitized form: HTML
+        // chars stripped, trimmed, and capped at 24 chars (with no fallback
+        // since content remains after sanitization).
+        let sanitized_name = {
+            let world = state.world.lock().unwrap();
+            world
+                .players()
+                .get(&first_player_id)
+                .map(|p| p.display_name.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            sanitized_name,
+            "scriptalert(xy)/scriptAA",
+            "display_name must be HTML-stripped, trimmed, and capped at 24 chars"
+        );
+        assert!(
+            sanitized_name.chars().count() <= 24,
+            "sanitized display_name must not exceed 24 chars"
+        );
+
+        // An empty (whitespace-only) name must fall back to "Sprout".
+        // (Run after the duplicate-Join assertions so the human-player count
+        // stays at 1 when it is checked.)
+        let fallback_probe = async {
+            let (mut ws2, _resp) =
+                connect_async(format!("ws://{addr}/ws")).await.unwrap();
+            ws2.send(Message::Text(ClientMsgJson::join("   ", None).into()))
+                .await
+                .unwrap();
+            let welcome2 = read_server_msg(&mut ws2).await;
+            let second_player_id = match welcome2 {
+                ServerMsg::Welcome { player_id, .. } => player_id,
+                other => panic!("expected Welcome, got {other:?}"),
+            };
+            let fallback_name = {
+                let world = state.world.lock().unwrap();
+                world
+                    .players()
+                    .get(&second_player_id)
+                    .map(|p| p.display_name.clone())
+                    .unwrap_or_default()
+            };
+            let _ = ws2.close(None).await;
+            fallback_name
         };
 
         // A duplicate Join on the SAME socket must be ignored: it must not
@@ -395,6 +445,10 @@ mod tests {
             senders_address_first,
             "duplicate Join must not leak a sender for a second player"
         );
+
+        // Now verify the whitespace-only fallback name via the deferred probe.
+        let fallback_name = fallback_probe.await;
+        assert_eq!(fallback_name, "Sprout", "empty name falls back to Sprout");
 
         // Movement input.
         ws.send(Message::Text(

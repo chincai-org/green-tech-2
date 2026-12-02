@@ -10,6 +10,10 @@ const PARTICLE_STYLES = {
   pollen: { color: "#f5e050", gravity: -20, life: 2.0, size: 2.5 },
   spark: { color: "#ffd700", gravity: 120, life: 0.9, size: 2 },
   smoke: { color: "#555555", gravity: -30, life: 1.4, size: 6 },
+  // Firestorm embers: rise against gravity with a hard brightness flicker.
+  ember: { color: "#ff5a1f", gravity: -70, life: 1.3, size: 3.5, flicker: true },
+  // Acid rain drops: drawn as diagonal streaks along their velocity.
+  rain: { color: "#a0ff2e", gravity: 300, life: 0.8, size: 2, streak: true },
 };
 
 export class ParticleSystem {
@@ -52,6 +56,20 @@ export class ParticleSystem {
     }
   }
 
+  /** Diagonal rain streaks falling top-left -> bottom-right (screen-space direction). */
+  addRain(x, y, count = 1) {
+    const style = PARTICLE_STYLES.rain;
+    for (let i = 0; i < count; i++) {
+      const p = this._acquire();
+      p.active = true; p.x = x; p.y = y;
+      p.vx = 90 * (0.8 + Math.random() * 0.4);
+      p.vy = 300 * (0.8 + Math.random() * 0.4);
+      p.maxLife = style.life * (0.8 + Math.random() * 0.4);
+      p.life = p.maxLife;
+      p.style = { ...style, size: style.size * (0.7 + Math.random() * 0.6) };
+    }
+  }
+
   addFloatingText(x, y, text, color = "#ffffff") {
     this.texts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
     if (this.texts.length > 48) this.texts.shift();
@@ -74,6 +92,8 @@ export class ParticleSystem {
       p.y += p.vy * dt;
       if (p.style) p.vy += p.style.gravity * dt;
       p.vx *= 1 - 2.0 * dt;
+      // Rising embers wander laterally so the firestorm flickers naturally.
+      if (p.style?.flicker) p.vx += Math.sin(p.life * 18 + p.y * 0.05) * 6 * dt;
     }
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
@@ -99,10 +119,22 @@ export class ParticleSystem {
     for (const p of this.pool) {
       if (!p.active || !p.style) continue;
       const alpha = Math.max(0, p.life / p.maxLife);
-      ctx.globalAlpha = alpha;
+      if (p.style.flicker) { // ember brightness flicker
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha * (0.55 + 0.45 * Math.sin(p.life * 30 + p.x * 0.1))));
+        ctx.shadowColor = p.style.color; ctx.shadowBlur = 6;
+      } else ctx.globalAlpha = alpha;
       ctx.fillStyle = p.style.color;
-      const s = p.style.size * (0.5 + 0.5 * alpha);
-      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+      if (p.style.streak) { // rain: line segment along the velocity vector
+        const len = 10;
+        const sp = Math.max(1, Math.hypot(p.vx, p.vy));
+        const nx = p.vx / sp, ny = p.vy / sp;
+        ctx.strokeStyle = p.style.color; ctx.lineWidth = p.style.size;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - nx * len, p.y - ny * len); ctx.stroke();
+      } else {
+        const s = p.style.size * (0.5 + 0.5 * alpha);
+        ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+      }
+      ctx.shadowBlur = 0;
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = "center";

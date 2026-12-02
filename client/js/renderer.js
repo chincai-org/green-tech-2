@@ -59,8 +59,23 @@ export class Renderer {
     if (particles) { ctx.save(); ctx.translate(-this.camera.x + this.w / 2 + shake.x, -this.camera.y + this.h / 2 + shake.y); particles.draw(ctx); ctx.restore(); }
     const tint = state.climate && CLIMATE_TINTS[state.climate.active_event];
     if (tint) { ctx.fillStyle = tint; ctx.fillRect(0, 0, this.w, this.h); }
+    if (state.climate?.active_event === "ClimateCatastrophe") this._catastropheVignette(ctx, now);
     this._offscreenBossArrows(ctx, state, this.camera.x + shake.x, this.camera.y + shake.y, this.w, this.h);
     this._compass(ctx, state); }
+  _catastropheVignette(ctx, now) { // animated crimson pulse around the screen edges
+    const pulse = Math.sin(now * 0.006);
+    const alpha = 0.18 + 0.14 * (0.5 + 0.5 * pulse); // 0.18..0.32 breathing edge glow
+    const w = this.w, h = this.h, maxR = Math.hypot(w, h) / 2;
+    const grad = ctx.createRadialGradient(w / 2, h / 2, maxR * 0.62, w / 2, h / 2, maxR);
+    grad.addColorStop(0, "rgba(180,20,10,0)");
+    grad.addColorStop(1, `rgba(200,30,15,${alpha.toFixed(3)})`);
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = `rgba(255,60,30,${(0.25 + 0.3 * Math.abs(pulse)).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore(); }
   _pruneTrackedIds(entities) { // keep only IDs present in this snapshot: never wipe live hit flashes
     const seen = new Set(entities.map((e) => e.id));
     for (const id of this.lastHpById.keys()) if (!seen.has(id)) this.lastHpById.delete(id);

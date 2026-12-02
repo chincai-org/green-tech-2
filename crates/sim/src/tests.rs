@@ -1556,4 +1556,121 @@ fn test_bot_retreats_when_low_hp() {
     assert!(move_x < -0.1, "low-HP Raider should flee left (move_x={move_x})");
 }
 
+/// P0 regression: a single large XP grant that jumps several levels must
+/// still raise the earliest evolution gate matching the current class tier
+/// (Sproutling at level 4 + 1500 XP -> level 5 gate, not skipped to 10/15).
+#[test]
+fn test_multi_level_xp_jump_triggers_evolution_gate() {
+    use green_tech_protocol::{EVOLUTION_LEVELS, ServerMsg, SproutClass};
+
+    let mut w = World::new(0x67A5);
+    let (pid, _) = w.add_human_player(
+        "Jumper".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Level 4, one level below the first evolution gate.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = green_tech_protocol::xp_for_level(4).unwrap();
+        p.level = 4;
+        assert_eq!(p.sprout_class, SproutClass::Sproutling);
+    }
+    // One grant big enough to cross levels 5..~8 in a single call.
+    w.grant_xp_to(pid, 1500);
+    let p = w.player(pid).unwrap();
+    assert!(p.level >= 5, "1500 XP from level 4 must reach at least 5, got {}", p.level);
+    assert_eq!(
+        p.pending_evolution,
+        Some(EVOLUTION_LEVELS[0]),
+        "multi-level jump must raise the level-5 gate for a tier-0 Sproutling, got {:?}",
+        p.pending_evolution
+    );
+    assert!(w.check_evolution_prompt(pid).is_some());
+    // The prompt must offer tier-1 classes (the tier directly above).
+    match w.check_evolution_prompt(pid) {
+        Some(ServerMsg::EvolutionAvailable { options, .. }) => {
+            assert!(options.iter().all(|c| c.tier() == 1));
+        }
+        _ => panic!("expected evolution prompt"),
+    }
+}
+
+/// Removing a human player must delete their `Structure` and `PoliceOfficer`
+/// entities and revert owned `Tree`s to wild (`owner = None`), so a departed
+/// player leaves no immortal turrets or orphan credit-paying trees.
+#[test]
+fn test_remove_human_cleans_up_structures_and_unowns_trees() {
+    use crate::EntityBody;
+    use green_tech_protocol::{EntityKind, HotbarSlot, TreeStage};
+
+    let mut w = World::new(0x67B6);
+    let (pid, eid) = w.add_human_player(
+        "Leaver".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 300;
+        p.biomass = 200;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+
+    // One owned sapling (Tree).
+    let (sxp, syp) = w.find_free_tile_near(tx, ty, 3).expect("sapling tile");
+    let tree_id = w.spawn_sapling(Some(pid), sxp, syp).expect("sapling");
+
+    // One owned structure (turret).
+    let (sxs, sys) = w.find_free_tile_near(tx, ty, 3).expect("turret tile");
+    let turret_id = w
+        .spawn_structure(pid, HotbarSlot::Slot5Turret, sxs, sys)
+        .expect("turret");
+
+    // One owned police station + step 3+ seconds so it spawns an officer.
+    let (sxq, syq) = w.find_free_tile_near(tx, ty, 3).expect("station tile");
+    let station_id = w
+        .spawn_structure(pid, HotbarSlot::Slot2PoliceStation, sxq, syq)
+        .expect("station");
+    for _ in 0..(crate::config::POLICE_SPAWN_INTERVAL_SECS as u64 * 30 + 30) {
+        w.step(&[]);
+    }
+    assert!(
+        w.entities_iter().any(|e| matches!(&e.body, EntityBody::PoliceOfficer { owner, .. } if *owner == pid)),
+        "police station should have spawned an officer before removal"
+    );
+    assert_eq!(w.entity(turret_id).map(|e| e.kind), Some(EntityKind::EcoTurret));
+    assert_eq!(w.entity(tree_id).map(|e| e.kind), Some(EntityKind::Tree));
+
+    w.remove_human_player(pid);
+
+    assert!(
+        !w.entities_iter().any(|e| matches!(&e.body, EntityBody::Structure { owner, .. } if *owner == pid)),
+        "structures owned by the removed player must be deleted"
+    );
+    assert!(w.entity(turret_id).is_none(), "turret entity must be removed");
+    assert!(w.entity(station_id).is_none(), "police station entity must be removed");
+    assert!(
+        !w.entities_iter().any(|e| matches!(&e.body, EntityBody::PoliceOfficer { owner, .. } if *owner == pid)),
+        "officers owned by the removed player must be deleted"
+    );
+    assert!(
+        w.entities_iter().all(|e| e.body.owner() != Some(pid)),
+        "no entity may remain owned by the removed player"
+    );
+    let tree = w.entity(tree_id).expect("tree must survive as a wild tree");
+    match &tree.body {
+        EntityBody::Tree { owner, stage, .. } => {
+            assert_eq!(*owner, None, "tree ownership must revert to wild");
+            assert_eq!(*stage, TreeStage::Sapling);
+        }
+        _ => panic!("expected tree"),
+    }
+}
+
 

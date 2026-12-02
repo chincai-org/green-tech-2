@@ -1143,9 +1143,26 @@ impl World {
             self.pending_events
                 .push(GameEventDto::SoundCue { cue: "upgrade".into() });
         }
-        if EVOLUTION_LEVELS.contains(&level) {
+        // P0 multi-level jump: a single large XP grant can cross several
+        // levels, so the gate must be raised from the crossed set — the
+        // earliest unpicked gate matching the current class tier (tier 0 ->
+        // level 5, tier 1 -> 10, tier 2 -> 15). Bots pick instantly, which
+        // advances their tier inside the loop so a later gate crossed by the
+        // same grant still opens.
+        for &lvl in &levels {
+            if !EVOLUTION_LEVELS.contains(&lvl) {
+                continue;
+            }
+            let gate = self
+                .players
+                .get(&player_id)
+                .filter(|p| p.pending_evolution.is_none())
+                .and_then(|p| EVOLUTION_LEVELS.get(p.sprout_class.tier() as usize).copied());
+            if gate != Some(lvl) {
+                continue;
+            }
             if let Some(p) = self.players.get_mut(&player_id) {
-                p.pending_evolution = Some(level);
+                p.pending_evolution = Some(lvl);
             }
             self.pending_evolutions.push(player_id);
             // Bots choose instantly, humans get the prompt.
@@ -1154,7 +1171,7 @@ impl World {
                     .players
                     .get(&player_id)
                     .and_then(|p| p.personality)
-                    .and_then(|pers| ai_bots::choose_evolution(pers, level));
+                    .and_then(|pers| ai_bots::choose_evolution(pers, lvl));
                 if let Some(target) = target {
                     if let Some(p) = self.players.get_mut(&player_id) {
                         p.pending_evolution = None;
@@ -3212,7 +3229,13 @@ impl World {
         let (slowed, rooted) = p
             .entity_id
             .and_then(|eid| self.entity(eid))
-            .map(|e| (e.statuses.slowed > 0.0, e.statuses.rooted > 0.0))
+            .map(|e| {
+                (
+                    e.statuses.slowed > 0.0,
+                    // Stunned players must also stop client-side prediction.
+                    e.statuses.rooted > 0.0 || e.statuses.stunned > 0.0,
+                )
+            })
             .unwrap_or((false, false));
 
         Some(ServerMsg::Snapshot {

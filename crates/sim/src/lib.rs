@@ -781,6 +781,37 @@ impl World {
 
     // -- Server-facing account bridge --------------------------------------
 
+    /// Removes a player's owned entities: `Structure` and `PoliceOfficer`
+    /// entities are deleted, `Tree` ownership reverts to wild (`None`) so
+    /// departed players leave no orphan-turret or credit-paying trees behind.
+    fn cleanup_player_entities(&mut self, player_id: PlayerId) {
+        let doomed: Vec<EntityId> = self
+            .entities_iter()
+            .filter(|e| {
+                matches!(&e.body, EntityBody::Structure { owner, .. } if *owner == player_id)
+                    || matches!(&e.body, EntityBody::PoliceOfficer { owner, .. } if *owner == player_id)
+            })
+            .map(|e| e.id)
+            .collect();
+        for id in doomed {
+            self.remove_entity(id);
+        }
+        let trees: Vec<EntityId> = self
+            .entities_iter()
+            .filter(|e| {
+                matches!(&e.body, EntityBody::Tree { owner: Some(o), .. } if *o == player_id)
+            })
+            .map(|e| e.id)
+            .collect();
+        for id in trees {
+            if let Some(e) = self.entity_mut(id) {
+                if let EntityBody::Tree { owner, .. } = &mut e.body {
+                    *owner = None;
+                }
+            }
+        }
+    }
+
     /// Adds a human player, evicting one bot to keep the lobby at 24.
     pub fn add_human_player(
         &mut self,
@@ -794,6 +825,7 @@ impl World {
             if let Some(eid) = self.players.get(&bot_id).and_then(|p| p.entity_id) {
                 self.remove_entity(eid);
             }
+            self.cleanup_player_entities(bot_id);
             self.players.remove(&bot_id);
             self.bots.remove(&bot_id);
             self.respawn_timers.remove(&bot_id);
@@ -950,6 +982,7 @@ impl World {
         if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
             self.remove_entity(eid);
         }
+        self.cleanup_player_entities(player_id);
         self.players.remove(&player_id);
         self.respawn_timers.remove(&player_id);
         self.last_death_pos.remove(&player_id);

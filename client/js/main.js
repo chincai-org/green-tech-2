@@ -323,9 +323,27 @@ class Game {
     const ev = this.climate?.active_event;
     if (!ev) return;
     const at = (fx, fy) => this.renderer.screenToWorld(fx * innerWidth, fy * innerHeight);
-    if (ev === "AcidRain" && Math.random() < 0.5) { const p = at(Math.random(), 0); this.particles.addBurst(p.x, p.y, "acid", 1, null, 60); }
-    else if (ev === "GaiaBloom" && Math.random() < 0.08) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "pollen", 1, null, 20); }
+    if (ev === "AcidRain") {
+      // Diagonal rain streaks (top-left -> bottom-right) + ground splashes.
+      if (Math.random() < 0.7) { const p = at(-0.1 + Math.random() * 0.8, 0); this.particles.addRain(p.x, p.y, 1); }
+      if (Math.random() < 0.25) { const p = at(Math.random(), 1.02); this.particles.addBurst(p.x, p.y, "acid", 2, null, 40); }
+    }
+    else if (ev === "GaiaBloom") {
+      // Floating pink petals + drifting gold pollen.
+      if (Math.random() < 0.12) { const p = at(Math.random(), 0.05); this.particles.addBurst(p.x, p.y, "petal", 1, null, 30); }
+      if (Math.random() < 0.08) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "pollen", 1, null, 20); }
+    }
     else if (ev === "SmogHaze" && Math.random() < 0.05) { const p = at(Math.random(), Math.random()); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 10); }
+    else if (ev === "MegaLumberjackBoss") {
+      // Rising embers + smoke around the Iron Giant alert.
+      if (Math.random() < 0.3) { const p = at(Math.random(), 1.02); this.particles.addBurst(p.x, p.y, "ember", 1, null, 30); }
+      if (Math.random() < 0.08) { const p = at(Math.random(), 1.05); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 15); }
+    }
+    else if (ev === "ClimateCatastrophe") {
+      // Heavy ember storm + smoke: the whole screen burns.
+      if (Math.random() < 0.85) { const p = at(Math.random(), 1.02); this.particles.addBurst(p.x, p.y, "ember", 2, null, 60); }
+      if (Math.random() < 0.3) { const p = at(Math.random(), 1.05); this.particles.addBurst(p.x, p.y, "smoke", 1, null, 20); }
+    }
   }
 
 }
