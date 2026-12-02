@@ -176,6 +176,7 @@ mod tests {
                 hotbar_cooldowns: [0.0; 5],
                 brain: None,
                 aoe_stomp: false,
+                firebird_until: None,
             },
             angle: 0.0,
             last_hit_by: None,

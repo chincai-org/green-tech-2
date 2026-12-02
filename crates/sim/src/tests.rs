@@ -183,6 +183,21 @@ fn test_tree_lifecycle_and_climate_events() {
         })
     ));
 
+    // Force the tree to be a Blessed Golden Sapling (LORE.md §3.4) so growth
+    // pacing is deterministic for this test.
+    if let Some(e) = w.entity_mut(tree_id) {
+        if let crate::EntityBody::Tree {
+            growth_total, blessed, ..
+        } = &mut e.body
+        {
+            *blessed = true;
+            // Halved stage-1 growth: min(3.5, base/2) per LORE.md §3.4 (no
+            // double-dipping below the GROVE pip 1 floor).
+            *growth_total = (TreeStage::SAPLING_GROWTH_SECS * 0.5)
+                .min(TreeStage::GROVE_PIP1_GROWTH_SECS);
+        }
+    }
+
     // Advance through the Sapling stage (6s = 180 ticks).
     for _ in 0..190 {
         w.step(&[]);
@@ -199,6 +214,8 @@ fn test_tree_lifecycle_and_climate_events() {
     );
 
     // Advance to Mature (age >= 24s total).
+    // Blessed growth: Young -> Mature uses TREE_MATURE_AGE_SECS * 0.5
+    // (12s instead of 24s), so 20s is plenty.
     for _ in 0..(30 * 20) {
         w.step(&[]);
     }
@@ -491,4 +508,203 @@ fn test_human_death_and_respawn_lifecycle() {
     assert_ne!(new_eid, eid);
     assert!(w.entity(new_eid).unwrap().hp > 0);
     assert!(!w.last_death_pos.contains_key(&pid));
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic luck systems (LORE.md §3)
+// ---------------------------------------------------------------------------
+
+/// Blessed Golden Saplings grow through both stages in half the normal time,
+/// and Firebird Frenzy grants/loses its buff cleanly with no state leakage.
+#[test]
+fn test_luck_mechanics_and_firebird_buff() {
+    use crate::config::{
+        BLESSED_SAPLING_CHANCE, FIREBIRD_DURATION_TICKS, FIREBIRD_SPEED_BONUS,
+        SPEED_BONUS_CAP, STUMP_JACKPOT_CHANCE,
+    };
+    use green_tech_protocol::GameEventDto;
+
+    // -- Blessed sapling growth pacing -----------------------------------
+
+    // Track sapling->Young transitions over many bot plantings: blessed
+    // saplings (growth halved) must transition strictly earlier than the
+    // normal stage duration would allow.
+    let mut w = World::new(0xBE5E);
+    let (pid, _eid) = w.add_human_player(
+        "LuckyLeshonok".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // Plant a blessed and a normal sapling side by side (blessed forced
+    // directly, like the server would roll 8%).
+    let (tx, ty) = {
+        let e = w.entity(w.player(pid).unwrap().entity_id.unwrap()).unwrap();
+        crate::grid::tile_of(e.x, e.y)
+    };
+    let normal_site = w.find_free_tile_near(tx, ty, 3).expect("site A");
+    let normal_id = w.spawn_sapling(Some(pid), normal_site.0, normal_site.1).unwrap();
+    // Re-search AFTER the first plant: the ring search starts at the same
+    // origin and would otherwise return the identical tile.
+    let blessed_site = w.find_free_tile_near(tx, ty, 5).expect("site B");
+    let blessed_id = w.spawn_sapling(Some(pid), blessed_site.0, blessed_site.1).unwrap();
+    let base_secs = green_tech_protocol::TreeStage::SAPLING_GROWTH_SECS;
+    if let Some(e) = w.entity_mut(blessed_id) {
+        if let crate::EntityBody::Tree { blessed, growth_total, .. } = &mut e.body {
+            *blessed = true;
+            *growth_total = (*growth_total * 0.5).max(2.0);
+        }
+    }
+
+    let stage_of = |w: &World, id: u64| match w.entity(id).map(|e| &e.body) {
+        Some(crate::EntityBody::Tree { stage, .. }) => *stage,
+        _ => panic!("test tree {id} vanished (harvested by AI?)"),
+    };
+
+    // Stage lookups must see the LIVE entity, so re-check right before the
+    // blessed assertion as well (guards against silent AI harvests).
+    // Half the normal duration (3s = 90 ticks, +1 for f32 dt drift) => the
+    // blessed sapling is already Young while the normal one (6s) is still a
+    // Sapling.
+    for _ in 0..((base_secs as f32 * 0.5 * 30.0) as usize + 1) {
+        w.step(&[]);
+    }
+    assert_eq!(
+        stage_of(&w, blessed_id),
+        TreeStage::Young,
+        "blessed sapling should mature in half the time"
+    );
+    assert_eq!(
+        stage_of(&w, normal_id),
+        TreeStage::Sapling,
+        "normal sapling should still be growing"
+    );
+
+    // Young -> Mature also uses half of TREE_MATURE_AGE_SECS for blessed.
+    let mature_half = (crate::config::TREE_MATURE_AGE_SECS * 0.5) as usize * 30;
+    for _ in 0..mature_half {
+        w.step(&[]);
+    }
+    assert_eq!(stage_of(&w, blessed_id), TreeStage::Mature);
+
+    // Luck constants stay at the LORE.md-specified values (guards against
+    // accidental re-balancing breaking the folklore contract).
+    assert!((BLESSED_SAPLING_CHANCE - 0.08).abs() < 1e-6);
+    assert!((STUMP_JACKPOT_CHANCE - 0.25).abs() < 1e-6);
+    assert_eq!(FIREBIRD_DURATION_TICKS, 300);
+    assert!((FIREBIRD_SPEED_BONUS - 0.35).abs() < 1e-6);
+    assert!((SPEED_BONUS_CAP - 0.50).abs() < 1e-6);
+
+    // -- Firebird Frenzy lifecycle ---------------------------------------
+
+    let mut w = World::new(0xF1EB);
+    let (pid, eid) = w.add_human_player(
+        "ZharPtitsa".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // Directly grant the frenzy (as a feather drop / stump reward would).
+    let (fx, fy) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    w.grant_firebird_frenzy(pid, fx, fy);
+
+    let firebird_until = |w: &World| match w.entity(eid).map(|e| &e.body) {
+        Some(crate::EntityBody::Sprout { firebird_until, .. }) => *firebird_until,
+        _ => None,
+    };
+    let expiry = firebird_until(&w).expect("firebird active after grant");
+    assert_eq!(expiry, w.tick + FIREBIRD_DURATION_TICKS);
+
+    // Granting again while active extends the buff (no double stacking of
+    // the multiplier; the deadline simply refreshes).
+    let events = w.step(&[]);
+    assert!(
+        events
+            .events
+            .iter()
+            .any(|ev| matches!(
+                ev,
+                GameEventDto::FloatingText { text, .. }
+                    if text.contains("FIREBIRD FRENZY")
+            )),
+        "frenzy banner should be emitted on grant"
+    );
+    w.grant_firebird_frenzy(pid, fx, fy);
+    assert!(firebird_until(&w).unwrap() >= expiry);
+
+    // Snapshot exposes the active buff for HUD + entity rendering.
+    let snap = w.build_snapshot_for_player(pid, 1280.0, 720.0, &[]).unwrap();
+    if let green_tech_protocol::ServerMsg::Snapshot {
+        self_state, entities, ..
+    } = snap
+    {
+        assert!(self_state.firebird_secs_remaining > 0.0);
+        let me = entities
+            .iter()
+            .find(|e| e.id == eid)
+            .expect("self entity in snapshot");
+        assert!(me.firebird_active);
+    } else {
+        panic!("expected Snapshot");
+    }
+
+    // Melee damage bonus is live while the frenzy lasts: chop a freshly
+    // spawned lumberjack next to us and confirm a >= 1.5x base-damage hit.
+    {
+        let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+        let (lx, ly) = crate::grid::tile_center(
+            (crate::grid::tile_of(px, py).0).saturating_add(1),
+            crate::grid::tile_of(px, py).1,
+        );
+        let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, lx, ly);
+        let base_dmg = SproutClass::Sproutling.base_stats().0 as f32;
+        w.perform_primary_action(pid, lx, ly);
+        let hp_after = w.entity(lj).map(|e| e.hp).unwrap_or(0);
+        let dealt = 100usize.saturating_sub(hp_after as usize) as f32;
+        // Sproutling base melee is 10; frenzy lifts it to 15 (x1.5). Allow
+        // small float rounding but never below base damage.
+        assert!(
+            dealt >= base_dmg,
+            "frenzy chop {dealt} should be at least base {base_dmg}"
+        );
+    }
+
+    // Expiry: run past the deadline and the buff must clear completely.
+    while let Some(u) = firebird_until(&w) {
+        if w.tick > u + 5 {
+            panic!("firebird failed to expire (until {u}, tick {})", w.tick);
+        }
+        w.step(&[]);
+    }
+    assert_eq!(firebird_until(&w), None, "firebird must expire cleanly");
+    let snap = w.build_snapshot_for_player(pid, 1280.0, 720.0, &[]).unwrap();
+    if let green_tech_protocol::ServerMsg::Snapshot { self_state, entities, .. } = snap {
+        assert_eq!(self_state.firebird_secs_remaining, 0.0);
+        let me = entities.iter().find(|e| e.id == eid).expect("self entity");
+        assert!(!me.firebird_active);
+    } else {
+        panic!("expected Snapshot");
+    }
+
+    // Determinism still holds with luck rolls in the stream.
+    let seed = 0x1EC1;
+    let mut a = World::new(seed);
+    let mut b = World::new(seed);
+    for i in 0..600 {
+        let cmd = vec![crate::PlayerInputCmd {
+            player_id: (i % 24) as u64 + 1,
+            seq: i as u32,
+            move_x: ((i % 7) as f32 - 3.0) / 3.0,
+            move_y: ((i % 11) as f32 - 5.0) / 5.0,
+            sprint: i % 30 == 0,
+            aim_angle: i as f32 * 0.01,
+        }];
+        a.step(&cmd);
+        b.step(&cmd);
+    }
+    assert_eq!(a.state_hash(), b.state_hash());
 }

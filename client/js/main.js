@@ -1,14 +1,15 @@
 // Main game loop: wires NetClient, SnapshotBuffer, Renderer, ParticleSystem,
 // AudioEngine, HudController, Minimap, and ModalController into the 60 FPS loop.
 
-import { NetClient, slotName } from "./net.js?v=4";
-import { SnapshotBuffer } from "./interpolation.js?v=4";
-import { Renderer } from "./renderer.js?v=4";
-import { ParticleSystem } from "./particles.js?v=4";
-import { AudioEngine } from "./audio.js?v=4";
-import { HudController } from "./hud.js?v=4";
-import { Minimap } from "./minimap.js?v=4";
-import { ModalController } from "./modals.js?v=4";
+import { NetClient, slotName } from "./net.js?v=5";
+import { SnapshotBuffer } from "./interpolation.js?v=5";
+import { Renderer } from "./renderer.js?v=5";
+import { ParticleSystem } from "./particles.js?v=5";
+import { AudioEngine } from "./audio.js?v=5";
+import { HudController } from "./hud.js?v=5";
+import { Minimap } from "./minimap.js?v=5";
+import { ModalController } from "./modals.js?v=5";
+import { IntroOverlay } from "./intro.js?v=5";
 
 const TICK_SEND_HZ = 30;
 const PING_MS = 2000;
@@ -22,11 +23,8 @@ const CHOP_FIRE_INTERVAL_MS = 260; // hold-to-chop auto-fire cadence
 
 class Game {
   constructor() {
-    this.net = new NetClient();
-    this.snapshots = new SnapshotBuffer();
-    this.renderer = new Renderer("game-canvas");
-    this.particles = new ParticleSystem();
-    this.audio = new AudioEngine();
+    this.net = new NetClient(); this.snapshots = new SnapshotBuffer(); this.renderer = new Renderer("game-canvas");
+    this.particles = new ParticleSystem(); this.audio = new AudioEngine();
     this.hud = new HudController({
       onSelectSlot: (s) => { this.selectedSlot = s; },
       onUseAbility: () => this.useAbility(),
@@ -37,21 +35,13 @@ class Game {
     });
     this.minimap = new Minimap("minimap-canvas");
     this.modals = new ModalController(this.net, () => this.onProfileUpdated());
+    this.intro = new IntroOverlay();
     this.keys = new Set();
-    this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 };
-    this.selectedSlot = null;
-    this.mouseDown = false;
-    this.lastPlacedTile = null; // { tx, ty, time } for continuous drag-to-build
-    this.lastActionFire = 0;
-    this.inputSeq = 0;
-    this.lastInputSent = 0;
-    this.lastPing = 0;
-    this.lastFrame = performance.now();
-    this.selfState = null;
-    this.climate = null;
-    this.camera = { x: 6400, y: 6400 };
-    this.lastSelfHp = null;
-    this.joined = false;
+    this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 }; this.selectedSlot = null;
+    this.mouseDown = false; this.lastPlacedTile = null; // { tx, ty, time } for continuous drag-to-build
+    this.lastActionFire = 0; this.inputSeq = 0; this.lastInputSent = 0; this.lastPing = 0;
+    this.lastFrame = performance.now(); this.selfState = null; this.climate = null;
+    this.camera = { x: 6400, y: 6400 }; this.lastSelfHp = null; this.joined = false;
     this._bindInput();
     // Live client state for automated end-to-end tests.
     window.__GT2 = { net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
@@ -66,10 +56,7 @@ class Game {
   }
   onServerMsg(msg) {
     switch (msg.type) {
-      case "welcome":
-        this.joined = true;
-        this.snapshots.setSelfEntity(msg.entity_id);
-        break;
+      case "welcome": this.joined = true; this.snapshots.setSelfEntity(msg.entity_id); this.intro?.show(); break;
       case "snapshot": this._snapshot(msg); break;
       case "radar_and_leaderboard":
         this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
@@ -88,19 +75,14 @@ class Game {
     this.climate = snap.climate ?? this.climate;
     for (const ev of snap.events || []) this._gameEvent(ev);
     const s = this.selfState;
-    if (wasDead && !this.isDead()) {
-      // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a
-      // false hurt sound / screen shake on the fresh Sprout.
-      this.lastSelfHp = s ? s.hp : null;
-    }
+    // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a false hurt cue.
+    if (wasDead && !this.isDead()) this.lastSelfHp = s ? s.hp : null;
     if (s && this.lastSelfHp != null && s.hp < this.lastSelfHp) { this.particles.triggerShake(5, 0.2); this.audio.playCue("hurt"); }
     if (s) this.lastSelfHp = s.hp;
   }
 
   /** True while the local player is dead (no self state, 0 HP, or 0 entity_id). */
-  isDead() {
-    return !this.selfState || this.selfState.hp <= 0 || this.selfState.entity_id === 0;
-  }
+  isDead() { return !this.selfState || this.selfState.hp <= 0 || this.selfState.entity_id === 0; }
 
   _gameEvent(ev) {
     if (!ev) return;
@@ -128,10 +110,7 @@ class Game {
     }
   }
 
-  onProfileUpdated() {
-    // Cosmetics may have changed; refresh the REST profile immediately.
-    this.net.getProfile().catch(() => {});
-  }
+  onProfileUpdated() { this.net.getProfile().catch(() => {}); } // cosmetics changed: refresh REST profile
   _bindInput() {
     addEventListener("keydown", (e) => this._keyDown(e));
     addEventListener("keyup", (e) => this.keys.delete(e.code));
@@ -157,14 +136,10 @@ class Game {
       return;
     }
     if (e.code === "KeyB") { this.modals.toggle(); return; }
-    if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame()
-      if (this.selectedSlot != null) this.selectSlot(null); // E always chops/attacks
-      if (!e.repeat) {
-        this.lastActionFire = performance.now();
-        this._primaryAction(this.mouse.worldX, this.mouse.worldY);
-      }
-      return;
-    }
+    if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame(). E always chops/attacks.
+      if (this.selectedSlot != null) this.selectSlot(null);
+      if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
+      return; }
     if (e.code === "KeyC") { // random emote; show own bubble immediately
       const emote = EMOTES[(Math.random() * EMOTES.length) | 0];
       this.net.sendEmote(emote);
@@ -174,9 +149,7 @@ class Game {
 
   _mouseMove(e) {
     this.mouse.x = e.clientX; this.mouse.y = e.clientY;
-    const w = this.renderer.screenToWorld(e.clientX, e.clientY);
-    this.mouse.worldX = w.x; this.mouse.worldY = w.y;
-  }
+    const w = this.renderer.screenToWorld(e.clientX, e.clientY); this.mouse.worldX = w.x; this.mouse.worldY = w.y; }
   _mouseDown(e) {
     if (e.button !== 0) return;
     this.mouseDown = true;
@@ -201,9 +174,7 @@ class Game {
     this.lastPlacedTile = { tx, ty, time: now };
     // Auto-exit build mode after major structures unless Shift is held (Sapling/Vine Wall stay for drag-planting).
     if ((placedSlot === 1 || placedSlot === 2 || placedSlot === 4) &&
-        !this.keys.has("ShiftLeft") && !this.keys.has("ShiftRight")) {
-      this.selectSlot(null); this.mouseDown = false;
-    }
+        !this.keys.has("ShiftLeft") && !this.keys.has("ShiftRight")) { this.selectSlot(null); this.mouseDown = false; }
   }
 
   /** Fire the class ability at the cursor (Space key or side-panel click). */
@@ -245,13 +216,12 @@ class Game {
 
     const { mx, my } = this._moveVec();
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
-    const speed = sprint ? SPRINT_SPEED : WALK_SPEED;
+    let speed = sprint ? SPRINT_SPEED : WALK_SPEED;
+    // Firebird Frenzy: +35% prediction speed (matches server FIREBIRD_SPEED_BONUS 0.35) to avoid rubber-banding.
+    if ((this.selfState?.firebird_secs_remaining ?? 0) > 0) speed *= 1.35;
 
     // While dead: no input effects, no build mode, no prediction.
-    if (this.joined && this.isDead()) {
-      this.mouseDown = false;
-      if (this.selectedSlot != null) this.selectSlot(null);
-    }
+    if (this.joined && this.isDead()) { this.mouseDown = false; if (this.selectedSlot != null) this.selectSlot(null); }
 
     // Continuous local prediction every 60 FPS frame.
     if (this.joined && !this.isDead()) this.snapshots.stepLocalPrediction(mx, my, speed, dt);
@@ -280,24 +250,17 @@ class Game {
       }
     }
 
-    if (this.joined && now - this.lastPing >= PING_MS) {
-      this.lastPing = now;
-      this.net.sendPing();
-    }
+    if (this.joined && now - this.lastPing >= PING_MS) { this.lastPing = now; this.net.sendPing(); }
 
     const state = this.snapshots.getRenderState(now);
     if (state) {
       // Camera locked to the predicted local position: no relative jitter.
       // While dead, latestSelfPos() falls back to world-center, so keep the
       // camera parked at the last known death position instead of jumping.
-      if (!this.isDead()) {
-        const localPos = this.snapshots.latestSelfPos();
-        this.camera.x = localPos.x; this.camera.y = localPos.y;
-      }
+      if (!this.isDead()) { const localPos = this.snapshots.latestSelfPos(); this.camera.x = localPos.x; this.camera.y = localPos.y; }
       this.renderer.setCamera(this.camera.x, this.camera.y);
       const w = this.renderer.screenToWorld(this.mouse.x, this.mouse.y);
-      this.mouse.worldX = w.x;
-      this.mouse.worldY = w.y;
+      this.mouse.worldX = w.x; this.mouse.worldY = w.y;
       this.renderer.setAim?.(this._aimAt(this.mouse));
       this.hud.update(this.selfState, this.climate, this.selectedSlot, state.entities || []);
       this._climateAmbient();

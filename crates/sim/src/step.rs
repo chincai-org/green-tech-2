@@ -252,6 +252,20 @@ impl World {
             },
             None => return,
         };
+        // Firebird Frenzy: +50% melee/chop damage while active (LORE.md §3.2).
+        let firebird_active = self
+            .entity(eid)
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { firebird_until, .. } => *firebird_until,
+                _ => None,
+            })
+            .map(|u| self.tick < u)
+            .unwrap_or(false);
+        let melee_dmg = if firebird_active {
+            ((melee_dmg as f32) * (1.0 + FIREBIRD_DMG_BONUS)).round() as u16
+        } else {
+            melee_dmg
+        };
 
         // Ranged primary for the Stalker line.
         if matches!(
@@ -423,9 +437,9 @@ impl World {
     /// Chops `tree_id` with `player`: every hit grants partial wood, XP,
     /// and juice; the killing hit pays the full-harvest bonus.
     fn chop_tree(&mut self, tree_id: EntityId, player: &Player) {
-        let (stage, x, y) = match self.entity(tree_id) {
+        let (stage, blessed, x, y) = match self.entity(tree_id) {
             Some(e) => match e.body {
-                EntityBody::Tree { stage, .. } => (stage, e.x, e.y),
+                EntityBody::Tree { stage, blessed, .. } => (stage, blessed, e.x, e.y),
                 _ => return,
             },
             None => return,
@@ -440,9 +454,14 @@ impl World {
             .map(|e| e.take_damage(tree_dmg))
             .unwrap_or(false);
 
+        // Lucky Critical Chops (LORE.md §3.1): 15% on grown trees; blessed
+        // trees stack a further 2x. Drawn after the damage roll above so
+        // determinism is preserved in slot order.
+        let crit = stage != TreeStage::Sapling && self.rng.next_f32() < LUCKY_CRIT_CHANCE;
+
         // Per-hit partial yield: every hit pays, not just the killing blow.
-        let hit_wood = (wood / 4).max(2);
-        let hit_bio = if stage == TreeStage::Mature
+        let mut hit_wood = (wood / 4).max(2);
+        let mut hit_bio = if stage == TreeStage::Mature
             || stage == TreeStage::AncientWorldTree
             || stage == TreeStage::GoldenEcoShrine
         {
@@ -450,10 +469,34 @@ impl World {
         } else {
             0
         };
+        let mut hit_xp = (XP_HARVEST / 4).max(3);
+        if crit {
+            let mult = if blessed {
+                LUCKY_CRIT_MULT * 2.0
+            } else {
+                LUCKY_CRIT_MULT
+            };
+            hit_wood = (((hit_wood as f32) * mult).floor() as u16).min(WOOD_CAP);
+            hit_bio = ((hit_bio as f32) * mult).floor() as u16;
+            hit_xp = (hit_xp as f32 * mult).floor() as u32;
+            self.pending_events.push(GameEventDto::FloatingText {
+                x,
+                y: y - 16.0,
+                text: format!("\u{26a1} LUCKY CRIT! +{hit_wood}\u{1fab5}"),
+                color: "#ffd700".into(),
+            });
+            self.pending_events.push(GameEventDto::ParticleBurst {
+                x,
+                y,
+                particle: "spark".into(),
+                count: 12,
+                color: "#ffd700".into(),
+            });
+        }
         if let Some(p) = self.players.get_mut(&player.player_id) {
             economy::grant(p, hit_wood, hit_bio);
         }
-        self.grant_xp_to(player.player_id, (XP_HARVEST / 4).max(3));
+        self.grant_xp_to(player.player_id, hit_xp);
         self.pending_events.push(GameEventDto::FloatingText {
             x,
             y,
@@ -472,6 +515,11 @@ impl World {
 
         if !killed {
             return;
+        }
+
+        // Firebird Feather drop (LORE.md §3.2): 10% on tree fell.
+        if self.rng.next_f32() < FIREBIRD_DROP_CHANCE {
+            self.grant_firebird_frenzy(player.player_id, x, y);
         }
 
         // Killing blow: full-harvest bonus.
@@ -500,7 +548,8 @@ impl World {
         });
     }
 
-    /// Harvests an overgrowth patch for instant biomass.
+    /// Harvests an overgrowth patch for instant biomass, with a 25%
+    /// Leshy's Lucky Stump / Mystery Chest roll (LORE.md §3.3).
     fn harvest_overgrowth(&mut self, patch_id: EntityId, player: &Player) {
         let (x, y) = match self.entity(patch_id) {
             Some(e) => (e.x, e.y),
@@ -517,6 +566,70 @@ impl World {
             text: format!("+{OVERGROWTH_BIOMASS_YIELD} biomass"),
             color: "#2e8b57".into(),
         });
+
+        // Leshy's Lucky Stump: 25% jackpot, one of four uniform rewards.
+        if self.rng.next_f32() < STUMP_JACKPOT_CHANCE {
+            match self.rng.next_u64() % 4 {
+                0 => {
+                    if let Some(p) = self.players.get_mut(&player.player_id) {
+                        p.wood = (p.wood.saturating_add(45)).min(WOOD_CAP);
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x,
+                        y: y - 12.0,
+                        text: "\u{1fab5} STUMP JACKPOT! +45\u{1fab5}".into(),
+                        color: "#ffd700".into(),
+                    });
+                }
+                1 => {
+                    if let Some(p) = self.players.get_mut(&player.player_id) {
+                        p.credits += 35.0;
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x,
+                        y: y - 12.0,
+                        text: "\u{2697} GOLDEN ACORN! +35\u{2697}".into(),
+                        color: "#ffd700".into(),
+                    });
+                }
+                2 => {
+                    if let Some(eid) = self.players.get(&player.player_id).and_then(|p| p.entity_id)
+                    {
+                        if let Some(e) = self.entity_mut(eid) {
+                            e.hp = e.max_hp;
+                        }
+                    }
+                    if let Some(p) = self.players.get_mut(&player.player_id) {
+                        p.energy = 100.0;
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x,
+                        y: y - 12.0,
+                        text: "\u{1f496} LESHY'S BLESSING! FULL HP!".into(),
+                        color: "#ffd700".into(),
+                    });
+                }
+                _ => {
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x,
+                        y: y - 12.0,
+                        text: "\u{1f525} FIREBIRD FEATHER!".into(),
+                        color: "#ff7b25".into(),
+                    });
+                    self.grant_firebird_frenzy(player.player_id, x, y);
+                }
+            }
+            self.pending_events.push(GameEventDto::ParticleBurst {
+                x,
+                y,
+                particle: "pollen".into(),
+                count: 14,
+                color: "#ffd700".into(),
+            });
+            self.pending_events.push(GameEventDto::SoundCue {
+                cue: "upgrade".into(),
+            });
+        }
     }
 
     // =====================================================================
@@ -772,6 +885,12 @@ impl World {
             text: format!("+{}\u{1fab5} +{}\u{1f33f} +{}\u{2697}", drop_wood, drop_biomass, drop_credits),
             color: "#ffd700".into(),
         });
+        // Firebird Feather drop (LORE.md §3.2): 10% on Lumberjack kill.
+        if let Some(pid) = credited {
+            if self.rng.next_f32() < FIREBIRD_DROP_CHANCE {
+                self.grant_firebird_frenzy(pid, x, y);
+            }
+        }
         self.pending_events.push(GameEventDto::ParticleBurst {
             x,
             y,
@@ -1492,6 +1611,7 @@ impl World {
             };
 
             // Knockback / dash impulse (decays over 6 ticks; dashes 10).
+            let tick_now = self.tick;
             if let Some(e_mut) = self.entity_mut(id) {
                 if let EntityBody::Sprout { knockback, .. } = &mut e_mut.body {
                     if let Some(kb) = knockback.as_mut() {
@@ -1516,7 +1636,15 @@ impl World {
             let rooted = e.statuses.rooted > 0.0 || e.statuses.stunned > 0.0;
             let slowed = e.statuses.slowed > 0.0;
             let sprint = input.sprint;
-            let mut speed = if sprint { SPRINT_SPEED } else { WALK_SPEED };
+            // Additive speed bonuses (Firebird Frenzy + Raider lineage)
+            // with a hard cap of +50% total (LORE.md §3.2).
+            let firebird_active = match &e.body {
+                EntityBody::Sprout { firebird_until, .. } => firebird_until
+                    .map(|u| self.tick < u)
+                    .unwrap_or(false),
+                _ => false,
+            };
+            let mut speed_bonus = 0.0f32;
             if sprint {
                 let sprout_class = match &e.body {
                     EntityBody::Sprout { sprout_class, .. } => *sprout_class,
@@ -1526,9 +1654,15 @@ impl World {
                     || sprout_class == SproutClass::Stalker
                     || sprout_class == SproutClass::ApexStalker
                 {
-                    speed *= 1.0 + RAIDER_SPEED_BONUS;
+                    speed_bonus += RAIDER_SPEED_BONUS;
                 }
             }
+            if firebird_active {
+                speed_bonus += FIREBIRD_SPEED_BONUS;
+            }
+            speed_bonus = speed_bonus.min(SPEED_BONUS_CAP);
+            let mut speed = if sprint { SPRINT_SPEED } else { WALK_SPEED };
+            speed *= 1.0 + speed_bonus;
             if slowed {
                 speed *= 1.0 - e.statuses.slow_factor.min(0.9);
             }
@@ -1564,6 +1698,7 @@ impl World {
                 melee_cooldown,
                 ability_cooldown,
                 hotbar_cooldowns,
+                firebird_until,
                 ..
             } = &mut e.body
             {
@@ -1572,6 +1707,11 @@ impl World {
                 *ability_cooldown = (*ability_cooldown - DT).max(0.0);
                 for cd in hotbar_cooldowns.iter_mut() {
                     *cd = (*cd - DT).max(0.0);
+                }
+                // Firebird Frenzy expires naturally at its deadline tick
+                // (deterministic, no timers — LORE.md §3.2).
+                if firebird_until.is_some_and(|u| u <= tick_now) {
+                    *firebird_until = None;
                 }
             }
             let new_tile = e.tile();
@@ -1659,10 +1799,12 @@ impl World {
                     age,
                     growth_total,
                     regrow_in,
+                    blessed,
                 } = &mut e.body
                 else {
                     continue;
                 };
+                let blessed = *blessed;
 
                 // Ancient World Tree regrowth countdown.
                 if let Some(t) = regrow_in.as_mut() {
@@ -1681,7 +1823,8 @@ impl World {
                 let stage_before = *stage;
                 *age += DT;
 
-                // Growth transitions.
+                // Growth transitions. Blessed Golden Saplings (LORE.md §3.4)
+                // grow through each stage in half the time.
                 if *stage == TreeStage::Sapling {
                     let total = *growth_total;
                     let total = if total > 0.0 {
@@ -1694,12 +1837,20 @@ impl World {
                         e.max_hp = TreeStage::Young.hp();
                         e.hp = e.max_hp;
                     }
-                } else if *stage == TreeStage::Young && *age >= TREE_MATURE_AGE_SECS {
+                } else if *stage == TreeStage::Young
+                    && *age >= if blessed {
+                        TREE_MATURE_AGE_SECS * 0.5
+                    } else {
+                        TREE_MATURE_AGE_SECS
+                    }
+                {
                     *stage = TreeStage::Mature;
                     e.max_hp = TreeStage::Mature.hp();
                     e.hp = e.max_hp;
                 }
-                (owner_val, stage_before, (*stage).carbon_offset(), ex, ey)
+                // Sequestration: blessed trees offset double the carbon.
+                let offset = (*stage).carbon_offset() * if blessed { 2.0 } else { 1.0 };
+                (owner_val, stage_before, offset, ex, ey)
             };
 
             // Sequestration feeds climate and pays the owner.
@@ -1713,10 +1864,19 @@ impl World {
             }
 
             // Golden Eco-Shrine aura: heal friendly sprouts + pay credits.
+            // Blessed shrines pay double (LORE.md §3.4: x2 Credits/s).
             if stage_before == TreeStage::GoldenEcoShrine {
                 if let Some(owner) = owner {
+                    let blessed_shrine = self.entity(id)
+                        .and_then(|e| match &e.body {
+                            EntityBody::Tree { blessed, .. } => Some(*blessed),
+                            _ => None,
+                        })
+                        .unwrap_or(false);
                     if let Some(p) = self.players.get_mut(&owner) {
-                        p.credits += SHRINE_CREDITS_PER_SEC * DT;
+                        let credits = SHRINE_CREDITS_PER_SEC
+                            * if blessed_shrine { 2.0 } else { 1.0 };
+                        p.credits += credits * DT;
                     }
                     let near = self.grid.query_radius(x, y, TILE_SIZE * SHRINE_AURA_TILES);
                     for tid in near {
@@ -2568,39 +2728,47 @@ impl World {
         {
             let Some(e) = self.entity(id) else { continue };
             let is_self = id == eid;
-            let (label, sprout_class, tree_stage, level) = match &e.body {
-                EntityBody::Sprout {
-                    owner, sprout_class, level, ..
-                } => {
-                    let name = if is_self {
-                        Some(p.display_name.clone())
-                    } else {
-                        self.players
-                            .get(owner)
-                            .map(|op| op.display_name.clone())
-                    };
-                    (name, Some(*sprout_class), None, Some(*level))
-                }
-                EntityBody::Tree { stage, .. } => {
-                    (None, None, Some(*stage), None)
-                }
-                EntityBody::Structure { .. } => (None, None, None, None),
-                EntityBody::Lumberjack { kind, .. } => {
-                    let l = if e.kind.is_boss() {
-                        "MEGA-LUMBERJACK".to_string()
-                    } else {
-                        match kind {
-                            EntityKind::RegularLumberjack => "Lumberjack".to_string(),
-                            EntityKind::ChainsawBrute => "Chainsaw Brute".to_string(),
-                            EntityKind::BulldozerMech => "Bulldozer Mech".to_string(),
-                            EntityKind::CeoPolluterBoss => "CEO Polluter".to_string(),
-                            _ => "Lumberjack".to_string(),
-                        }
-                    };
-                    (Some(l), None, None, None)
-                }
-                _ => (None, None, None, None),
-            };
+            let (label, sprout_class, tree_stage, level, firebird_active, blessed) =
+                match &e.body {
+                    EntityBody::Sprout {
+                        owner, sprout_class, level, firebird_until, ..
+                    } => {
+                        let name = if is_self {
+                            Some(p.display_name.clone())
+                        } else {
+                            self.players
+                                .get(owner)
+                                .map(|op| op.display_name.clone())
+                        };
+                        (
+                            name,
+                            Some(*sprout_class),
+                            None,
+                            Some(*level),
+                            firebird_until.map(|u| self.tick < u).unwrap_or(false),
+                            false,
+                        )
+                    }
+                    EntityBody::Tree { stage, blessed, .. } => {
+                        (None, None, Some(*stage), None, false, *blessed)
+                    }
+                    EntityBody::Structure { .. } => (None, None, None, None, false, false),
+                    EntityBody::Lumberjack { kind, .. } => {
+                        let l = if e.kind.is_boss() {
+                            "MEGA-LUMBERJACK".to_string()
+                        } else {
+                            match kind {
+                                EntityKind::RegularLumberjack => "Lumberjack".to_string(),
+                                EntityKind::ChainsawBrute => "Chainsaw Brute".to_string(),
+                                EntityKind::BulldozerMech => "Bulldozer Mech".to_string(),
+                                EntityKind::CeoPolluterBoss => "CEO Polluter".to_string(),
+                                _ => "Lumberjack".to_string(),
+                            }
+                        };
+                        (Some(l), None, None, None, false, false)
+                    }
+                    _ => (None, None, None, None, false, false),
+                };
             let (cosmetic_skin, is_bot) = match &e.body {
                 EntityBody::Sprout {
                     owner, is_bot, ..
@@ -2646,6 +2814,8 @@ impl World {
                 poisoned: e.statuses.poisoned > 0.0,
                 slowed: e.statuses.slowed > 0.0,
                 shield_hp: e.shield,
+                blessed,
+                firebird_active,
             });
         }
 
@@ -2693,6 +2863,17 @@ impl World {
             .map(|x| p.xp + x)
             .unwrap_or(p.xp);
 
+        // Firebird Frenzy HUD countdown (LORE.md §3.2), from the live entity.
+        let firebird_secs_remaining = p
+            .entity_id
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { firebird_until, .. } => *firebird_until,
+                _ => None,
+            })
+            .map(|u| ((u as i64 - self.tick as i64).max(0) as f32) * DT)
+            .unwrap_or(0.0);
+
         Some(ServerMsg::Snapshot {
             tick: self.tick,
             last_input_seq: p.input_seq,
@@ -2718,6 +2899,7 @@ impl World {
                 equipped_cosmetics: p.cosmetics.clone(),
                 active_bounty,
                 supporter_badge: p.supporter_badge,
+                firebird_secs_remaining,
             },
             climate: self.climate.to_dto(),
             entities,

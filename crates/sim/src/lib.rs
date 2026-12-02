@@ -182,6 +182,7 @@ impl World {
                     age,
                     growth_total: 0.0,
                     regrow_in: None,
+                    blessed: false,
                 },
                 6,
             );
@@ -449,6 +450,7 @@ impl World {
             hotbar_cooldowns: [0.0; 5],
             brain,
             aoe_stomp: p.sprout_class == SproutClass::GaiaTitan,
+            firebird_until: None,
         };
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
         if let Some(p) = self.players.get_mut(&player_id) {
@@ -503,6 +505,7 @@ impl World {
                 age: 0.0,
                 growth_total: growth,
                 regrow_in: None,
+                blessed: false,
             },
         ))
     }
@@ -606,6 +609,32 @@ impl World {
                     .ok_or("tile_occupied")?
             };
             let id = self.spawn_sapling(Some(player_id), sx, sy).ok_or("tile_occupied")?;
+            // Blessed Golden Sapling roll (LORE.md §3.4): 8% on Slot 1 plant.
+            if self.rng.next_f32() < BLESSED_SAPLING_CHANCE {
+                let (cx, cy) = grid::tile_center(sx, sy);
+                if let Some(e) = self.entity_mut(id) {
+                    if let EntityBody::Tree { growth_total, blessed, .. } = &mut e.body {
+                        *blessed = true;
+                        *growth_total = (*growth_total * 0.5).max(2.0);
+                    }
+                }
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: cx,
+                    y: cy - 20.0,
+                    text: "\u{2728} BLESSED GOLDEN SAPLING!".into(),
+                    color: "#ffd700".into(),
+                });
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: cx,
+                    y: cy,
+                    particle: "pollen".into(),
+                    count: 14,
+                    color: "#ffd700".into(),
+                });
+                self.pending_events.push(GameEventDto::SoundCue {
+                    cue: "upgrade".into(),
+                });
+            }
             if let Some(p) = self.player_mut(player_id) {
                 economy::spend(p, 2, 0);
             }
@@ -814,6 +843,7 @@ impl World {
                         age: TREE_MATURE_AGE_SECS + 5.0,
                         growth_total: 0.0,
                         regrow_in: None,
+                        blessed: false,
                     },
                 );
             }
@@ -849,6 +879,7 @@ impl World {
                         age,
                         growth_total: 0.0,
                         regrow_in: None,
+                        blessed: false,
                     },
                 );
             }
@@ -879,6 +910,34 @@ impl World {
             self.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
         }
         (pid, eid)
+    }
+
+    /// Grants Firebird Frenzy (LORE.md §3.2) to `pid` for
+    /// `FIREBIRD_DURATION_TICKS`: sets the Sprout's expiry tick and emits
+    /// the banner + ember particle burst. Deterministic (no RNG).
+    pub(crate) fn grant_firebird_frenzy(&mut self, pid: PlayerId, x: f32, y: f32) {
+        let until = self.tick + FIREBIRD_DURATION_TICKS;
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        if let Some(e) = self.entity_mut(eid) {
+            if let EntityBody::Sprout { firebird_until, .. } = &mut e.body {
+                *firebird_until = Some(until);
+            }
+        }
+        self.pending_events.push(GameEventDto::FloatingText {
+            x,
+            y: y - 16.0,
+            text: "\u{1f525} FIREBIRD FRENZY! (+35% SPD / +50% DMG)".into(),
+            color: "#ff7b25".into(),
+        });
+        self.pending_events.push(GameEventDto::ParticleBurst {
+            x,
+            y,
+            particle: "pollen".into(),
+            count: 16,
+            color: "#ff7b25".into(),
+        });
     }
 
     /// Removes a human player and refills the lobby with a bot.
@@ -994,6 +1053,7 @@ impl World {
                     ability_cooldown,
                     knockback,
                     hotbar_cooldowns,
+                    firebird_until,
                     ..
                 } => {
                     h.write_u64(0);
@@ -1015,6 +1075,13 @@ impl World {
                     for cd in hotbar_cooldowns {
                         h.write_f32(*cd);
                     }
+                    match firebird_until {
+                        Some(u) => {
+                            h.write_bool(true);
+                            h.write_u64(*u);
+                        }
+                        None => h.write_bool(false),
+                    }
                 }
                 EntityBody::Tree {
                     owner,
@@ -1022,6 +1089,7 @@ impl World {
                     age,
                     growth_total,
                     regrow_in,
+                    blessed,
                 } => {
                     h.write_u64(1);
                     h.write_bool(owner.is_some());
@@ -1035,6 +1103,7 @@ impl World {
                         }
                         None => h.write_bool(false),
                     }
+                    h.write_bool(*blessed);
                 }
                 EntityBody::Structure {
                     owner,

@@ -182,6 +182,8 @@ pub enum EntityBody {
         brain: Option<BotBrain>,
         /// Sprout melees cleave slightly (AoE stomp for Gaia Titan).
         aoe_stomp: bool,
+        /// Firebird Frenzy expiry tick (LORE.md §3.2); `None` = inactive.
+        firebird_until: Option<u64>,
     },
     Tree {
         owner: Option<PlayerId>,
@@ -191,6 +193,9 @@ pub enum EntityBody {
         growth_total: f32,
         /// Ancient trees regrow instead of dying: remaining seconds.
         regrow_in: Option<f32>,
+        /// Blessed Golden Sapling flag (LORE.md §3.4): halved growth,
+        /// doubled sequestration/credits and crit-stacking yields.
+        blessed: bool,
     },
     Structure {
         owner: PlayerId,

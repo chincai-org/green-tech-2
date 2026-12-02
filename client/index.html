@@ -3,8 +3,8 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <link rel="stylesheet" href="style.css?v=4" />
-        <title>Green Tech 2: Eco-Wars</title>
+        <link rel="stylesheet" href="style.css?v=5" />
+        <title>Green Tech 2: Lukomorye's Last Grove</title>
     </head>
     <body id="body">
         <!-- Full-viewport game canvas (60 FPS renderer) -->
@@ -59,6 +59,7 @@
             <div class="inventory-box" data-slot="0">
                 <img class="image-box" src="assets/img/tree.png" alt="Sapling" />
                 <span class="hotkey-badge">1·T</span>
+                <span class="slot-label">PLANT</span>
                 <span class="cost-tag">2🪵</span>
             </div>
             <div class="inventory-box" data-slot="1">
@@ -71,6 +72,7 @@
                     </svg>
                 </div>
                 <span class="hotkey-badge">2·P</span>
+                <span class="slot-label">GUARD</span>
                 <span class="cost-tag">50🪵</span>
             </div>
             <div class="inventory-box" data-slot="2">
@@ -84,6 +86,7 @@
                     </svg>
                 </div>
                 <span class="hotkey-badge">3</span>
+                <span class="slot-label">SOLAR</span>
                 <span class="cost-tag">25🪵 10🌿</span>
             </div>
             <div class="inventory-box" data-slot="3">
@@ -98,6 +101,7 @@
                     </svg>
                 </div>
                 <span class="hotkey-badge">4·R</span>
+                <span class="slot-label">WALL</span>
                 <span class="cost-tag">12🪵 4🌿</span>
             </div>
             <div class="inventory-box" data-slot="4">
@@ -110,13 +114,15 @@
                     </svg>
                 </div>
                 <span class="hotkey-badge">5</span>
+                <span class="slot-label">TURRET</span>
                 <span class="cost-tag">70🪵 30🌿</span>
             </div>
             <div class="ability-slot" id="ability-slot" title="Activate Class Ability (Space)">
                 <div class="image-box icon-box ability-icon-box">
                     <span class="class-emoji" id="hud-class-emoji">🌱</span>
                 </div>
-                <span class="hotkey-badge">SPACE</span>
+                <span class="hotkey-badge">SPC</span>
+                <span class="slot-label">SKILL</span>
                 <span class="cost-tag" id="ability-badge">Dash</span>
             </div>
         </div>
@@ -259,6 +265,6 @@
             </div>
         </div>
 
-        <script type="module" src="js/main.js?v=4"></script>
+        <script type="module" src="js/main.js?v=5"></script>
     </body>
 </html>

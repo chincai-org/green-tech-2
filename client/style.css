@@ -34,7 +34,13 @@ img { display: block; max-width: 100%; }
 .inventory-box.selected .image-box { background-color: hsla(145, 65%, 40%, 0.75); box-shadow: 0 0 10px hsl(145, 65%, 45%); border-radius: 6px; }
 .hotkey-badge { position: absolute; top: 0; right: 0; background: hsla(0, 0%, 0%, 0.75); color: #ffd700; font-size: 0.7rem; font-weight: bold; padding: 2px 5px; border-radius: 4px; border: 1px solid hsla(0, 0%, 0%, 0.9); }
 .cost-tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); background: hsla(0, 0%, 0%, 0.75); color: peachpuff; font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.6rem; font-weight: 800; letter-spacing: 0.03em; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
+
+/* -- Zero-tutorial intro card: shown once per browser (gt2_intro_seen) -- */
+#intro-card { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(410px, 90vw); background: rgba(10, 26, 18, 0.94); border: 2px solid #ffd700; border-radius: 16px; padding: 18px 22px; color: #f0f7f2; z-index: 25; box-shadow: 0 14px 40px rgba(0,0,0,0.75); transition: opacity 0.45s ease; }
+#intro-card .intro-step { display: flex; align-items: center; gap: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(46,204,113,0.35); border-radius: 10px; padding: 9px 12px; margin-top: 8px; }
+#intro-card.fading { opacity: 0; pointer-events: none; }
 
 /* -- Side-box tech tree (right edge): dark eco-tech command dock -- */
 .side-box { background: rgba(10, 26, 18, 0.92); border: 1px solid rgba(46, 204, 113, 0.45); border-right: none; border-radius: 14px 0 0 14px; box-shadow: -6px 4px 24px rgba(0, 0, 0, 0.65); display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; color: #eaffea; }

@@ -1,24 +1,16 @@
 // HUD controller: stat bars, hotbar selection, tech pips, evolution prompt,
 // radar/leaderboard, kill feed, climate banners, and boss HP banner.
 
-const CLASS_EMOJI = {
-  Sproutling: "🌱",
-  Warden: "🛡️", BioEngineer: "🧬", Raider: "🗡️",
+const CLASS_EMOJI = { Sproutling: "🌱", Warden: "🛡️", BioEngineer: "🧬", Raider: "🗡️",
   GroveWarden: "🌳", BioArchitect: "🔬", Stalker: "🐾",
-  GaiaTitan: "🌍", EcoMogul: "💰", ApexStalker: "🦅",
-};
-const CLASS_ABILITY = {
-  Sproutling: "Dash", Warden: "Overgrowth", BioEngineer: "EMP Vine-Net",
+  GaiaTitan: "🌍", EcoMogul: "💰", ApexStalker: "🦅" };
+const CLASS_ABILITY = { Sproutling: "Dash", Warden: "Overgrowth", BioEngineer: "EMP Vine-Net",
   Raider: "Razor Dash", GroveWarden: "Overgrowth+", BioArchitect: "EMP+",
   Stalker: "Razor Dash+", GaiaTitan: "Titan Stomp", EcoMogul: "EMP+",
-  ApexStalker: "Razor Dash++",
-};
-const CLIMATE_LABEL = {
-  GaiaBloom: "Gaia Bloom ✨", Cool: "Temperate (Cool) 🌤️",
-  SmogHaze: "Smog Haze 💨", AcidRain: "Acid Rain 🌧️",
-  MegaLumberjackBoss: "⚠ Mega-Lumberjack Alert! ⚠",
-  ClimateCatastrophe: "🚨 CLIMATE CATASTROPHE 🚨",
-};
+  ApexStalker: "Razor Dash++" };
+const CLIMATE_LABEL = { GaiaBloom: "Leshy's Bloom 🌸", Cool: "Temperate Grove 🌤️",
+  SmogHaze: "Koschei's Smog 💨", AcidRain: "Acid Rain 🌧️",
+  MegaLumberjackBoss: "⚠ Iron Giant Alert! ⚠", ClimateCatastrophe: "🔥 WORLD FEVER CATASTROPHE" };
 const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
 const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 // Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
@@ -28,10 +20,7 @@ const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 const el = (id) => document.getElementById(id);
 
 // 14..=30 C -> hue 210 (blue) .. 8 (red).
-function tempToColor(tempC) {
-  const t = Math.max(0, Math.min(1, (tempC - 14) / 16));
-  return `hsl(${(210 - t * 202).toFixed(0)}, 80%, 45%)`;
-}
+function tempToColor(tempC) { const t = Math.max(0, Math.min(1, (tempC - 14) / 16)); return `hsl(${(210 - t * 202).toFixed(0)}, 80%, 45%)`; }
 
 export class HudController {
   constructor({ onSelectSlot, onUseAbility, onBuyTechPip, onSelectEvolution, onPlaceBounty, onToggleMenu }) {
@@ -42,13 +31,9 @@ export class HudController {
     this._shownEvoLevel = null;
     this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
-      box.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const s = Number(box.dataset.slot);
-        const next = this.selectedSlot === s ? null : s;
-        this.setSelectedSlot(next);
-        this.onSelectSlot?.(next);
-      }); }
+      box.addEventListener("click", (e) => { e.stopPropagation();
+        const s = Number(box.dataset.slot), next = this.selectedSlot === s ? null : s;
+        this.setSelectedSlot(next); this.onSelectSlot?.(next); }); }
     for (const pip of document.querySelectorAll(".box")) {
       pip.addEventListener("click", (e) => { e.stopPropagation(); this.onBuyTechPip?.(pip.dataset.branch); }); }
     // Whole branch row is clickable, not just the tiny pip squares.
@@ -59,18 +44,13 @@ export class HudController {
     // Class ability card: activate by click as well as the Space hotkey.
     for (const id of ["class-showcase", "ability-badge", "ability-slot"]) {
       const target = el(id);
-      if (target) {
-        target.style.cursor = "pointer";
-        target.addEventListener("click", () => this.onUseAbility?.());
-      }
+      if (target) { target.style.cursor = "pointer"; target.addEventListener("click", () => this.onUseAbility?.()); }
     }
     // Side-box collapse toggle (open by default like the original).
     const sideBox = el("side-box-container");
     sideBox.classList.add("open");
-    el("side-box-button").addEventListener("click", () => {
-      const willOpen = !sideBox.classList.contains("open");
-      sideBox.classList.toggle("open", willOpen);
-      sideBox.classList.toggle("closed", !willOpen); });
+    el("side-box-button").addEventListener("click", () => { const willOpen = !sideBox.classList.contains("open");
+      sideBox.classList.toggle("open", willOpen); sideBox.classList.toggle("closed", !willOpen); });
     if (this.onToggleMenu) el("menu-button").addEventListener("click", this.onToggleMenu);
     this._buildDeathBanner();
   }
@@ -78,16 +58,12 @@ export class HudController {
   _buildDeathBanner() {
     if (el("death-banner")) return;
     const banner = document.createElement("div");
-    banner.id = "death-banner";
-    banner.className = "hidden";
-    const title = document.createElement("div");
-    title.className = "death-title";
+    banner.id = "death-banner"; banner.className = "hidden";
+    const title = document.createElement("div"); title.className = "death-title";
     title.textContent = "\uD83D\uDC80 YOU DIED";
-    const sub = document.createElement("div");
-    sub.className = "death-sub";
+    const sub = document.createElement("div"); sub.className = "death-sub";
     sub.textContent = "Respawning in a safe grove in a few seconds...";
-    banner.append(title, sub);
-    document.body.appendChild(banner);
+    banner.append(title, sub); document.body.appendChild(banner);
   }
 
   _buildControlsGuide() {
@@ -112,6 +88,7 @@ export class HudController {
 
   _updateControlsGuide(selfState) {
     if (!this._objectiveEl) return;
+    if ((selfState.firebird_secs_remaining ?? 0) > 0) return; // Firebird banner owns the line.
     if (this.selectedSlot != null) {
       const t = "🔨 BUILD MODE [Slot " + (this.selectedSlot + 1) + "]: Left-Click (or Drag) on map to place · Right-Click to cancel";
       if (this._objectiveEl.textContent !== t) this._objectiveEl.textContent = t;
@@ -124,12 +101,17 @@ export class HudController {
     this._updateDeathBanner(selfState);
     this._setBar("resources", `${selfState.wood} 🪵`, `| ${selfState.biomass} 🌿 | ${selfState.carbon_credits ?? 0} ⚗`, Math.min(100, (selfState.wood / 500) * 100));
     this._setBar("carbon-emmision", `${Math.round(climateState?.carbon ?? 500)}/1000`,
-      "Carbon emission", ((climateState?.carbon ?? 500) / 1000) * 100);
-    const tempC = climateState?.temperature ?? 22;
-    const eventName = climateState?.active_event ?? "Cool";
+      "Smoke (Carbon)", ((climateState?.carbon ?? 500) / 1000) * 100);
+    const firebirdLeft = selfState.firebird_secs_remaining ?? 0;
+    if (firebirdLeft > 0) {
+      const firebird = `🔥 FIREBIRD FRENZY (${firebirdLeft.toFixed(1)}s)`;
+      if (this._objectiveEl) { this._objectiveEl.textContent = firebird; this._objectiveEl.classList.add("firebird"); }
+    } else if (this._objectiveEl) {
+      this._objectiveEl.classList.remove("firebird");
+    }
+    const tempC = climateState?.temperature ?? 22, eventName = climateState?.active_event ?? "Cool";
     const tempEl = el("temp");
-    tempEl.dataset.number = `${tempC.toFixed(1)}°C`;
-    tempEl.dataset.label = CLIMATE_LABEL[eventName] ?? eventName;
+    tempEl.dataset.number = `${tempC.toFixed(1)}°C`; tempEl.dataset.label = CLIMATE_LABEL[eventName] ?? eventName;
     tempEl.style.setProperty("--temp-color", tempToColor(tempC));
     tempEl.style.setProperty("--width", (((tempC - 14) / 16) * 100).toFixed(1));
 
@@ -159,17 +141,11 @@ export class HudController {
     const banner = el("death-banner");
     if (!banner) return;
     const dead = selfState.hp <= 0 || selfState.entity_id === 0;
-    if (dead) {
-      banner.classList.remove("hidden");
-      // A death must never leave the evolution modal stuck half-open.
-      const evo = el("evolution-modal");
-      if (evo && !evo.classList.contains("hidden")) {
-        evo.classList.add("hidden");
-        this._shownEvoLevel = null;
-      }
-    } else {
-      banner.classList.add("hidden");
-    }
+    banner.classList.toggle("hidden", !dead);
+    if (!dead) return;
+    // A death must never leave the evolution modal stuck half-open.
+    const evo = el("evolution-modal");
+    if (evo && !evo.classList.contains("hidden")) { evo.classList.add("hidden"); this._shownEvoLevel = null; }
   }
 
   _className(selfState) {
@@ -185,10 +161,7 @@ export class HudController {
       const box = document.querySelector(`.inventory-box[data-slot="${i}"]`);
       if (!box) continue;
       let sweep = box.querySelector(".cooldown-sweep");
-      if (!sweep) {
-        sweep = document.createElement("div");
-        sweep.className = "cooldown-sweep";
-        box.appendChild(sweep); }
+      if (!sweep) { sweep = document.createElement("div"); sweep.className = "cooldown-sweep"; box.appendChild(sweep); }
       const cd = selfState.hotbar_cooldowns?.[i] ?? 0;
       if (cd > 0) {
         sweep.style.background = "hsla(0, 0%, 0%, 0.55)";
@@ -207,11 +180,9 @@ export class HudController {
         if (box) box.classList.toggle("unlocked", i <= unlocked); }
       const cost = PIP_COSTS[unlocked] ?? null; // null => branch fully maxed
       const row = document.querySelector(`.small-image-container[data-branch="${branch}"]`);
-      if (row) {
-        const label = row.querySelector(".small-image");
+      if (row) { const label = row.querySelector(".small-image");
         if (label) label.textContent = `${BRANCH_EMOJI[branch]} ${branch.toUpperCase()} ${cost == null ? "(MAX)" : `(${cost}⚗)`}`;
-        row.classList.toggle("affordable", cost != null && (carbonCredits ?? 0) >= cost);
-      }
+        row.classList.toggle("affordable", cost != null && (carbonCredits ?? 0) >= cost); }
     }
   }
 
@@ -219,16 +190,13 @@ export class HudController {
     const name = this._className(selfState), emoji = CLASS_EMOJI[name] ?? "🌱";
     const hudEmoji = el("hud-class-emoji"); if (hudEmoji) hudEmoji.textContent = emoji;
     const showcase = el("class-showcase");
-    showcase.querySelector(".class-emoji").textContent = emoji;
-    showcase.querySelector(".class-title").textContent = name;
-    const credits = el("credits-pill");
-    if (credits) credits.textContent = `${selfState.carbon_credits ?? 0} ⚗`;
-    const badge = el("ability-badge");
+    showcase.querySelector(".class-emoji").textContent = emoji; showcase.querySelector(".class-title").textContent = name;
+    const credits = el("credits-pill"); if (credits) credits.textContent = `${selfState.carbon_credits ?? 0} ⚗`;
     const remaining = selfState.ability_cooldown_remaining ?? 0;
     const ready = remaining <= 0 && (selfState.energy ?? 0) >= 25;
+    const badge = el("ability-badge");
     badge.textContent = ready ? "Ready ⚡" : `${remaining.toFixed(1)}s`;
-    badge.classList.toggle("ready", ready);
-    badge.classList.toggle("on-cooldown", remaining > 0);
+    badge.classList.toggle("ready", ready); badge.classList.toggle("on-cooldown", remaining > 0);
     const slot = el("ability-slot"); if (slot) { slot.classList.toggle("ready", ready); slot.classList.toggle("on-cooldown", remaining > 0); }
   }
 

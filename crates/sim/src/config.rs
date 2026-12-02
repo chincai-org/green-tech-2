@@ -302,6 +302,29 @@ pub const KNOCKBACK_FORCE_FACTOR: f32 = 1.5;
 pub const KNOCKBACK_DISTANCE: f32 = TILE_SIZE * 1.5;
 
 // ---------------------------------------------------------------------------
+// Deterministic luck systems (LORE.md §3 — Slavic folklore luck layer)
+// ---------------------------------------------------------------------------
+
+/// Lucky Critical Chops: chance a grown-tree chop crits (LORE.md §3.1).
+pub const LUCKY_CRIT_CHANCE: f32 = 0.15;
+/// Lucky Critical Chops: Wood/XP yield multiplier on a crit.
+pub const LUCKY_CRIT_MULT: f32 = 2.5;
+/// Firebird Feather: drop chance on tree fell and Lumberjack kill (§3.2).
+pub const FIREBIRD_DROP_CHANCE: f32 = 0.10;
+/// Firebird Frenzy duration (10s at 30 TPS).
+pub const FIREBIRD_DURATION_TICKS: u64 = 300;
+/// Firebird Frenzy move-speed bonus (+35%).
+pub const FIREBIRD_SPEED_BONUS: f32 = 0.35;
+/// Firebird Frenzy melee/chop damage bonus (+50%).
+pub const FIREBIRD_DMG_BONUS: f32 = 0.50;
+/// Hard cap on the total additive speed bonus (+50%, no Stalker runaway).
+pub const SPEED_BONUS_CAP: f32 = 0.50;
+/// Leshy's Lucky Stump: jackpot chance on overgrowth harvest (§3.3).
+pub const STUMP_JACKPOT_CHANCE: f32 = 0.25;
+/// Blessed Golden Sapling: chance on Slot 1 plant (§3.4).
+pub const BLESSED_SAPLING_CHANCE: f32 = 0.08;
+
+// ---------------------------------------------------------------------------
 // Bots (DESIGN.md §5.1)
 // ---------------------------------------------------------------------------
 

@@ -109,6 +109,12 @@ export class AudioEngine {
       case "hurt":
         this._osc("square", 200, t, 0.12, 0.25, 80);
         break;
+      case "lucky":
+        [1046.5, 1318.5, 1568.0].forEach((f, i) => this._osc("sine", f, t + i * 0.07, 0.3, 0.22)); // C6 -> E6 -> G6
+        break;
+      case "frenzy":
+        [1046.5, 1318.5, 1568.0].forEach((f, i) => this._osc("sine", f, t + i * 0.07, 0.3, 0.22)); // C6 -> E6 -> G6
+        break;
       default:
         break;
     }

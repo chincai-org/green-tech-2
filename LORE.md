@@ -1,0 +1,134 @@
+# LORE.md — Lukomorye's Last Grove: Story, Zero-Tutorial Clarity & Lucky Mechanics
+**Green Tech 2: Eco-Wars (.io) — Lore & Luck Systems Design (Flavor Layer Only)**
+> This document is **flavor, UX clarity, and new RNG mechanics only**. It renames display labels and adds luck systems in `crates/sim`. **All existing protocol IDs, entity IDs, wire enums, and constants from `SPEC.md` / `DESIGN.md` stay byte-identical.** Nothing here may require editing `DESIGN.md` or `SPEC.md`.
+
+---
+
+## 1. The Story of Lukomorye's Last Grove
+
+*"At the ocean's edge stands the oak of Lukomorye; a golden chain winds around it…"* — Pushkin, *Ruslan and Lyudmila* (prologue).
+
+**The Grove (the map).** The `200×200` world is **Lukomorye**, the sacred oak-forest by the sea whose trees chain the sky to the earth. The old guardian **Leshy** — shapeshifting forest lord with a lichen beard and bark-colored skin — is fading. As the world's **Smoke (Carbon, 0–1000)** rises and the **World Fever (Temperature, 14°C–30°C)** climbs, Leshy loses his strength and can no longer shepherd the wild alone.
+
+**The Sprouts (players).** Each player is a **Sprout** — one of Leshy's `leshonki`, his leaf-children, sent out to regrow the forest. You are born small (Sproutling, `100 HP`), and every tree you plant feeds Leshy; every tree you chop *well* (never greedily — the forest forgives the axe, not the fire) is a gift he returns as Wood. Sprouts grow through three **Evolutions** (Levels 5/10/15: Guardian / Bio-Engineer / Stalker lines) — already specced in `DESIGN.md` §4; flavor stays as-is.
+
+**The Iron-Tooth Guild (the enemy faction).** From beyond the fiery river marches the **Iron-Tooth Guild**, sworn to **Koschei the Deathless** — the withered skeletal merchant-king whose death is hidden in a needle inside an egg inside a duck, so *he cannot be killed, only bankrupted*. Koschei's lust is gold and smoke: he pays mortal mercenaries to grind Lukomorye into charcoal credits.
+- **🪓 Lumberjacks** — hired choppers in gray (existing `Regular Lumberjack`).
+- **⛓️ Chainsaw Brutes** — Guild enforcers with iron teeth (from Baba Yaga's epithet *"with iron teeth"*, reframed as the Guild's signature iron jaws).
+- **🚜 Bulldozer Mechs** — Guild siege engines.
+- **🎩 The CEO Polluter** — Koschei's tax-collector, a mortal magnate in a top hat who burns groves for quarterly profit.
+- **🔥 The Mega-Lumberjack** — the Guild's iron giant, unleashed when the Fever runs hot.
+**All existing entity IDs/HP/speeds/damage tables in `DESIGN.md` §5.2 remain unchanged — this is a pure rename of *display strings* only.**
+
+**Why the world heats up.** Guild smoke pushes **Smoke (Carbon)** up; living trees pull it down. Fever triggers the six **Fever Events** (existing climate events, re-labeled in UI copy only): **🌸 Gaia Bloom** (Leshy's blessing returns), **🌤️ Temperate**, **🌫️ Smog Haze**, **🌧️ Acid Rain**, **🪓 Iron Giant Alert** (Mega-Lumberjack), **🔥 World Fever Catastrophe**.
+
+**Baba Yaga's hut cameo (ambient, zero gameplay cost).** Deep in the map corners, decorative **chicken-legged hut stumps** (`OvergrowthPatch`-style harvestable nodes) slowly rotate and creak. Harvesting one risks a **Leshy's Lucky Stump** roll (§3.3) — Baba Yaga's hut is where lost luck goes to be found. *Pure visual re-skin of existing overgrowth/harvest nodes; no new entity type required if infeasible — drop the hut art, keep the stump roll.*
+
+**The Golden Acorn (economy flavor).** Carbon Credits (`⚡`) are re-framed in UI copy as **Golden Acorns** — seeds of the Sacred Oak, the only currency Koschei truly fears because planting them starves his smoke empire. Protocol/wire name stays `CarbonCredits`. Client label only: `⚡ 1,250` (do **not** rename in code, tooltips may say "Golden Acorns").
+
+**Rename table (display strings ONLY — code/protocol identifiers untouched):**
+| Code identifier (unchanged) | New display name (client copy) |
+| :--- | :--- |
+| `Wood` | Wood 🪵 |
+| `Biomass` | Biomass 🌿 |
+| `Carbon` (meter) | SMOKE (bar label "SMOKE 500/1000") |
+| `CarbonCredits` | Golden Acorns ⚡ (tooltip only; HUD shows ⚡) |
+| `Temp` / climate events | FEVER + event names above |
+| Lumberjack faction | The Iron-Tooth Guild |
+| Sprout | Sprout — child of Leshy |
+| Police (cosmetic copy) | Leshy's Watch / Grove Wardens (tooltip text; sprite `#40E0D0` unchanged) |
+
+---
+
+## 2. Zero-Tutorial Instant Clarity (3-Second Rule)
+
+**Goal:** any new player, no language fluency required, understands: *green thing = me, gray things = enemies, press 1 to plant, click trees to chop.*
+
+### 2.1 Hotbar — 1-Word Labels + Unmistakable Icons
+Bottom-center 5-slot bar (existing DOM). Every slot: **one word, one emoji-style custom SVG, cost tag under the icon.** No tooltips needed to understand function.
+
+| Slot | Hotkey | LABEL (14px, bold, uppercase, white) | Icon (crisp custom SVG, 1 shape + 1 color) | Cost tag |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `1`/`T` | **PLANT** | Sapling: green stem + 2 leaves (`#00ff00`), the existing `tree.png` in slot art is kept behind the label | `2 🪵` |
+| 2 | `2`/`P` | **GUARD** | Shield with badge cross (`#ff0000` badge + `#40E0D0` shield face) | `50 🪵` |
+| 3 | `3` | **SOLAR** | Sun disc with rays (`#f1c40f`) | `25 🪵 10 🌿` |
+| 4 | `4`/`R` | **WALL** | 3 vertical brick bars + 2 thorns (`#2e8b57`) | `12 🪵 4 🌿` |
+| 5 | `5` | **TURRET** | Turret head: triangle on base + muzzle dot (`#e67e22`) | `70 🪵 30 🌿` |
+
+Icon test (acceptance): show icon with label hidden → 5/5 test players guess function. No icon may reuse another slot's silhouette or color.
+
+### 2.2 The 3-Step Visual Intro Card (first join, per account/browser, `localStorage["gt2_intro_seen"]`)
+One semi-transparent dark card, centered, ~380px wide, no text walls:
+
+```
+┌────────────────────────────────────────────┐
+│        🌱 LUKOMORYE'S LAST GROVE 🌱         │
+│                                            │
+│  🪓  1. CHOP TREES        [E / Click]      │
+│      (icon: axe + tree, arrow to a tree)   │
+│                                            │
+│  🏗️  2. BUILD YOUR BASE    [Keys 1–5]      │
+│      (icon: mini hotbar with slot 1 lit)   │
+│                                            │
+│  🐣  3. SURVIVE & EVOLVE   [WASD + Space]  │
+│      (icon: Sprout → Level 5 Warden arrow) │
+│                                            │
+│         [ click anywhere to start ]        │
+└────────────────────────────────────────────┘
+```
+- **Auto-dismiss triggers (whichever first):** click/tap anywhere · any WASD/Arrow keypress · hotkey `1–5` or `E` press · **10s fade-out timer**.
+- Implementation: `client/js/intro.js` ES6 module, `keydown`/`pointerdown` listeners, CSS `opacity` transition `600ms`, `pointer-events: none` once fading. Game input continues underneath (card never blocks the sim; it overlays but doesn't capture WASD — only its own click-to-dismiss). Never shown mid-match, never on reconnect.
+
+---
+
+## 3. Addictive Deterministic Luck Systems (`crates/sim`)
+
+All rolls use the **existing seeded `self.rng`** (`World`'s deterministic RNG). All luck outcomes emit **new `StepEvents` variants** appended to the existing events enum (additive protocol change — new optional fields on existing snapshot/event structs only; old clients ignore unknown). Every event carries `player_id` + `world_pos` so the client can render floating text/particles server-authoritatively.
+
+**Shared client juice:** gold floating text (rise 40px, 1.2s, 900ms fade), gold spark particle burst (8–14 particles), lucky chime (`audio.js`: short 2-note sine arpeggio `C6→G6`).
+
+### 3.1 Lucky Critical Chops — `15%`
+- **Roll point:** `crates/sim/combat.rs` / harvest resolution, when a chop `E`/click *destroys or yields from* a grown tree (Young/Mature/Ancient; not Sapling uproot).
+- `if self.rng.next_f64() < 0.15 { crit = true }`
+- **Effect:** `2.5×` Wood **and** XP for that yield (e.g. Mature Tree: `12 🪵 → 30 🪵`, `+15 XP → +38 XP`, rounded down).
+- **Event:** `LuckyCrit { player, pos }` → client shows `"⚡ LUCKY CRIT!"` gold text + sparks. Deterministic: same seed + input stream → same crits (verified by extending `golden_determinism_test`'s hash — crits mutate state, so they are covered automatically).
+
+### 3.2 Firebird Feather Drop — `10%`
+- **Roll point:** on tree-fell (harvest completion) **and** on Lumberjack-faction kill. `if self.rng.next_f64() < 0.10`.
+- **Effect (10.0s, on the player):** **Firebird Frenzy** — `+35%` move speed (walk `180→243`, sprint `320→432 u/s`), `+50%` melee/chop damage, golden aura. Buff struct on player entity: `firebird_until: Option<Tick>` (expires naturally in `step()`; no timer thread — deterministic).
+- **Event:** `FirebirdFrenzy { player, pos }` → top-center gold banner `"🔥 FIREBIRD FRENZY!"` (2.5s), feather-glow aura ring on sprite, fire-chime SFX. Stacks with class speed bonuses multiplicatively? **No — additive with a hard cap at `+50%` total speed bonus** to avoid Stalker+Frenzy runaway.
+- **Lore:** a glowing golden tail-feather of the Zhar-Ptitsa falls where the tree/foe fell — "one feather can light a whole room."
+
+### 3.3 Leshy's Lucky Stump / Mystery Chest — `25%` on `OvergrowthPatch` harvest
+- **Roll point:** `economy.rs` overgrowth/patch harvest resolution. `if self.rng.next_f64() < 0.25` → jackpot roll (uniform `1/4` each, via `self.rng.next_range(0..4)` or `% 4` on a `next_u32`):
+  1. `🪵 Timber Jackpot` → `+45 Wood` (clamped to 999)
+  2. `⚗️ Golden Acorn` → `+35 Carbon Credits`
+  3. `💖 Leshy's Blessing` → Full HP heal + Energy refilled to `100`
+  4. `🔥 Instant Firebird Frenzy` → apply §3.2 buff immediately
+- **Event:** `MysteryChest { player, pos, reward }` → chest-pop animation at the stump, reward name floats up. Lore: Baba Yaga's hut left its luck-stump behind.
+- **Addiction hook:** variable-ratio reinforcement — chest pop sound + "?" icon above harvestable patches in the renderer so players *seek out* patches (existing nodes, just get a small `?` bobbing glyph client-side).
+
+### 3.4 Blessed Golden Sapling — `8%` on Slot 1 plant
+- **Roll point:** `economy.rs`/placement path for hotbar slot 1. `if self.rng.next_f64() < 0.08`.
+- **Effect:** the planted sapling becomes a **Lucky Golden Sapling**: growth stage durations **÷2** (Sapling `6.0s→3.0s`, Young `18s→9s`), harvest yields **×2** Wood/Biomass, sequestration **×2** carbon offset, and it grants **×2 Credits/s** if later upgraded into Eco-Shrine. Flag on the tree entity: `blessed: bool` (one field; snapshot gets an optional bit).
+- **Visual:** golden trunk tint + sparkle motes + `✨` above it while a sapling. **Event:** `BlessedSapling { pos }`.
+- **Note:** cannot double-dip with GROVE Pip 1 (`3.5s`) — apply as `min(3.5s, base/2)` for stage 1 to keep GROVE Pip 1 meaningful. Yields stack multiplicatively with GROVE Pip 1 `+25%` (golden luck is meant to feel huge).
+
+### 3.5 Implementation Checklist (for the Rust worker)
+1. `crates/sim/src/config.rs`: add `LUCKY_CRIT_CHANCE: f64 = 0.15`, `LUCKY_CRIT_MULT: f64 = 2.5`, `FIREBIRD_DROP_CHANCE: f64 = 0.10`, `FIREBIRD_DURATION_TICKS: u32 = 300` (10s × 30 TPS), `FIREBIRD_SPEED_BONUS: f64 = 0.35`, `FIREBIRD_DMG_BONUS: f64 = 0.50`, `STUMP_JACKPOT_CHANCE: f64 = 0.25`, `BLESSED_SAPLING_CHANCE: f64 = 0.08`, `SPEED_BONUS_CAP: f64 = 0.50`.
+2. `entities.rs`: `firebird_until: Option<u64>` (tick) on Sprout; `blessed: bool` on Tree.
+3. `combat.rs` / `economy.rs`: insert the four roll points, **always after** cost/state mutation, using `self.rng` (never a new RNG — determinism invariant).
+4. `lib.rs` `StepEvents`: add `LuckyCrit`, `FirebirdFrenzy`, `MysteryChest`, `BlessedSapling` variants (serde; JSON+MsgPack round-trip tests per Hard Gate 1).
+5. `step.rs`: expire `firebird_until` when `tick > firebird_until`; cap total speed bonus at `+50%`.
+6. Tests: (a) seeded statistical test — 100k crit rolls over N harvests lands in `15% ± 0.3%`; (b) determinism hash still identical across two worlds; (c) `headless_bot_arena_3000_ticks` still < 2s (rolls are O(1), no perf risk); (d) firebird expiry restores base speed exactly.
+7. Client: `client/js/effects.js` — floating gold text queue, frenzy banner div, aura ring, chest pop; all driven by the four new events in the snapshot stream. Intro card in `client/js/intro.js`.
+
+---
+
+## 4. Atmosphere Palette (quick reference for the client worker)
+- Base forest `#1c6340` (unchanged). Luck color: **gold `#ffd700`** (crit text, frenzy aura, golden sapling, acorns). Firebird accent: **ember `#ff7b25`**. Guild/iron: **`#808080` + rust `#6e3b1f`**. Leshy green: **moss `#4a7c2f`**.
+- Ambient one-liners (event feed, optional): `"Leshy murmurs: the forest remembers."`, `"The Iron-Tooth Guild marches."`, `"A feather of the Firebird drifts down…"`, `"Baba Yaga's hut creaks in the distance."`
+- Audio: existing hybrid engine; luck chime (2-note sine), frenzy fanfare (perfect-5th sawtooth swell), chest pop (filtered noise + pitch-up blip).
+
+---
+*Lore accuracy notes (researched): Leshy = shapeshifting Slavic forest guardian who misguides wanderers, protects the woods, favored gifts of eggs/bread; Koschei the Deathless = skeletal near-immortal whose death hides in a needle-in-egg-in-duck-in-hare-in-chest, loves gold; Zhar-Ptitsa/Firebird = glowing bird whose golden feathers never stop shining; Baba Yaga = "with iron teeth," hut on chicken legs deep in the forest, ambiguous helper/hazard. (Sources: Wikipedia — Leshy, Koschei, Firebird (Slavic folklore), Baba Yaga.)*

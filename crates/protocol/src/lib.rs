@@ -632,6 +632,9 @@ pub struct SelfHudState {
     pub equipped_cosmetics: EquippedCosmeticsDto,
     pub active_bounty: Option<BountyDto>,
     pub supporter_badge: bool,
+    /// Firebird Frenzy buff seconds remaining (LORE.md §3.2; 0 = inactive).
+    #[serde(default)]
+    pub firebird_secs_remaining: f32,
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -679,6 +682,12 @@ pub struct EntitySnapshotDto {
     pub slowed: bool,
     /// Energy shield HP (LAW pip 3 Eco-Rangers, Gaia-tier effects).
     pub shield_hp: u16,
+    /// Blessed Golden Sapling flag on trees (LORE.md §3.4).
+    #[serde(default)]
+    pub blessed: bool,
+    /// Firebird Frenzy active flag on Sprouts (LORE.md §3.2).
+    #[serde(default)]
+    pub firebird_active: bool,
 }
 
 /// One live projectile in a `Snapshot`.
@@ -1323,6 +1332,7 @@ mod tests {
                 amount: 120,
             }),
             supporter_badge: true,
+            firebird_secs_remaining: 4.2,
         }
     }
 
@@ -1360,6 +1370,8 @@ mod tests {
             poisoned: true,
             slowed: false,
             shield_hp: 220,
+            blessed: false,
+            firebird_active: true,
         }
     }
 
@@ -1394,6 +1406,8 @@ mod tests {
                     poisoned: false,
                     slowed: false,
                     shield_hp: 0,
+                    blessed: false,
+                    firebird_active: false,
                 },
                 EntitySnapshotDto {
                     id: 3,
@@ -1418,6 +1432,8 @@ mod tests {
                     poisoned: false,
                     slowed: false,
                     shield_hp: 0,
+                    blessed: true,
+                    firebird_active: false,
                 },
             ],
             projectiles: vec![ProjectileDto {

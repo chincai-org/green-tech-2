@@ -65,8 +65,7 @@ export class Renderer {
       const prevHp = this.lastHpById.get(e.id);
       if (prevHp !== undefined && e.hp < prevHp) this.hitFlashById.set(e.id, now + HIT_FLASH_MS);
       this.lastHpById.set(e.id, e.hp);
-      const flashing = (this.hitFlashById.get(e.id) ?? 0) > now;
-      if (flashing) s.x += Math.sin(now * 0.08) * 4;
+      const flashing = (this.hitFlashById.get(e.id) ?? 0) > now; if (flashing) s.x += Math.sin(now * 0.08) * 4;
       switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
@@ -84,6 +83,8 @@ export class Renderer {
       if (e.stunned) this._dot(ctx, s, "#ffff00", 0); } }
   _tree(ctx, e, s, state) {
     const stage = e.tree_stage || "Sapling", size = TREE_SZ[stage] ?? 48, img = this._img("tree");
+    if (e.blessed) { this._aura(ctx, s.x, s.y, size * 0.65, "rgba(255, 215, 0, 0.32)"); // Blessed Golden Sapling: shimmer + ✨
+      ctx.save(); ctx.font = "13px 'Segoe UI Emoji','Noto Color Emoji',sans-serif"; ctx.textAlign = "center"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText("✨", s.x, s.y - size / 2 - 20); ctx.fillStyle = "#ffd700"; ctx.fillText("✨", s.x, s.y - size / 2 - 20); ctx.restore(); }
     if (e.owner_id != null && e.owner_id === state?.self_state?.player_id) this._ownerRing(ctx, s);
     if (stage === "Sapling") { // legacy green sapling + growth countdown text (60..0)
       if (img) ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
@@ -107,8 +108,7 @@ export class Renderer {
         ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(txt, s.x, s.y - size / 2 - 14);
         ctx.fillStyle = "#ffd700"; ctx.fillText(txt, s.x, s.y - size / 2 - 14); ctx.restore(); } }
     const cos = state?.self_state?.equipped_cosmetics?.tree; // Sakura / Cyber-Pine variants
-    if (cos === "tree_cherry_blossom") this._canopy(ctx, s, size, "#ffb7c5");
-    else if (cos === "tree_cyber_pine") this._canopy(ctx, s, size, "#00f5d4"); }
+    if (cos === "tree_cherry_blossom") this._canopy(ctx, s, size, "#ffb7c5"); else if (cos === "tree_cyber_pine") this._canopy(ctx, s, size, "#00f5d4"); }
   _canopy(ctx, s, size, color) {
     ctx.save(); ctx.globalAlpha = 0.55; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x, s.y - size * 0.2, size * 0.55, 0, 6.284); ctx.fill(); ctx.restore(); }
   _sprout(ctx, e, s, state) {
@@ -124,6 +124,8 @@ export class Renderer {
     if (skin === "skin_daisy") this._aura(ctx, s.x, s.y, 30, "rgba(255,255,200,0.35)");
     if (skin === "skin_solar_knight") this._aura(ctx, s.x, s.y, 32, "rgba(0,229,255,0.3)");
     if (skin === "skin_gaia_avatar") this._aura(ctx, s.x, s.y, 36, "rgba(80,255,120,0.35)");
+    if (e.firebird_active) { const p = 0.75 + 0.25 * Math.abs(Math.sin(performance.now() * 0.006)); this._aura(ctx, s.x, s.y, 34 * p, "rgba(255, 123, 37, 0.35)"); // Firebird Frenzy ember-gold aura
+      ctx.save(); ctx.globalAlpha = p; ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, 40 * p, 0, 6.284); ctx.stroke(); ctx.restore(); }
     const img = this._img(SPROUT_IMGS[e.facing] || "sproutFront");
     if (img) ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
     else { ctx.fillStyle = "#2e8b57"; ctx.beginPath(); ctx.arc(s.x, s.y, size / 2, 0, 6.284); ctx.fill(); }
@@ -265,7 +267,9 @@ export class Renderer {
   _overgrowth(ctx, e, s) { // wild berry/biomass bush + 🌿 +12 harvest tag
     this._aura(ctx, s.x, s.y, 26, "rgba(46,204,113,0.22)"); for (const [x, y, r, c] of [[s.x - 7, s.y + 3, 18, "#1b7a43"], [s.x + 8, s.y + 2, 17, "#27ae60"], [s.x, s.y - 5, 16, "#2ecc71"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.fill(); }
     ctx.save(); ctx.shadowColor = "rgba(0,245,212,0.8)"; ctx.shadowBlur = 6; for (const [x, y, c] of [[s.x - 10, s.y - 4, "#00f5d4"], [s.x + 11, s.y - 2, "#ffd700"], [s.x - 2, s.y + 8, "#00f5d4"], [s.x + 4, s.y - 12, "#ffd700"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 6.284); ctx.fill(); } ctx.restore();
-    ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText("🌿 +12", s.x, s.y - 24); ctx.fillStyle = "#7dffa8"; ctx.fillText("🌿 +12", s.x, s.y - 24); }
+    const bob = Math.sin(performance.now() * 0.005) * 3; // bobbing golden "?" — Leshy's Lucky Stump badge
+    ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText("🌿 +12", s.x - 8, s.y - 24); ctx.fillStyle = "#7dffa8"; ctx.fillText("🌿 +12", s.x - 8, s.y - 24);
+    ctx.font = "bold 16px 'Segoe UI', sans-serif"; ctx.strokeText("?", s.x + 18, s.y - 25 + bob); ctx.fillStyle = "#ffd700"; ctx.fillText("?", s.x + 18, s.y - 25 + bob); }
   _meleeTargetRing(ctx, state, shake) { // dashed gold ring on nearest Tree/Overgrowth/Lumberjack within 200px
     const self = state.entities.find((e) => e.id === state.self_state.entity_id); if (!self) return; let best = null, bestD = 200;
     for (const e of state.entities) if (e.id !== self.id && (e.kind === "Tree" || e.kind === "OvergrowthPatch" || String(e.kind).includes("Lumberjack"))) { const d = Math.hypot(e.x - self.x, e.y - self.y); if (d < bestD) { best = e; bestD = d; } }
