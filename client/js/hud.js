@@ -282,7 +282,6 @@ export class HudController {
     this._climateBannerTimer = setTimeout(() => banner.classList.add("hidden"), 5000);
   }
   getSelectedSlot() { return this.selectedSlot; }
-
   setSelectedSlot(slot) {
     // Pure setter: never toggles and never re-enters onSelectSlot (fixes the
     // historical selectSlot <-> setSelectedSlot infinite mutual deselect).
@@ -294,8 +293,7 @@ export class HudController {
   _paintSlot(slot) {
     if (slot === null || slot === undefined) return;
     const box = document.querySelector(`.inventory-box[data-slot="${slot}"]`);
-    if (box) box.classList.toggle("selected", slot === this.selectedSlot);
-  }
+    if (box) box.classList.toggle("selected", slot === this.selectedSlot); }
 }
 
 export { CLASS_EMOJI, CLIMATE_LABEL, tempToColor };
