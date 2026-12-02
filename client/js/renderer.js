@@ -33,7 +33,12 @@ export class Renderer {
     this.lastHpById = new Map(); this.hitFlashById = new Map(); this.emotes = new Map(); this._lastDraw = performance.now();
     for (const [key, path] of Object.entries(IMG_PATHS)) { const img = new Image(); img.src = path; this.images[key] = img; }
     this.resize(); addEventListener("resize", () => this.resize()); }
-  resize() { this.canvas.width = innerWidth; this.canvas.height = innerHeight; this.w = this.canvas.width; this.h = this.canvas.height; }
+  resize() { // HiDPI: backing store scaled by devicePixelRatio (clamped 1..=2); w/h stay in CSS pixels.
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    this.dpr = dpr;
+    this.canvas.width = Math.floor(innerWidth * dpr);
+    this.canvas.height = Math.floor(innerHeight * dpr);
+    this.w = innerWidth; this.h = innerHeight; }
   worldToScreen(x, y, sh = { x: 0, y: 0 }) { return { x: x - this.camera.x + this.w / 2 + sh.x, y: y - this.camera.y + this.h / 2 + sh.y }; }
   screenToWorld(sx, sy) { return { x: sx + this.camera.x - this.w / 2, y: sy + this.camera.y - this.h / 2 }; }
   setCamera(x, y) { this.camera.x = x; this.camera.y = y; }
@@ -49,7 +54,7 @@ export class Renderer {
     this.swingTimer = Math.max(0, this.swingTimer - Math.max(0, now - this._lastDraw)); this._lastDraw = now;
     if (state?.entities) this._pruneTrackedIds(state.entities);
     for (const [id, em] of this.emotes) { if (em.expires <= now) this.emotes.delete(id); } // prune expired bubbles
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#1c6340"; ctx.fillRect(0, 0, this.w, this.h); // dark forest green
+    const dpr = this.dpr || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#1c6340"; ctx.fillRect(0, 0, this.w, this.h); // dark forest green
     if (!state) return;
     this._gridLines(shake);
     if (state.entities) this._entities(ctx, state.entities, shake, state, now);

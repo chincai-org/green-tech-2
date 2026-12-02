@@ -49,6 +49,9 @@ export class HudController {
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
     this._catastropheBanner = false;
     this._shownEvoLevel = null;
+    // Last written bar values keyed by element id: skip redundant 60 FPS DOM
+    // writes in _setBar when number/label/width are unchanged.
+    this._barCache = new Map();
     this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
       box.addEventListener("click", (e) => { e.stopPropagation();
@@ -194,8 +197,13 @@ export class HudController {
     return typeof raw === "string" ? raw : (raw?.name ?? String(raw ?? "Sproutling")); }
   _setBar(id, number, label, pct) {
     const bar = el(id);
-    bar.dataset.number = number; bar.dataset.label = label;
-    bar.style.setProperty("--width", Math.max(0, Math.min(100, pct)).toFixed(1)); }
+    if (!bar) return;
+    const width = Math.max(0, Math.min(100, pct)).toFixed(1);
+    let cached = this._barCache.get(id);
+    if (!cached) { cached = {}; this._barCache.set(id, cached); }
+    if (cached.number !== number) { bar.dataset.number = number; cached.number = number; }
+    if (cached.label !== label) { bar.dataset.label = label; cached.label = label; }
+    if (cached.width !== width) { bar.style.setProperty("--width", width); cached.width = width; } }
 
   _updateHotbar(selfState) {
     for (let i = 0; i < 5; i++) {

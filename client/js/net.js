@@ -9,6 +9,10 @@ export class NetClient {
     this.catalog = null;
     this.ws = null;
     this.wsHandlers = null;
+    // Auto-reconnect state: exponential backoff 1s -> 2s -> 4s -> 8s (cap).
+    this._wsBackoffMs = 0;
+    this._wsBackoffTimer = null;
+    this._wsIntentionalClose = false;
   }
 
   // -- REST core -----------------------------------------------------------
@@ -116,14 +120,16 @@ export class NetClient {
 
   connectWs(handlers) {
     this.wsHandlers = handlers || {};
+    this._wsIntentionalClose = false;
+    return this._connectWs();
+  }
+
+  _connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     this.ws = new WebSocket(`${proto}//${location.host}/ws`);
     this.ws.onopen = () => {
-      this._send({
-        type: "join",
-        display_name: this.user?.display_name || "Sprout",
-        session_token: this.sessionToken,
-      });
+      // Re-join on every (re)connect with the current name & session token.
+      this.sendJoin();
       this._send({
         type: "viewport",
         width: window.innerWidth,
@@ -134,11 +140,41 @@ export class NetClient {
     this.ws.onmessage = (ev) => {
       let msg = null;
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
+      if (msg?.type === "welcome") this._wsBackoffMs = 0; // server accepted us: reset backoff
       this.wsHandlers.onMessage?.(msg);
     };
-    this.ws.onclose = () => this.wsHandlers.onClose?.();
+    this.ws.onclose = () => {
+      this.wsHandlers.onClose?.();
+      if (!this._wsIntentionalClose) this._scheduleReconnect();
+    };
     this.ws.onerror = () => this.wsHandlers.onError?.();
     return this.ws;
+  }
+
+  _scheduleReconnect() {
+    if (this._wsBackoffTimer) return; // a reconnect is already pending
+    const delay = this._wsBackoffMs || 1000;
+    this._wsBackoffMs = Math.min(delay * 2, 8000);
+    this._wsBackoffTimer = setTimeout(() => {
+      this._wsBackoffTimer = null;
+      this._connectWs();
+    }, delay);
+  }
+
+  /** Intentional teardown: no auto-reconnect is scheduled. */
+  disconnectWs() {
+    this._wsIntentionalClose = true;
+    clearTimeout(this._wsBackoffTimer);
+    this._wsBackoffTimer = null;
+    if (this.ws) { try { this.ws.close(); } catch (_) { /* already closed */ } }
+  }
+
+  sendJoin() {
+    this._send({
+      type: "join",
+      display_name: this.user?.display_name || "Sprout",
+      session_token: this.sessionToken,
+    });
   }
 
   _send(obj) {
