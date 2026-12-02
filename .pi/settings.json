@@ -1,0 +1,9 @@
+{
+  "lsp": {
+    "servers": {
+      "rust-analyzer": {
+        "disabled": true
+      }
+    }
+  }
+}
