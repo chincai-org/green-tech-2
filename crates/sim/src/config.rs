@@ -289,8 +289,9 @@ pub const MEGA_EMISSION_PER_SEC: f32 = 20.0;
 pub const LUMBERJACK_RADIUS: f32 = TILE_SIZE * 0.45;
 /// A* search range (tiles) for the Lumberjack faction.
 pub const LUMBERJACK_PATHFIND_RANGE_TILES: i32 = 50;
-/// Minimum simultaneous regular Lumberjacks ("always" present).
-pub const MIN_REGULAR_LUMBERJACKS: u32 = 30;
+/// Minimum simultaneous regular Lumberjacks ("always" present; DESIGN.md
+/// caps the escalation at 16 via `MAX_REGULAR_LUMBERJACKS`).
+pub const MIN_REGULAR_LUMBERJACKS: u32 = 12;
 /// Maximum simultaneous regular Lumberjacks (time & carbon escalation cap).
 pub const MAX_REGULAR_LUMBERJACKS: u32 = 40;
 /// Knockback: moveBy impulse decayed over this many ticks (`SPEC.md` §4.2).

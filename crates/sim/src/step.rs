@@ -726,6 +726,9 @@ impl World {
                 cause: "boss".into(),
             });
         }
+        // Notify the WaveDirector BEFORE removal so wave/boss spawn pacing
+        // never starves (every Lumberjack death must decrement the director).
+        self.director.observe_count(kind, -1);
         self.remove_entity(id);
     }
 
@@ -920,9 +923,13 @@ impl World {
                             break;
                         }
                     } else {
-                        if e.kind.is_lumberjack_faction()
-                            && dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius()
-                        {
+                        let in_range =
+                            dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius();
+                        // Friendly turret/police shots hit Lumberjacks and enemy
+                        // Sprouts (owner-relative PvP defense).
+                        let enemy_sprout = e.kind == EntityKind::Sprout
+                            && e.body.owner() != Some(p.owner);
+                        if (e.kind.is_lumberjack_faction() || enemy_sprout) && in_range {
                             hit = Some((id, 0));
                             break;
                         }
@@ -944,12 +951,17 @@ impl World {
                             || e.kind.is_structure()
                     } else {
                         e.kind.is_lumberjack_faction()
+                            || (e.kind == EntityKind::Sprout
+                                && e.body.owner() != Some(p.owner))
                     };
                     if enemy {
                         e.last_hit_by = Some(p.id);
+                        let kind = e.kind;
                         let killed = e.take_damage(p.damage);
-                        if killed && e.kind.is_lumberjack_faction() {
+                        if killed && kind.is_lumberjack_faction() {
                             self.kill_lumberjack(tid, Some(p.owner));
+                        } else if killed && kind == EntityKind::Sprout {
+                            self.kill_sprout(tid, Some(p.owner), "projectile");
                         }
                     }
                 }
@@ -1689,7 +1701,22 @@ impl World {
                     } else {
                         TILE_SIZE * ECO_TURRET_RANGE_TILES
                     };
-                    if let Some(target) = self.nearest_lumberjack(sx, sy, range) {
+                    // Turrets target the nearest Lumberjack OR the nearest
+                    // enemy Sprout (base-defense PvP), whichever is closer.
+                    let target = self
+                        .nearest_lumberjack(sx, sy, range)
+                        .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty)))
+                        .into_iter()
+                        .chain(
+                            self.nearest_enemy_sprout(sx, sy, range, owner)
+                                .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty))),
+                        )
+                        .min_by(|a, b| {
+                            a.2.partial_cmp(&b.2)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|(tx, ty, _)| (tx, ty));
+                    if let Some(target) = target {
                         if self.bump_structure_timer(sid, interval) {
                             let (tx, ty) = target;
                             let (dx, dy) = normalize(tx - sx, ty - sy);
@@ -1763,6 +1790,24 @@ impl World {
             .map(|(lx, ly, _)| (lx, ly))
     }
 
+    /// Nearest enemy (not `owner`-owned) Sprout position within `range`.
+    fn nearest_enemy_sprout(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        owner: PlayerId,
+    ) -> Option<(f32, f32)> {
+        self.entities_iter()
+            .filter(|e| {
+                e.kind == EntityKind::Sprout && e.body.owner() != Some(owner)
+            })
+            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
+            .filter(|&(_, _, d)| d <= range)
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(sx, sy, _)| (sx, sy))
+    }
+
     fn step_police_officers(&mut self) {
         let officer_ids: Vec<EntityId> = self
             .entities_iter()
@@ -1792,7 +1837,8 @@ impl World {
                 .map(|p| p.unlocked_pips.law)
                 .unwrap_or(0);
 
-            // Retarget each decision: nearest Lumberjack within patrol leash.
+            // Retarget each decision: nearest Lumberjack within patrol leash,
+            // or the nearest enemy Sprout (PvP enforcement) as a fallback.
             let leash = TILE_SIZE * POLICE_PATROL_TILES;
             let target = self
                 .nearest_lumberjack(
@@ -1800,7 +1846,15 @@ impl World {
                     station_y,
                     leash + TILE_SIZE * POLICE_RANGE_TILES,
                 )
-                .or_else(|| self.nearest_lumberjack(ox, oy, TILE_SIZE * 14.0));
+                .or_else(|| self.nearest_lumberjack(ox, oy, TILE_SIZE * 14.0))
+                .or_else(|| {
+                    self.nearest_enemy_sprout(
+                        ox,
+                        oy,
+                        TILE_SIZE * POLICE_RANGE_TILES,
+                        owner,
+                    )
+                });
 
             fire_cd = (fire_cd - DT).max(0.0);
             let mut new_facing = self.entity(oid).map(|e| e.facing()).unwrap_or(Direction::Front);
@@ -1949,28 +2003,78 @@ impl World {
                 let target_kind = self.entity(tid).map(|e| e.kind);
 
                 if d > TILE_SIZE * 1.4 {
-                    // Move: throttled A* (at most 1 Hz per entity, SPEC.md §4.3) when budget remains, else direct steering.
+                    // Movement: throttled A* replan (at most ~1Hz per entity,
+                    // SPEC.md §4.3) whose result is CACHED on the entity and
+                    // followed across ticks — never recomputed per tick.
                     let start = grid::tile_of(x, y);
                     let goal = grid::tile_of(tx, ty);
-                    let path = if budget > 0
+                    let replan = budget > 0
                         && self.tick % BOT_REPATH_INTERVAL_TICKS == (id % BOT_REPATH_INTERVAL_TICKS)
-                        && (tx - x).abs() + (ty - y).abs() > TILE_SIZE * 3.0
-                    {
+                        && (tx - x).abs() + (ty - y).abs() > TILE_SIZE * 3.0;
+                    let replan_tick = self.tick;
+                    if replan {
                         budget -= 1;
-                        pathfind::astar(self, start, goal, Some(tid))
-                    } else {
-                        None
-                    };
-                    let (mx, my) = if let Some(p) = path {
-                        if p.len() > 1 {
-                            let (nx, ny) = tile_center(p[1].0, p[1].1);
-                            let (dx, dy) = normalize(nx - x, ny - y);
-                            (dx, dy)
-                        } else {
-                            (0.0, 0.0)
+                        if let Some(new_path) = pathfind::astar(self, start, goal, Some(tid)) {
+                            if let Some(e) = self.entity_mut(id) {
+                                if let EntityBody::Lumberjack {
+                                    path: lpath,
+                                    path_index,
+                                    last_repath_tick,
+                                    ..
+                                } = &mut e.body
+                                {
+                                    *lpath = new_path;
+                                    *path_index = 1;
+                                    *last_repath_tick = replan_tick;
+                                }
+                            }
                         }
-                    } else {
-                        normalize(tx - x, ty - y)
+                    }
+                    // Follow the cached path waypoint by waypoint.
+                    let steer: Option<(f32, f32)> = {
+                        let cached = self.entity(id).and_then(|e| match &e.body {
+                            EntityBody::Lumberjack {
+                                path: lpath,
+                                path_index,
+                                ..
+                            } => Some((lpath.clone(), *path_index)),
+                            _ => None,
+                        });
+                        match cached {
+                            Some((lpath, path_index)) if !lpath.is_empty() => {
+                                let mut idx = path_index;
+                                if idx < lpath.len() {
+                                    let (nx, ny) = tile_center(lpath[idx].0, lpath[idx].1);
+                                    if dist(x, y, nx, ny) < TILE_SIZE * 0.35 {
+                                        idx += 1;
+                                    }
+                                }
+                                let steer = if idx < lpath.len() {
+                                    let (nx, ny) = tile_center(lpath[idx].0, lpath[idx].1);
+                                    Some((nx - x, ny - y))
+                                } else {
+                                    None // path exhausted: steer straight at target.
+                                };
+                                // Persist waypoint advance.
+                                if let Some(e) = self.entity_mut(id) {
+                                    if let EntityBody::Lumberjack {
+                                        path: lpath,
+                                        path_index,
+                                        ..
+                                    } = &mut e.body
+                                    {
+                                        let _ = lpath;
+                                        *path_index = idx;
+                                    }
+                                }
+                                steer
+                            }
+                            _ => None,
+                        }
+                    };
+                    let (mx, my) = match steer {
+                        Some((dx, dy)) if dx * dx + dy * dy > 1e-10 => normalize(dx, dy),
+                        _ => normalize(tx - x, ty - y),
                     };
                     let is_smog = self.climate.is_smog();
                     if let Some(e) = self.entity_mut(id) {
@@ -2083,26 +2187,23 @@ impl World {
                 }
             }
 
-            let current_tick = self.tick;
             let mut ceo_summon_pos: Option<(f32, f32)> = None;
             if let Some(e) = self.entity_mut(id) {
                 e.statuses.tick(DT);
                 let (ex, ey, ehp, emax) = (e.x, e.y, e.hp, e.max_hp);
                 if let EntityBody::Lumberjack {
                     attack_cooldown,
-                    path: lpath,
-                    path_index,
-                    last_repath_tick,
                     ranged_cooldown,
                     boss_summoned,
                     charge_target,
                     kind: body_kind,
+                    ..
                 } = &mut e.body
                 {
                     *attack_cooldown = (new_attack_cd - DT).max(0.0);
-                    lpath.clear();
-                    *path_index = 0;
-                    *last_repath_tick = current_tick;
+                    // The cached A* path (`lpath`/`path_index`) persists
+                    // across ticks — it is only refreshed by the throttled
+                    // replan above. Never clear it here.
                     *ranged_cooldown = (*ranged_cooldown - DT).max(0.0);
                     // CEO summons brutes at half HP (one-shot).
                     if *body_kind == EntityKind::CeoPolluterBoss
@@ -2237,44 +2338,8 @@ impl World {
                 let (x, y) = ai_lumberjacks::spawn_position(&mut self.rng);
                 self.spawn_lumberjack(kind, x, y);
             }
-
-            // Raid waves: every 20 seconds, each human player gets a Lumberjack
-            // raid squad dropped 11..15 tiles from their base, announced with a
-            // red floating banner (base-defense pressure loop).
-            if (self.director.time_secs as u64) % 20 == 0 && self.director.time_secs >= 10.0 {
-                let with_brute = self.director.time_secs >= 40.0;
-                let human_positions: Vec<(f32, f32)> = self
-                    .players
-                    .iter()
-                    .filter(|(_, p)| !p.is_bot)
-                    .filter_map(|(_, p)| p.entity_id)
-                    .filter_map(|eid| self.entity(eid).map(|e| (e.x, e.y)))
-                    .collect();
-                for (hpx, hpy) in human_positions {
-                    for _ in 0..2 {
-                        let angle = self.rng.next_f32() * std::f32::consts::TAU;
-                        let (dx, dy) = angle.sin_cos();
-                        let r = (self.rng.next_range(11, 15) as f32) * TILE_SIZE;
-                        let (x, y) =
-                            grid::clamp_to_world(hpx + dx * r, hpy + dy * r, LUMBERJACK_RADIUS);
-                        self.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
-                    }
-                    if with_brute {
-                        let angle = self.rng.next_f32() * std::f32::consts::TAU;
-                        let (dx, dy) = angle.sin_cos();
-                        let r = (self.rng.next_range(11, 15) as f32) * TILE_SIZE;
-                        let (x, y) =
-                            grid::clamp_to_world(hpx + dx * r, hpy + dy * r, LUMBERJACK_RADIUS);
-                        self.spawn_lumberjack(EntityKind::ChainsawBrute, x, y);
-                    }
-                    self.pending_events.push(GameEventDto::FloatingText {
-                        x: hpx,
-                        y: hpy - 40.0,
-                        text: "\u{2694}\u{fe0f} LUMBERJACK RAID INCOMING!".into(),
-                        color: "#ff4757".into(),
-                    });
-                }
-            }
+            // (Raid pacing is owned exclusively by the WaveDirector above —
+            // no ad-hoc per-human spawn loops.)
         }
     }
 

@@ -39,6 +39,7 @@ export class HudController {
     this.onBuyTechPip = onBuyTechPip; this.onSelectEvolution = onSelectEvolution;
     this.onPlaceBounty = onPlaceBounty;
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
+    this._shownEvoLevel = null;
     this._buildControlsGuide();
     for (const box of document.querySelectorAll(".inventory-box")) {
       box.addEventListener("click", (e) => {
@@ -241,6 +242,9 @@ export class HudController {
 
   showEvolutionPrompt(level, options) {
     const modal = el("evolution-modal");
+    // Idempotent: if this same level's modal is already open, do not rebuild
+    // the cards (re-attaching click handlers on every snapshot tick).
+    if (this._shownEvoLevel === level && !modal.classList.contains("hidden")) return;
     const cards = el("evolution-cards");
     cards.innerHTML = "";
     el("evolution-title").textContent = `Level ${level} — Evolution Available!`;
@@ -249,10 +253,10 @@ export class HudController {
       const card = document.createElement("div");
       card.className = "evo-card";
       card.innerHTML = `<div class="evo-emoji">${CLASS_EMOJI[name] ?? "🌱"}</div><h3>${name}</h3><p>Tier ${level === 5 ? 1 : level === 10 ? 2 : 3} evolution — permanent choice.</p>`;
-      card.addEventListener("click", () => { this.onSelectEvolution?.(opt); modal.classList.add("hidden"); });
+      card.addEventListener("click", () => { this.onSelectEvolution?.(opt); modal.classList.add("hidden"); this._shownEvoLevel = null; });
       cards.appendChild(card);
     }
-    modal.classList.remove("hidden"); }
+    modal.classList.remove("hidden"); this._shownEvoLevel = level; }
 
   pushEvent(ev) {
     if (!ev) return;

@@ -15,7 +15,8 @@ const PING_MS = 2000;
 const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
 // Keys 1-5 + legacy T (slot 0), P (slot 1), R (slot 3) from reference/green-tech.
 const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1, KeyR: 3 };
-const SPRINT_SPEED = 320, WALK_SPEED = 210;
+// Must exactly match crates/sim/src/config.rs (WALK_SPEED: 180.0, SPRINT_SPEED: 320.0).
+const SPRINT_SPEED = 320, WALK_SPEED = 180;
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const CHOP_FIRE_INTERVAL_MS = 260; // hold-to-chop auto-fire cadence
 

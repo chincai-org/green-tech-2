@@ -9,7 +9,7 @@ html, body { overflow: hidden; width: 100%; height: 100%; background: #1c6340; f
     --width-1: 25px; --width-2: 50px; --width-3: 75px; --width-4: 100px; --width-5: 125px;
     --width-6: 150px; --width-7: 175px; --width-8: 200px; --width-9: 250px; --width-10: 300px;
     --width-11: 400px; --width-12: 500px; --width-13: 600px; --width-14: 800px; --width-15: 1000px;
-    --bars: var(--width-12); --health-bar: var(--width-11); --progress-bar-left: 1vw;
+    --bars: 310px; --health-bar: 280px; --progress-bar-left: 10px;
 }
 
 @media (width < 550px) {
@@ -21,10 +21,10 @@ img { display: block; max-width: 100%; }
 #game-canvas { position: absolute; inset: 0; width: 100vw; height: 100vh; display: block; background: #1c6340; }
 .hidden { display: none !important; }
 
-/* -- Hotbar (bottom-center) -- */
-.inventory-container { position: absolute; bottom: 1.5rem; left: 50%; transform: translateX(-50%); display: flex; pointer-events: auto; }
-.inventory-box { position: relative; padding: 0.5rem; border: none; transition: transform 0.1s ease; width: clamp(3.5rem, 7vw, 7rem); pointer-events: auto; }
-.ability-slot { position: relative; padding: 0.5rem; margin-left: 0.75rem; transition: transform 0.1s ease; width: clamp(3.5rem, 7vw, 7rem); border: 1px solid #2ecc71; border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 8px rgba(46, 204, 113, 0.35); }
+/* -- Hotbar (bottom-center): 6 x 64px slots + 4px gaps = 404px -> x 438..842 at 1280x720 -- */
+.inventory-container { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: auto; }
+.inventory-box { position: relative; padding: 5px; border: none; transition: transform 0.1s ease; width: 64px; pointer-events: auto; }
+.ability-slot { position: relative; padding: 5px; transition: transform 0.1s ease; width: 64px; border: 1px solid #2ecc71; border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 8px rgba(46, 204, 113, 0.35); }
 .ability-slot:hover { transform: scale(1.2); }
 .ability-icon-box { text-align: center; }
 .ability-icon-box .class-emoji { font-size: clamp(1.5rem, 4vh, 2.5rem); display: inline-block; line-height: 1.4; }
@@ -37,22 +37,23 @@ img { display: block; max-width: 100%; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
 
 /* -- Side-box tech tree (right edge): dark eco-tech command dock -- */
-.side-box { background: rgba(10, 26, 18, 0.92); border: 1px solid rgba(46, 204, 113, 0.45); border-right: none; border-radius: 14px 0 0 14px; box-shadow: -6px 4px 24px rgba(0, 0, 0, 0.65); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; color: #eaffea; }
+.side-box { background: rgba(10, 26, 18, 0.92); border: 1px solid rgba(46, 204, 113, 0.45); border-right: none; border-radius: 14px 0 0 14px; box-shadow: -6px 4px 24px rgba(0, 0, 0, 0.65); display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; color: #eaffea; }
 #side-box-button { --length: clamp(1.5rem, 3.5vh, 2rem); background: linear-gradient(180deg, #2ecc71, #1b5e3b); color: #fff; width: var(--length); height: calc(var(--length) * 3); border: none; border-radius: 8px 0 0 8px; box-shadow: -2px 0 10px rgba(0, 0, 0, 0.5); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: calc(var(--length) * 0.55); }
 .side-box-container.open #side-box-button::after { content: "▶"; }
 .side-box-container.closed #side-box-button::after { content: "◀"; }
-.side-box-container { --length: clamp(1.5rem, 3.5vh, 2rem); position: absolute; top: 50%; right: 0; display: flex; align-items: center; animation-duration: 0.5s; animation-fill-mode: forwards; z-index: 5; pointer-events: auto; }
-@keyframes side-box-container-animations-close { from { transform: translate(0%, -50%); } to { transform: translate(calc(100% - var(--length)), -50%); } }
-@keyframes side-box-container-animations-open { from { transform: translate(calc(100% - var(--length)), -50%); } to { transform: translate(0%, -50%); } }
+/* Docked below #leaderboard-panel (y<=261) and above #minimap-container (y>=530). */
+.side-box-container { --length: clamp(1.5rem, 3.5vh, 2rem); position: absolute; top: 272px; right: 0; transform: none; display: flex; align-items: center; animation-duration: 0.5s; animation-fill-mode: forwards; z-index: 5; pointer-events: auto; }
+@keyframes side-box-container-animations-close { from { transform: translateX(0%); } to { transform: translateX(calc(100% - var(--length))); } }
+@keyframes side-box-container-animations-open { from { transform: translateX(calc(100% - var(--length))); } to { transform: translateX(0%); } }
 .side-box-container.closed { animation-name: side-box-container-animations-close; }
 .side-box-container.open { animation-name: side-box-container-animations-open; }
 
-/* -- Stat bars (top-left, bottom-left) -- */
-.bars { position: absolute; left: var(--progress-bar-left); width: var(--bars); pointer-events: none; }
-.health-bars { position: relative; left: var(--progress-bar-left); width: var(--health-bar); pointer-events: none; }
+/* -- Stat bars: top-left .bars (x 10..320, y 8..105) / bottom-left .health-bars (x 10..290, y 610..710) -- */
+.bars { position: absolute; top: 8px; left: var(--progress-bar-left); width: var(--bars); pointer-events: none; }
+.health-bars { position: absolute; bottom: 10px; left: var(--progress-bar-left); width: var(--health-bar); pointer-events: none; }
 .health-color, .stat-color { background-color: black; }
 .progress-bar, .health-bar, .carbon-progress-bar { position: relative; height: 1.5em; border-radius: 100vh; color: peachpuff; margin-block: 0.5rem; }
-.allign-to-bottom-left { position: absolute; bottom: 0; left: 0; }
+.allign-to-bottom-left { position: absolute; bottom: 10px; left: var(--progress-bar-left); }
 .progress-bar::before, .carbon-progress-bar::before, .health-bar::before {
     white-space: nowrap; content: attr(data-number) " " attr(data-label);
     display: flex; align-items: center; position: absolute; left: 0.3em; top: 0.3em; bottom: 0.3em;
@@ -73,7 +74,7 @@ img { display: block; max-width: 100%; }
 .credits-pill { color: #ffd700; font-weight: bold; font-size: 0.82rem; background: hsla(0, 0%, 0%, 0.55); border: 1px solid rgba(255, 215, 0, 0.4); border-radius: 100vh; padding: 2px 10px; white-space: nowrap; }
 .ability-badge { width: 100%; text-align: center; font-size: 0.75rem; font-weight: bold; background: linear-gradient(135deg, #2ecc71, #1b7a43); color: #fff; border: 1px solid #7dffa8; border-radius: 6px; padding: 5px 8px; margin-top: 6px; cursor: pointer; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); }
 .ability-badge.on-cooldown { background: rgba(60, 70, 65, 0.85); border-color: rgba(255, 255, 255, 0.2); color: #aaa; box-shadow: none; }
-.small-image-container { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 6px 10px; display: flex; width: 100%; height: auto; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.small-image-container { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 4px 8px; margin-block: 2px; display: flex; width: 100%; height: auto; gap: 10px; align-items: center; justify-content: space-between; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
 .small-image-container.affordable { border-color: #ffd700; background: rgba(255, 215, 0, 0.10); box-shadow: 0 0 10px rgba(255, 215, 0, 0.25); }
 .box-container { display: flex; flex-direction: row; gap: 5px; }
 .small-image { color: #eaffea; font-size: 0.8rem; width: auto; flex: 1; display: flex; align-items: center; justify-content: center; font-weight: bold; text-align: right; }
@@ -84,14 +85,14 @@ img { display: block; max-width: 100%; }
 .box.purchase-pulse { animation: pip-pulse 0.4s ease; }
 @keyframes pip-pulse { 0% { transform: scale(1); } 50% { transform: scale(1.4); box-shadow: 0 0 14px #ffd700; } 100% { transform: scale(1); } }
 
-/* -- Menu / account badge (top-right) -- */
-.menu { --length-2: clamp(3rem, 6vh, 4rem); position: absolute; top: 1vh; right: 1vh; border-radius: 20% 20% 20% 20%; width: var(--length-2); height: var(--length-2); cursor: pointer; z-index: 6; pointer-events: auto; }
+/* -- Menu / account badge (top-right): menu x 1230..1270 y 8..48, badge left of it y 14..40 -- */
+.menu { position: absolute; top: 8px; right: 10px; border-radius: 20% 20% 20% 20%; width: 40px; height: 40px; cursor: pointer; z-index: 6; pointer-events: auto; }
 .menu:hover { filter: brightness(90%); }
-.account-badge { position: absolute; top: calc(1vh + clamp(3rem, 6vh, 4rem) + 0.4rem); right: 1vh; background: hsla(0, 0%, 0%, 0.7); color: #ffd700; font-size: 0.75rem; border-radius: 4px; padding: 3px 8px; white-space: nowrap; z-index: 6; pointer-events: none; }
+.account-badge { position: absolute; top: 14px; right: 58px; background: hsla(0, 0%, 0%, 0.7); color: #ffd700; font-size: 0.75rem; border-radius: 4px; padding: 3px 8px; white-space: nowrap; z-index: 6; pointer-events: none; }
 
 /* -- Overlays: boss banner, climate toast, kill feed, leaderboard -- */
-/* Controls / objective guide pill (top-center) */
-#controls-guide { position: absolute; top: 1vh; left: 50%; transform: translateX(-50%); background: hsla(0, 0%, 0%, 0.7); border: 1px solid hsla(145, 65%, 45%, 0.8); border-radius: 100vh; padding: 6px 16px; text-align: center; z-index: 6; max-width: min(46rem, 92vw); pointer-events: none; }
+/* Controls / objective guide pill (top-center): x 420..860, y 8..52 — clear of .bars (x<=320) and #account-badge (x>=1020) */
+#controls-guide { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 440px; background: hsla(0, 0%, 0%, 0.7); border: 1px solid hsla(145, 65%, 45%, 0.8); border-radius: 100vh; padding: 4px 12px; text-align: center; z-index: 6; pointer-events: none; }
 #controls-guide .guide-controls { color: #dcdcdc; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #controls-guide .guide-objective { color: #7dffa8; font-weight: bold; font-size: 0.8rem; margin-top: 3px; }
 .kill-feed .feed-line.notice-line { color: #40E0D0; }
@@ -105,7 +106,8 @@ img { display: block; max-width: 100%; }
 .kill-feed .feed-line { background: hsla(0, 0%, 0%, 0.65); color: #f0f0f0; border-radius: 4px; padding: 2px 8px; font-size: 0.72rem; animation: feed-fade 6s forwards; }
 .kill-feed .feed-line b { color: #ffd700; }
 @keyframes feed-fade { 0% { opacity: 0; } 5% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
-.leaderboard-panel { position: absolute; top: calc(1vh + clamp(3rem, 6vh, 4rem) + 8rem); right: 1vh; background: hsla(0, 0%, 0%, 0.6); border-radius: 8px; padding: 8px 12px; z-index: 4; min-width: 15rem; max-width: 20rem; font-size: 0.78rem; color: #f0f0f0; pointer-events: auto; }
+/* x 1070..1270, y 56..261 — below .menu/#account-badge, above #side-box-container (y>=272) */
+.leaderboard-panel { position: absolute; top: 56px; right: 10px; width: 200px; max-height: 205px; overflow-y: auto; background: hsla(0, 0%, 0%, 0.6); border-radius: 8px; padding: 6px 10px; z-index: 4; font-size: 0.72rem; color: #f0f0f0; pointer-events: auto; }
 .panel-title { color: #ffd700; font-weight: bold; margin-block: 4px; }
 .leaderboard-list { list-style: none; margin: 0 0 8px 0; padding: 0; }
 .leaderboard-list li { display: flex; align-items: center; gap: 6px; padding: 2px 0; color: #dcdcdc; }
@@ -116,9 +118,9 @@ img { display: block; max-width: 100%; }
 .bounty-list { list-style: none; margin: 0; padding: 0; }
 .bounty-list li { color: #ff6347; padding: 2px 0; font-size: 0.72rem; }
 
-/* -- Minimap (bottom-right) -- */
-.minimap-container { position: absolute; bottom: 1vh; right: 1vh; border: 2px solid hsla(0, 0%, 0%, 0.8); border-radius: 6px; overflow: hidden; z-index: 5; background: #1c6340; }
-#minimap-canvas { display: block; width: clamp(9rem, 18vh, 12.5rem); height: clamp(9rem, 18vh, 12.5rem); }
+/* -- Minimap (bottom-right): x 1101..1270, y 541..710 -- */
+.minimap-container { position: absolute; bottom: 10px; right: 10px; border: 2px solid hsla(0, 0%, 0%, 0.8); border-radius: 6px; overflow: hidden; z-index: 5; background: #1c6340; }
+#minimap-canvas { display: block; width: 165px; height: 165px; }
 
 /* -- Modals (evolution + store) -- */
 .modal { position: absolute; inset: 0; background: hsla(0, 0%, 0%, 0.7); display: flex; align-items: center; justify-content: center; z-index: 20; pointer-events: auto; }

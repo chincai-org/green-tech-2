@@ -758,26 +758,9 @@ impl World {
             .map(|e| (e.x, e.y))
             .expect("human sprout entity");
         let (ctx, cty) = grid::tile_of(px, py);
-        // Home Base "Mother Tree" Sanctuary: an owned Golden Eco-Shrine within
-        // 1..2 tiles plus 3 owned Mature trees within 2..4 tiles — an immediate
-        // healing, credit-generating core the player defends with structures.
-        let (mctx, mcty) = self.find_free_tile_near(ctx, cty, 2).unwrap_or((ctx, cty));
-        {
-            let (x, y) = grid::tile_center(mctx, mcty);
-            self.alloc_entity(
-                EntityKind::Tree,
-                x,
-                y,
-                TreeStage::GoldenEcoShrine.hp(),
-                EntityBody::Tree {
-                    owner: Some(pid),
-                    stage: TreeStage::GoldenEcoShrine,
-                    age: TREE_MATURE_AGE_SECS + 5.0,
-                    growth_total: 0.0,
-                    regrow_in: None,
-                },
-            );
-        }
+        // Human starter grove: 3 owned Mature trees within 2..4 tiles (no
+        // unsolicited endgame Shrine — Golden Eco-Shrine is a Slot-1 upgrade
+        // the player must earn, DESIGN.md §3.1).
         for _ in 0..3 {
             let ox = self.rng.next_range(2, 4) as i32
                 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
@@ -802,8 +785,9 @@ impl World {
                 );
             }
         }
-        for i in 0..7 {
-            let (min_d, max_d) = if i < 2 { (1, 2) } else { (2, 7) };
+        // Wild starter forest: 4 unowned Young/Mature trees within 2..6 tiles.
+        for _ in 0..4 {
+            let (min_d, max_d) = (2, 6);
             let ox = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
             let oy = self.rng.next_range(min_d, max_d) as i32 * (if self.rng.next_u64() % 2 == 0 { 1 } else { -1 });
             let tx = (ctx as i32 + ox).clamp(0, GRID_WIDTH as i32 - 1) as u16;
@@ -852,10 +836,12 @@ impl World {
                 );
             }
         }
-        for _ in 0..2 {
+        // Exactly one Regular Lumberjack 10..14 tiles out (wave pacing is
+        // owned by the WaveDirector, not by spawn-time stacking).
+        {
             let angle = self.rng.next_f32() * std::f32::consts::TAU;
             let (dx, dy) = angle.sin_cos();
-            let r = (self.rng.next_range(9, 13) as f32) * TILE_SIZE;
+            let r = (self.rng.next_range(10, 14) as f32) * TILE_SIZE;
             let (x, y) = grid::clamp_to_world(px + dx * r, py + dy * r, LUMBERJACK_RADIUS);
             self.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
         }

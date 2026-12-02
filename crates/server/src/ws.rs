@@ -11,6 +11,7 @@ use green_tech_protocol::ClientMsg;
 use green_tech_protocol::EquippedCosmeticsDto;
 use green_tech_protocol::PlayerId;
 use green_tech_protocol::ServerMsg;
+use green_tech_protocol::SproutClass;
 use green_tech_protocol::UnlockedPipsDto;
 use green_tech_protocol::GRID_HEIGHT;
 use green_tech_protocol::GRID_WIDTH;
@@ -282,6 +283,11 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(33));
         let mut tick: u64 = 0;
+        // Edge-triggered evolution prompts: `EvolutionAvailable` is sent ONCE
+        // per (player, level) gate; the map entry is cleared when the gate
+        // closes so a later gate re-arms the trigger.
+        let mut last_sent_evo: std::collections::HashMap<PlayerId, u8> =
+            std::collections::HashMap::new();
         loop {
             interval.tick().await;
             // Inputs were already applied via `apply_client_msg` on receipt.
@@ -318,8 +324,22 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                     .lock()
                     .ok()
                     .and_then(|w| w.check_evolution_prompt(player_id));
-                if let Some(e) = evo {
-                    let _ = tx.send(e);
+                match evo {
+                    Some(ServerMsg::EvolutionAvailable { level, .. }) => {
+                        if last_sent_evo.get(&player_id) != Some(&level) {
+                            last_sent_evo.insert(player_id, level);
+                            let _ = tx.send(ServerMsg::EvolutionAvailable {
+                                level,
+                                options: SproutClass::evolution_options(level).to_vec(),
+                            });
+                        }
+                    }
+                    Some(other) => {
+                        let _ = tx.send(other);
+                    }
+                    None => {
+                        last_sent_evo.remove(&player_id);
+                    }
                 }
             }
 
