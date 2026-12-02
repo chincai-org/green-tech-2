@@ -3,10 +3,12 @@
 //! `Vec<Entity>` slot-arena keyed by `EntityId` (deterministic ordering).
 
 use green_tech_protocol::{
-    BotPersonality, Direction, EntityId, EntityKind, HotbarSlot, PlayerId, ProjectileKind,
-    SproutClass, TreeStage, TILE_SIZE,
+    BotPersonality, Direction, EntityId, EntityKind, HotbarSlot, HybridKind, PlayerId,
+    ProjectileKind, SproutClass, TreeStage, TreeStrain, TILE_SIZE,
 };
 use crate::config::*;
+use crate::{boss_theatre::BossPhase, chains::ComboChainState, chains::PlayerHeat,
+    momentum::MomentumChannel, relics::NeedleState, relics::RelicFrame};
 
 /// Status effect timers (seconds remaining); `0.0` = inactive.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +75,12 @@ pub struct Player {
     /// Credit purchases inside the match consume from this authoritative value.
     pub input_seq: u32,
     pub viewport: (f32, f32),
+    /// Live style-verb chain state (`02` §4.1, Erratum #1).
+    pub combo: ComboChainState,
+    /// Bounty heat + telemetry accumulators (`02` §4.3, §4.5).
+    pub heat: PlayerHeat,
+    /// Koschei's Hollow Needle death-refusal state (`03` §1.2.1).
+    pub needle: NeedleState,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).
@@ -184,6 +192,27 @@ pub enum EntityBody {
         aoe_stomp: bool,
         /// Firebird Frenzy expiry tick (LORE.md §3.2); `None` = inactive.
         firebird_until: Option<u64>,
+        /// Additive momentum channel (`02` §1.2). The legacy `knockback`
+        /// above keeps its displacement behavior for dash; momentum is the
+        /// additive channel for impulses.
+        momentum: MomentumChannel,
+        /// Active relic (1-slot; `03` §1.0) + charm + charges + cryptid
+        /// reward claim bits.
+        relic_frame: RelicFrame,
+        /// Secret hybrid evolution (`03` §4.2).
+        hybrid: Option<HybridKind>,
+        /// Pending hybrid offer expiry tick (`None` = no offer).
+        hybrid_offer_until: Option<u64>,
+        /// Per-hybrid scratch counters (`05` §2.2).
+        hybrid_counters: crate::chains::HybridCounters,
+        /// Perfect-Bloom charge release window (`02` §2.1): the tick the
+        /// full charge completed (release within 6 ticks = Perfect).
+        bloom_charge_at: Option<u64>,
+        /// Parry window (`02` §2.2, Erratum #4): the tick an `E`-tap parry
+        /// became active (7-tick window).
+        parry_until: Option<u64>,
+        /// Parry success lockout (`02` §2.2).
+        parry_lockout_until: Option<u64>,
     },
     Tree {
         owner: Option<PlayerId>,
@@ -196,6 +225,8 @@ pub enum EntityBody {
         /// Blessed Golden Sapling flag (LORE.md §3.4): halved growth,
         /// doubled sequestration/credits and crit-stacking yields.
         blessed: bool,
+        /// Mutated strain overlay (`03` §2; `None` = base tree).
+        strain: Option<TreeStrain>,
     },
     Structure {
         owner: PlayerId,
@@ -227,6 +258,11 @@ pub enum EntityBody {
     },
     Rock {},
     OvergrowthPatch {},
+    /// Roaming neutral cryptid body (`03` §3; the Cryptid Director owns
+    /// the lifecycle state keyed by entity id).
+    Cryptid {
+        kind: green_tech_protocol::CryptidKind,
+    },
 }
 
 /// Legacy `moveBy` knockback: an impulse vector applied over 6 ticks
@@ -288,6 +324,34 @@ pub struct Entity {
     pub last_hit_by: Option<EntityId>,
     /// Energy shield HP (LAW pip 3 Eco-Rangers, Gaia-tier effects).
     pub shield: u16,
+    /// Boss phase machine (`04` Part 2): phase + channel + stagger.
+    pub boss_phase: Option<Box<BossPhase>>,
+}
+
+/// Deterministic discriminant + payload hash for any `EntityKind`
+/// (covers the data-carrying `Cryptid(kind)` variant).
+pub(crate) fn kind_hash(kind: EntityKind) -> u64 {
+    match kind {
+        EntityKind::Cryptid(k) => 1000 + (k as u64),
+        EntityKind::Sprout => 1,
+        EntityKind::Tree => 2,
+        EntityKind::PoliceStation => 3,
+        EntityKind::SwatBarracks => 4,
+        EntityKind::EcoRangerOutpost => 5,
+        EntityKind::PoliceOfficer => 6,
+        EntityKind::SolarPanel => 7,
+        EntityKind::VineWall => 8,
+        EntityKind::PoisonThornWall => 9,
+        EntityKind::EcoTurret => 10,
+        EntityKind::SeedMortar => 11,
+        EntityKind::RegularLumberjack => 12,
+        EntityKind::ChainsawBrute => 13,
+        EntityKind::BulldozerMech => 14,
+        EntityKind::CeoPolluterBoss => 15,
+        EntityKind::MegaLumberjack => 16,
+        EntityKind::Rock => 17,
+        EntityKind::OvergrowthPatch => 18,
+    }
 }
 
 impl Entity {
@@ -297,6 +361,9 @@ impl Entity {
 
     /// Applies shield-then-HP damage. Returns `true` when HP reached zero.
     pub fn take_damage(&mut self, raw: u16) -> bool {
+        if matches!(self.body, EntityBody::Tree { regrow_in: Some(_), .. }) {
+            return false;
+        }
         let mut dmg = raw.max(1);
         if self.shield > 0 {
             let absorbed = self.shield.min(dmg);
@@ -393,6 +460,7 @@ pub(crate) fn new_entity(
         angle: 0.0,
         last_hit_by: None,
         shield: 0,
+        boss_phase: None,
     }
 }
 

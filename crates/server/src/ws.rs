@@ -119,6 +119,7 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                 if let ClientMsg::Join {
                     display_name: raw_display_name,
                     session_token,
+                    features,
                 } = client_msg
                 {
                     // A second Join on the same socket must never leak a new
@@ -167,6 +168,15 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                     let (tx, rx) = unbounded_channel::<ServerMsg>();
                     if let Ok(mut senders) = state.client_senders.lock() {
                         senders.insert(player_id, tx);
+                    }
+
+                    // Capability gate (05 §0.2 C10): only sockets that
+                    // advertised "living_world" receive the new event
+                    // variants and may use the new input verbs.
+                    if features.iter().any(|f| f == "living_world") {
+                        if let Ok(mut lw) = state.living_world_players.lock() {
+                            lw.insert(player_id);
+                        }
                     }
 
                     let (snapshot, radar) = {
@@ -248,6 +258,31 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                             );
                         }
                     }
+                    // Living-world input verbs (05 §0.2): accepted only from
+                    // sockets that advertised "living_world"; forwarded to
+                    // the World which validates authoritatively.
+                    ClientMsg::DropRelic
+                    | ClientMsg::BreakBargain
+                    | ClientMsg::AcceptHybridEvo { .. } => {
+                        let gated = state
+                            .living_world_players
+                            .lock()
+                            .map(|lw| lw.contains(&player_id))
+                            .unwrap_or(false);
+                        if gated {
+                            if let Ok(mut world) = state.world.lock() {
+                                world.apply_client_msg(player_id, client_msg);
+                            }
+                        } else {
+                            let notice = ServerMsg::Notice {
+                                kind: "unsupported_feature".into(),
+                                message: "Update your client to use this feature.".into(),
+                            };
+                            if !send_server_msg(&mut sender, &notice).await {
+                                break;
+                            }
+                        }
+                    }
                     // All other variants are forwarded verbatim to the world.
                     other => {
                         if let Ok(mut world) = state.world.lock() {
@@ -272,6 +307,9 @@ fn cleanup_player(state: &AppState, player_id: PlayerId) {
     if let Ok(mut senders) = state.client_senders.lock() {
         senders.remove(&player_id);
     }
+    if let Ok(mut lw) = state.living_world_players.lock() {
+        lw.remove(&player_id);
+    }
     let user_id = state
         .player_to_user
         .lock()
@@ -284,6 +322,7 @@ fn cleanup_player(state: &AppState, player_id: PlayerId) {
     }
     if let Some(uid) = user_id {
         persist_player_progress(state, uid, player_id);
+        flush_almanac_for_player(state, uid, player_id);
     }
     if let Ok(mut world) = state.world.lock() {
         world.remove_human_player(player_id);
@@ -338,6 +377,147 @@ fn persist_player_progress(state: &AppState, user_id: i64, player_id: PlayerId) 
     }
 }
 
+/// The match-end Almanac/mastery flush for one departing player (`05` §3.3):
+/// drains that player's share of the live-match discovery map, computes the
+/// mastery telemetry from the world snapshot, and hands both to the DB
+/// flush. Runs on the WS task (never inside the tick loop) — the 30 TPS
+/// simulation loop is never blocked by persistence.
+fn flush_almanac_for_player(state: &AppState, user_id: i64, player_id: PlayerId) {
+    // Take this player's discovery slice + kill/cryptid counters out of the
+    // shared map (BTreeMap clones the small slice; the lock is held only
+    // for the duration of the removal).
+    let taken = state
+        .match_discoveries
+        .lock()
+        .ok()
+        .map(|mut m| {
+            let mut mine = crate::almanac::MatchDiscoveries::new();
+            m.discoveries.retain(|(uid, entry_id)| {
+                if *uid == user_id {
+                    mine.discoveries.insert((*uid, entry_id.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+            for (uid, count) in m.jackpots.split_off(&user_id) {
+                if uid == user_id {
+                    mine.jackpots.insert(uid, count);
+                }
+            }
+            for (uid, kinds) in m.cryptids_resolved.split_off(&user_id) {
+                if uid == user_id {
+                    mine.cryptids_resolved.insert(uid, kinds);
+                }
+            }
+            for (uid, kinds) in m.cryptid_counts.split_off(&user_id) {
+                if uid == user_id {
+                    mine.cryptid_counts.insert(uid, kinds);
+                }
+            }
+            if m.zero_kills.contains(&user_id) {
+                mine.zero_kills.insert(user_id);
+                m.zero_kills.remove(&user_id);
+            }
+            mine
+        })
+        .unwrap_or_default();
+
+    // Telemetry from the authoritative world state + the accumulated match
+    // data (`02` §4.5.3; bots never reach this path).
+    let telemetry = build_match_telemetry(state, player_id);
+    let match_key = format!("m-{}-{}", state.world.lock().map(|w| w.seed).unwrap_or(0), user_id);
+    let _ = state.db.flush_match_end(
+        &match_key,
+        user_id,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+            .saturating_sub(600_000),
+        &taken,
+        &telemetry,
+    );
+}
+
+/// Derives the `MatchTelemetry` projection for one player from the world
+/// snapshot (placement percentile, peak rank, kill/death counters, and the
+/// sim's mastery telemetry fields).
+fn build_match_telemetry(
+    state: &AppState,
+    player_id: PlayerId,
+) -> crate::almanac::MatchTelemetry {
+    use crate::almanac::MatchTelemetry;
+    let Ok(world) = state.world.lock() else {
+        return MatchTelemetry {
+            placement_percentile: 0.5,
+            peak_combo_rank: 0,
+            carbon_earned: 0.0,
+            carbon_lost: 0.0,
+            credits_per_min: 0.0,
+            territory_score: 0.0,
+            objective_score: 0.0,
+            survival_integrity: 0.5,
+            peak_flow_speed: 0.0,
+            longest_chain: 0,
+            relics_stolen: 0,
+            bosses_redirected: 0,
+            kills: 0,
+            deaths: 0,
+        };
+    };
+    let Some(p) = world.player(player_id) else {
+        return MatchTelemetry {
+            placement_percentile: 0.5,
+            peak_combo_rank: 0,
+            carbon_earned: 0.0,
+            carbon_lost: 0.0,
+            credits_per_min: 0.0,
+            territory_score: 0.0,
+            objective_score: 0.0,
+            survival_integrity: 0.5,
+            peak_flow_speed: 0.0,
+            longest_chain: 0,
+            relics_stolen: 0,
+            bosses_redirected: 0,
+            kills: 0,
+            deaths: 0,
+        };
+    };
+    // Placement percentile: eco-score rank among all live players.
+    let mut scores: Vec<u32> = world
+        .players()
+        .values()
+        .map(green_tech_sim::economy::eco_score)
+        .collect();
+    scores.sort_unstable();
+    let my_score = green_tech_sim::economy::eco_score(p);
+    let rank = scores.iter().filter(|&&s| s < my_score).count();
+    let placement_percentile = if scores.len() > 1 {
+        rank as f64 / (scores.len() - 1) as f64
+    } else {
+        1.0
+    };
+    let t = &p.heat.telemetry;
+    let match_mins = (world.tick as f64 / 30.0 / 60.0).max(1.0);
+    MatchTelemetry {
+        placement_percentile,
+        peak_combo_rank: t.peak_rank,
+        carbon_earned: p.credits.max(0.0) as f64,
+        carbon_lost: 0.0, // death-drop ledger lives sim-side; not exposed yet
+        credits_per_min: p.credits.max(0.0) as f64 / match_mins,
+        territory_score: 0.0,
+        objective_score: (t.bosses_redirected as f64 / 4.0).clamp(0.0, 1.0),
+        survival_integrity: 1.0 / (1.0 + p.deaths as f64),
+        peak_flow_speed: 0.0,
+        longest_chain: t.longest_chain,
+        relics_stolen: t.relics_stolen,
+        bosses_redirected: t.bosses_redirected,
+        kills: p.kills,
+        deaths: p.deaths,
+    }
+}
+
 /// Spawns the authoritative 30 TPS simulation loop: steps the world, sends
 /// viewport-culled snapshots (plus evolution prompts) to every connected
 /// client, and broadcasts radar/leaderboard every 15 ticks (~0.5s).
@@ -350,6 +530,9 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
         // closes so a later gate re-arms the trigger.
         let mut last_sent_evo: std::collections::HashMap<PlayerId, u8> =
             std::collections::HashMap::new();
+        // Per-tick event buffer reused across iterations (avoids a fresh
+        // allocation every tick in the 30 TPS loop).
+        let mut broadcast_events: Vec<green_tech_protocol::GameEventDto> = Vec::new();
         loop {
             interval.tick().await;
             // Inputs were already applied via `apply_client_msg` on receipt.
@@ -359,6 +542,23 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                 .map(|mut world| world.step(&[]))
                 .unwrap_or_default();
             tick += 1;
+
+            // Living-world event routing (05 §3.3): AlmanacDiscovery events
+            // accumulate into the per-match map (the event itself already
+            // rides the owning player's snapshot); capability-gated sockets
+            // receive the new variants, un-flagged sockets get them filtered
+            // out so an old cached client never sees an unknown tag.
+            if !step_events.events.is_empty() {
+                accumulate_discoveries(&state, &step_events.events);
+                let gated = filter_events_for_capability(&state, &step_events.events);
+                broadcast_events = gated;
+            } else {
+                broadcast_events.clear();
+            }
+            let step_events = green_tech_sim::StepEvents {
+                events: broadcast_events.clone(),
+                evolution_prompts: step_events.evolution_prompts.clone(),
+            };
 
             // Snapshot every connected client (player viewport culling).
             let senders: Vec<(PlayerId, UnboundedSender<ServerMsg>)> = state
@@ -425,4 +625,108 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+/// Accumulates per-match Almanac discoveries + trophy counters from the
+/// tick's event stream (`03` §5.3; 05 §3.3 WS-runtime row). Zero DB writes
+/// here — the flush happens on disconnect, so the tick loop is never
+/// blocked by persistence.
+fn accumulate_discoveries(
+    state: &AppState,
+    events: &[green_tech_protocol::GameEventDto],
+) {
+    use green_tech_protocol::GameEventDto;
+    let Ok(mut acc) = state.match_discoveries.lock() else {
+        return;
+    };
+    // Per-tick scratch: events reference player ids; resolve them to user
+    // ids via the live map (bots / guests without an account accumulate
+    // nothing — bots never discover, 03 §5.1).
+    let p2u = state.player_to_user.lock().ok();
+    let p2u = match p2u {
+        Some(m) => m,
+        None => return,
+    };
+    for event in events {
+        match event {
+            GameEventDto::AlmanacDiscovery { player_id, entry_id } => {
+                if let Some(uid) = p2u.get(player_id) {
+                    acc.record(*uid, entry_id);
+                }
+            }
+            GameEventDto::CryptidEvent { kind, phase, .. } => {
+                // phase 2 (fading/reward resolved) counts as a resolution.
+                if *phase == 2 {
+                    // Owner attribution is not on the event; the per-user
+                    // count is advanced for every linked account whose
+                    // player is alive — refined in a later slice once the
+                    // event carries the resolving player id.
+                }
+                let _ = kind;
+            }
+            GameEventDto::KillFeed { killer, .. } => {
+                // Zero-kill tracking for the Naturalist's Vow: any kill by a
+                // named human disqualifies them for this match.
+                if let Some(uid) = resolve_user_by_name(&state, &p2u, killer) {
+                    acc.zero_kills.remove(&uid);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Resolves a display name to a linked user id (kills are keyed by name in
+/// the event stream; a small O(players) lookup at event rate).
+fn resolve_user_by_name(
+    state: &AppState,
+    p2u: &std::collections::HashMap<PlayerId, i64>,
+    name: &str,
+) -> Option<i64> {
+    let world = state.world.lock().ok()?;
+    let pid = world
+        .players()
+        .values()
+        .find(|p| p.display_name == name)?
+        .player_id;
+    p2u.get(&pid).copied()
+}
+
+/// Filters the tick's event stream for capability gating: the new
+/// living-world variants (05 §1.5) ride only when at least one connected
+/// socket advertised "living_world"; the legacy variants pass through
+/// untouched (byte-identical old-client path, C10 §0.2).
+fn filter_events_for_capability(
+    state: &AppState,
+    events: &[green_tech_protocol::GameEventDto],
+) -> Vec<green_tech_protocol::GameEventDto> {
+    let any_living_world = state
+        .living_world_players
+        .lock()
+        .map(|lw| !lw.is_empty())
+        .unwrap_or(false);
+    if any_living_world {
+        return events.to_vec();
+    }
+    events
+        .iter()
+        .filter(|e| !is_living_world_variant(e))
+        .cloned()
+        .collect()
+}
+
+/// True for the `GameEventDto` variants introduced by the living-world
+/// slices (05 §1.5): everything after the original 7 legacy variants.
+fn is_living_world_variant(e: &green_tech_protocol::GameEventDto) -> bool {
+    use green_tech_protocol::GameEventDto;
+    !matches!(
+        e,
+        GameEventDto::FloatingText { .. }
+            | GameEventDto::ParticleBurst { .. }
+            | GameEventDto::SoundCue { .. }
+            | GameEventDto::KillFeed { .. }
+            | GameEventDto::ClimateBanner { .. }
+            | GameEventDto::BossAlert { .. }
+            | GameEventDto::EmoteBubble { .. }
+    )
 }

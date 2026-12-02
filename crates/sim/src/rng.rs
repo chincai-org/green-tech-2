@@ -76,6 +76,10 @@ impl Fnv1a {
         self.write_u64(v as u64);
     }
 
+    pub fn write_u8(&mut self, v: u8) {
+        self.write_u64(v as u64);
+    }
+
     pub fn write_f32(&mut self, v: f32) {
         // Deterministic bit pattern (canonicalizes -0.0).
         self.write_u64(v.to_bits() as u64);

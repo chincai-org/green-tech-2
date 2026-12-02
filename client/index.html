@@ -205,6 +205,31 @@
             <canvas id="minimap-canvas" width="200" height="200"></canvas>
         </div>
 
+        <!-- Living-world HUD (04 §4.1–4.3): combo badge / relic slot / discovery toast.
+             Hidden below rank B / with no relic / with no discovery (casual invisibility). -->
+        <div id="combo-badge" class="combo-badge veiled">
+            <span class="combo-rank" id="combo-rank">B</span>
+            <span class="combo-mult" id="combo-mult">×1.30</span>
+            <div class="combo-timer"><div class="combo-timer-fill" id="combo-timer-fill"></div></div>
+        </div>
+        <div id="relic-slot" class="relic-slot hidden" data-tip="">
+            <div class="relic-icon" id="relic-icon"></div>
+            <span class="relic-charges" id="relic-charges"></span>
+            <span class="hotkey-badge relic-hotkey">G</span>
+            <div class="relic-sweep" id="relic-sweep"></div>
+        </div>
+        <div id="discovery-toast" class="discovery-toast hidden"></div>
+
+        <!-- Secret hybrid offer whisper banner (03 §4.2): Space accept / E decline. -->
+        <div id="hybrid-offer-banner" class="hybrid-offer-banner hidden">
+            <div class="hybrid-offer-title">The forest kept a seed for you.</div>
+            <div class="hybrid-offer-kind" id="hybrid-offer-kind"></div>
+            <div class="hybrid-offer-actions">
+                <button id="hybrid-accept" class="btn btn-hybrid-accept">Space — Accept</button>
+                <button id="hybrid-decline" class="btn btn-hybrid-decline">E — Decline (final)</button>
+            </div>
+        </div>
+
         <!-- Level 5/10/15 class evolution modal -->
         <div id="evolution-modal" class="modal hidden">
             <div class="modal-content evolution-content">
@@ -226,6 +251,7 @@
                     <button class="tab-btn" data-tab="store">In-Game Store</button>
                     <button class="tab-btn" data-tab="locker">Cosmetics Locker</button>
                     <button class="tab-btn" data-tab="battlepass">Season 1 Battle Pass</button>
+                    <button class="tab-btn" data-tab="almanac">📖 Leshy's Almanac</button>
                 </div>
 
                 <div class="tab-page active" data-tab="account">
@@ -261,6 +287,13 @@
                 <div class="tab-page" data-tab="battlepass">
                     <div id="battlepass-header" class="battlepass-header"></div>
                     <div id="battlepass-tiers" class="battlepass-tiers"></div>
+                </div>
+
+                <div class="tab-page" data-tab="almanac">
+                    <div id="almanac-summary" class="almanac-summary"></div>
+                    <div id="almanac-grid" class="almanac-grid"></div>
+                    <div class="panel-title almanac-trophy-title">🏆 Mastery Trophies</div>
+                    <div id="almanac-trophies" class="almanac-trophies"></div>
                 </div>
             </div>
         </div>

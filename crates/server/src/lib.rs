@@ -1,6 +1,7 @@
 //! Green Tech 2: Eco-Wars — Axum router, static client serving, and the
 //! Phase 3 integration test suite (`cargo test -p green-tech-server`).
 
+pub mod almanac;
 pub mod auth;
 pub mod db;
 pub mod shop;
@@ -55,12 +56,56 @@ pub fn build_router(state: AppState) -> Router {
             post(shop::claim_battle_pass_handler),
         )
         .route("/api/webhook/stripe", post(shop::stripe_webhook_handler))
+        .route("/api/almanac", get(almanac_handler))
+        .route("/api/ratings", get(ratings_handler))
         .fallback_service(tower_http::services::ServeDir::new(
             &state.config.client_dir,
         ))
         .layer(middleware::from_fn(no_store_cache_control))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state)
+}
+
+async fn almanac_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<almanac::AlmanacResponse>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({ "error": "missing session token" })),
+            )
+        })?;
+    let resp = state.db.get_almanac_response(token).map_err(|e| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    resp.map(axum::Json).ok_or_else(|| {
+        (
+            axum::http::StatusCode::UNAUTHORIZED,
+            axum::Json(serde_json::json!({ "error": "invalid session token" })),
+        )
+    })
+}
+
+async fn ratings_handler(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> Result<axum::Json<almanac::RatingsResponse>, (axum::http::StatusCode, axum::Json<serde_json::Value>)> {
+    let resp = state.db.get_ratings_response(25).map_err(|e| {
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    Ok(axum::Json(resp))
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +665,7 @@ mod tests {
             serde_json::to_string(&green_tech_protocol::ClientMsg::Join {
                 display_name: display_name.to_string(),
                 session_token: session_token.map(str::to_string),
+                features: Vec::new(),
             })
             .unwrap()
         }

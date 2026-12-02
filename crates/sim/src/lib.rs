@@ -21,14 +21,20 @@
 
 pub mod ai_bots;
 pub mod ai_lumberjacks;
+pub mod boss_theatre;
+pub mod chains;
 pub mod climate;
 pub mod combat;
 pub mod config;
+pub mod cryptids;
 pub mod economy;
 pub mod entities;
 pub mod grid;
+pub mod momentum;
 pub mod pathfind;
+pub mod relics;
 pub mod rng;
+pub mod strains;
 
 mod step;
 
@@ -101,6 +107,25 @@ pub struct World {
     /// Per-second cache of each player's solar aura energy bonus (rebuilt in
     /// `step` at 1 Hz) so sprout energy regen is O(1) per sprout per tick.
     cached_solar_bonus: BTreeMap<PlayerId, f32>,
+    /// The chain ledger (GDL-1, `02` §3.1) — one writer: `chains.rs`.
+    pub chain_ledger: chains::ChainLedger,
+    /// Ground relic drops + Break-Bargain channels (`03` §1).
+    pub relic_drops: relics::RelicDrops,
+    /// The Cryptid Director (`03` §3) — owns all cryptid state.
+    pub cryptid_director: cryptids::CryptidDirector,
+    /// Vine Snares placed by players (`02` §1.8.1, Erratum #2).
+    pub vine_snares: Vec<momentum::VineSnare>,
+    /// Local Micro-Fever Pockets (Erratum #3): 18-tile radius overlays.
+    pub fever_pockets: Vec<boss_theatre::FeverPocket>,
+    /// Boss bark rate limiter: last bark tick.
+    last_bark_tick: u64,
+    /// Per-player cumulative structure emission shares (catastrophe
+    /// justice rows, Erratum #3).
+    justice_shares: BTreeMap<PlayerId, f32>,
+    /// Pending secret hybrid offers (player, kind) awaiting Space/E.
+    pending_hybrid_offers: Vec<(PlayerId, green_tech_protocol::HybridKind)>,
+    /// Players who refused a hybrid offer (refusal is final per match).
+    refused_hybrid: std::collections::BTreeSet<PlayerId>,
 }
 
 impl pathfind::PathEnv for World {
@@ -160,6 +185,15 @@ impl World {
             last_death_pos: BTreeMap::new(),
             lumberjack_cache: Vec::new(),
             cached_solar_bonus: BTreeMap::new(),
+            chain_ledger: chains::ChainLedger::default(),
+            relic_drops: relics::RelicDrops::default(),
+            cryptid_director: cryptids::CryptidDirector::default(),
+            vine_snares: Vec::new(),
+            fever_pockets: Vec::new(),
+            last_bark_tick: 0,
+            justice_shares: BTreeMap::new(),
+            pending_hybrid_offers: Vec::new(),
+            refused_hybrid: std::collections::BTreeSet::new(),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -187,6 +221,7 @@ impl World {
                     growth_total: 0.0,
                     regrow_in: None,
                     blessed: false,
+                    strain: None,
                 },
                 6,
             );
@@ -284,6 +319,9 @@ impl World {
                 },
                 input_seq: 0,
                 viewport: (1920.0, 1080.0),
+                combo: chains::ComboChainState::new(),
+                heat: chains::PlayerHeat::new(),
+                needle: relics::NeedleState::default(),
             },
         );
         player_id
@@ -455,6 +493,14 @@ impl World {
             brain,
             aoe_stomp: p.sprout_class == SproutClass::GaiaTitan,
             firebird_until: None,
+            momentum: momentum::MomentumChannel::new(),
+            relic_frame: relics::RelicFrame::default(),
+            hybrid: None,
+            hybrid_offer_until: None,
+            hybrid_counters: chains::HybridCounters::default(),
+            bloom_charge_at: None,
+            parry_until: None,
+            parry_lockout_until: None,
         };
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
         if let Some(p) = self.players.get_mut(&player_id) {
@@ -510,6 +556,7 @@ impl World {
                 growth_total: growth,
                 regrow_in: None,
                 blessed: false,
+                strain: None,
             },
         ))
     }
@@ -894,6 +941,7 @@ impl World {
                         growth_total: 0.0,
                         regrow_in: None,
                         blessed: false,
+                        strain: None,
                     },
                 );
             }
@@ -930,6 +978,7 @@ impl World {
                         growth_total: 0.0,
                         regrow_in: None,
                         blessed: false,
+                        strain: None,
                     },
                 );
             }
@@ -1031,6 +1080,172 @@ impl World {
         }
     }
 
+    // -- Living-world public API (server-facing; 05 §3.3 input handling) --
+
+    /// `ClientMsg::DropRelic`: instantly drops the active *non-cursed*
+    /// relic at the player's feet (`03` §1.0). Cursed relics reject with a
+    /// Notice (see [`World::begin_break_bargain`]). Idempotent + rate-safe.
+    pub fn drop_relic(&mut self, player_id: PlayerId) -> Option<green_tech_protocol::RelicId> {
+        let eid = self.players.get(&player_id)?.entity_id?;
+        let (x, y, dropped) = {
+            let e = self.entity_mut(eid)?;
+            let EntityBody::Sprout { relic_frame, .. } = &mut e.body else {
+                return None;
+            };
+            let dropped = relic_frame.drop();
+            (e.x, e.y, dropped)
+        };
+        if let Some(relic) = dropped {
+            self.relic_drops.drop(relic, x, y, self.tick);
+            self.pending_events.push(GameEventDto::RelicDropped {
+                player_id,
+                relic,
+                x,
+                y,
+            });
+            Some(relic)
+        } else if let Some(e) = self.entity(eid) {
+            if let EntityBody::Sprout { relic_frame, .. } = &e.body {
+                if relic_frame.cursed() {
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: e.x,
+                        y: e.y - 24.0,
+                        text: "The bargain holds. Hold Q to break it.".into(),
+                        color: "#ff6b6b".into(),
+                    });
+                }
+            }
+            None
+        } else {
+            None
+        }
+    }
+
+    /// `ClientMsg::BreakBargain`: begins the 2 s rooted, interruptible
+    /// channel on a cursed relic (`03` §1.0). Server-authoritative rooting.
+    pub fn begin_break_bargain(&mut self, player_id: PlayerId) -> bool {
+        let eid = match self.players.get(&player_id).and_then(|p| p.entity_id) {
+            Some(e) => e,
+            None => return false,
+        };
+        let frame_cursed = matches!(
+            self.entity(eid).map(|e| &e.body),
+            Some(EntityBody::Sprout { relic_frame, .. }) if relic_frame.cursed()
+        );
+        if !frame_cursed {
+            return false;
+        }
+        let frame_copy = match self.entity(eid).map(|e| &e.body) {
+            Some(EntityBody::Sprout { relic_frame, .. }) => *relic_frame,
+            _ => relics::RelicFrame::default(),
+        };
+        let ok = self
+            .relic_drops
+            .begin_break_bargain(player_id, self.tick, &frame_copy);
+        if ok {
+            // Root the channeler for the full 2 s.
+            if let Some(e) = self.entity_mut(eid) {
+                e.statuses.rooted = BREAK_BARGAIN_SECS;
+            }
+        }
+        ok
+    }
+
+    /// `ClientMsg::AcceptHybridEvo { accept }`: responds to a pending
+    /// secret hybrid offer (`03` §4.2 rule 1). Accepting transforms,
+    /// consuming the trigger relic where required and locking the evolution
+    /// slot (one transformation per player per match); declining is final
+    /// for the match.
+    pub fn accept_hybrid_evo(&mut self, player_id: PlayerId, accept: bool) -> bool {
+        use green_tech_protocol::HybridKind;
+        let eid = match self.players.get(&player_id).and_then(|p| p.entity_id) {
+            Some(e) => e,
+            None => return false,
+        };
+        let offer = {
+            let Some(e) = self.entity(eid) else {
+                return false;
+            };
+            let EntityBody::Sprout {
+                hybrid,
+                hybrid_offer_until,
+                relic_frame,
+                ..
+            } = &e.body else {
+                return false;
+            };
+            match (hybrid_offer_until, hybrid) {
+                (Some(until), None) if self.tick < *until => {
+                    // The offer is live; declining is final for the match.
+                    Some(*relic_frame)
+                }
+                _ => None,
+            }
+        };
+        let Some(frame) = offer else {
+            return false;
+        };
+        // Determine the kind from the offer we recorded at grant time.
+        let kind: HybridKind = match self
+            .pending_hybrid_offers
+            .iter()
+            .find(|(pid, _)| *pid == player_id)
+        {
+            Some((_, k)) => *k,
+            None => return false,
+        };
+        // Clear the offer either way (declining is final for the match).
+        if let Some(e) = self.entity_mut(eid) {
+            if let EntityBody::Sprout {
+                hybrid,
+                hybrid_offer_until,
+                relic_frame,
+                ..
+            } = &mut e.body
+            {
+                *hybrid_offer_until = None;
+                if !accept {
+                    // Refusal is final for the match (03 §4.2 rule 1).
+                    self.refused_hybrid.insert(player_id);
+                } else {
+                    *hybrid = Some(kind);
+                    // Consume the trigger relic where required (03 §4.2).
+                    let needs_relic = matches!(
+                        kind,
+                        HybridKind::VodyanoyConductor
+                            | HybridKind::IronSapling
+                            | HybridKind::ZharPtitsaHerald
+                            | HybridKind::YagaApprentice
+                    );
+                    if needs_relic {
+                        *relic_frame = relics::RelicFrame {
+                            relic: None,
+                            charm: frame.charm,
+                            charges: 0,
+                            cryptid_rewards_claimed: frame.cryptid_rewards_claimed,
+                        };
+                    }
+                }
+            }
+        }
+        self.pending_hybrid_offers.retain(|(pid, _)| *pid != player_id);
+        if accept {
+            // Broadcast rule (03 §4.2 rule 4): public only when bounty-
+            // visible (Hunted+) or SSS-active; else private.
+            let public = self
+                .players
+                .get(&player_id)
+                .map(|p| p.heat.tier() >= 2 || p.heat.sss_active())
+                .unwrap_or(false);
+            self.pending_events.push(GameEventDto::HybridTransformed {
+                player_id,
+                kind,
+                public,
+            });
+        }
+        true
+    }
+
     // -- Determinism --------------------------------------------------------
 
     /// FNV-1a hash over the full ordered world state (players, entities,
@@ -1075,10 +1290,22 @@ impl World {
             h.write_u32(p.deaths);
             h.write_bool(p.pending_evolution.is_some());
             h.write_u32(p.input_seq);
+            p.combo.state_hash(&mut h);
+            h.write_f32(p.heat.heat);
+            h.write_u8(p.heat.sss_broadcasts);
+            h.write_u8(p.heat.telemetry.peak_rank);
+            h.write_u8(p.heat.telemetry.longest_chain);
+            h.write_u8(p.heat.telemetry.sss_count);
+            h.write_u8(p.heat.telemetry.relics_stolen);
+            h.write_u8(p.heat.telemetry.bosses_redirected);
+            h.write_bool(p.heat.underdog);
+            h.write_u64(p.heat.underdog_until_tick);
+            h.write_u64(p.needle.cooldown_until);
+            h.write_u8(p.needle.cracks);
         }
         for e in self.entities_iter() {
             h.write_u64(e.id);
-            h.write_u64(e.kind as u64);
+            h.write_u64(crate::entities::kind_hash(e.kind));
             h.write_f32(e.x);
             h.write_f32(e.y);
             h.write_u16(e.hp);
@@ -1105,6 +1332,14 @@ impl World {
                     knockback,
                     hotbar_cooldowns,
                     firebird_until,
+                    momentum,
+                    relic_frame,
+                    hybrid,
+                    hybrid_offer_until,
+                    hybrid_counters,
+                    bloom_charge_at,
+                    parry_until,
+                    parry_lockout_until,
                     ..
                 } => {
                     h.write_u64(0);
@@ -1133,6 +1368,43 @@ impl World {
                         }
                         None => h.write_bool(false),
                     }
+                    // Momentum channel (02 §1.2): full authoritative state.
+                    h.write_f32(momentum.vx);
+                    h.write_f32(momentum.vy);
+                    h.write_u32(momentum.surf_tail_ticks);
+                    h.write_u32(momentum.thorn_tail_ticks);
+                    h.write_u32(momentum.skip_lockout_ticks);
+                    h.write_u8(momentum.flow_grants);
+                    h.write_bool(momentum.flow);
+                    // Relic frame (03 §1): relic + charm + charges + claims.
+                    relic_frame.state_hash(&mut h);
+                    match hybrid {
+                        Some(hy) => {
+                            h.write_bool(true);
+                            h.write_u64(*hy as u64);
+                        }
+                        None => h.write_bool(false),
+                    }
+                    h.write_bool(hybrid_offer_until.is_some());
+                    if let Some(u) = hybrid_offer_until {
+                        h.write_u64(*u);
+                    }
+                    h.write_u64(hybrid_counters.boss_kill_credit as u64);
+                    h.write_u64(hybrid_counters.parry_streak as u64);
+                    h.write_u64(hybrid_counters.strain_count as u64);
+                    h.write_u64(hybrid_counters.poison_chain_progress as u64);
+                    h.write_bool(bloom_charge_at.is_some());
+                    if let Some(u) = bloom_charge_at {
+                        h.write_u64(*u);
+                    }
+                    h.write_bool(parry_until.is_some());
+                    if let Some(u) = parry_until {
+                        h.write_u64(*u);
+                    }
+                    h.write_bool(parry_lockout_until.is_some());
+                    if let Some(u) = parry_lockout_until {
+                        h.write_u64(*u);
+                    }
                 }
                 EntityBody::Tree {
                     owner,
@@ -1141,6 +1413,7 @@ impl World {
                     growth_total,
                     regrow_in,
                     blessed,
+                    strain,
                 } => {
                     h.write_u64(1);
                     h.write_bool(owner.is_some());
@@ -1155,6 +1428,10 @@ impl World {
                         None => h.write_bool(false),
                     }
                     h.write_bool(*blessed);
+                    h.write_bool(strain.is_some());
+                    if let Some(s) = strain {
+                        h.write_u64(*s as u64);
+                    }
                 }
                 EntityBody::Structure {
                     owner,
@@ -1190,7 +1467,7 @@ impl World {
                     ..
                 } => {
                     h.write_u64(4);
-                    h.write_u64(*kind as u64);
+                    h.write_u64(crate::entities::kind_hash(*kind));
                     h.write_u64(path.len() as u64);
                     h.write_u64(*path_index as u64);
                     h.write_u64(*last_repath_tick);
@@ -1200,6 +1477,22 @@ impl World {
                 }
                 EntityBody::Rock {} => h.write_u64(5),
                 EntityBody::OvergrowthPatch {} => h.write_u64(6),
+                EntityBody::Cryptid { kind } => {
+                    h.write_u64(7);
+                    h.write_u64(*kind as u64);
+                }
+            }
+            // Boss phase machine (04 Part 2): phase + channel + stagger.
+            h.write_bool(e.boss_phase.is_some());
+            if let Some(bp) = &e.boss_phase {
+                h.write_u64(bp.phase as u64);
+                h.write_f32(bp.channel);
+                h.write_u32(bp.staggered_ticks);
+                h.write_u8(bp.parries_landed);
+                h.write_bool(bp.axe_shattered_until.is_some());
+                if let Some(u) = bp.axe_shattered_until {
+                    h.write_u64(u);
+                }
             }
         }
         for p in &self.projectiles {
@@ -1238,6 +1531,39 @@ impl World {
             h.write_u32(self.director.counts[i]);
         }
         h.write_f32(self.director.time_secs);
+        // New deterministic subsystem state (C6): chain ledger, relic drops,
+        // cryptid director, vine snares, fever pockets, justice shares,
+        // bark limiter.
+        self.chain_ledger.state_hash(&mut h);
+        self.relic_drops.state_hash(&mut h);
+        self.cryptid_director.state_hash(&mut h);
+        h.write_u64(self.vine_snares.len() as u64);
+        for s in &self.vine_snares {
+            h.write_u64(s.owner);
+            h.write_u16(s.tx);
+            h.write_u16(s.ty);
+            h.write_u64(s.armed_at);
+            h.write_u64(s.despawn_at);
+            h.write_bool(s.snap_until.is_some());
+            if let Some(u) = s.snap_until {
+                h.write_u64(u);
+            }
+            h.write_bool(s.snap_victim.is_some());
+            if let Some(v) = s.snap_victim {
+                h.write_u64(v);
+            }
+        }
+        h.write_u64(self.fever_pockets.len() as u64);
+        for p in &self.fever_pockets {
+            h.write_f32(p.x);
+            h.write_f32(p.y);
+            h.write_f32(p.delta_per_sec);
+        }
+        h.write_u64(self.last_bark_tick);
+        for (&pid, &share) in &self.justice_shares {
+            h.write_u64(pid);
+            h.write_f32(share);
+        }
         // RNG stream position + id allocators: two worlds that diverged only
         // through RNG consumption or entity/projectile id allocation must
         // hash differently (covers late-tick divergence).

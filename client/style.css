@@ -190,3 +190,92 @@ img { display: block; max-width: 100%; }
 .btn-claim { margin-top: 6px; background: #2e8b57; color: #fff; border: none; border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 0.7rem; width: 100%; }
 .btn-claim:disabled { opacity: 0.4; cursor: default; }
 .store-toast { position: fixed; bottom: 10rem; left: 50%; transform: translateX(-50%); background: hsla(0, 0%, 0%, 0.85); color: #ffd700; border-radius: 8px; padding: 8px 16px; z-index: 30; font-size: 0.8rem; }
+
+/* =================================================================
+   Living-world HUD (04 §4.1–§4.3) — #combo-badge / #relic-slot /
+   #discovery-toast / hybrid offer banner. All four keep zero bounding-box
+   overlap with the 9 gate-protected elements at 1280×720 AND 1024×768.
+   Measured: hotbar 404px → x 438..842@1280 / x 310..714@1024; minimap
+   x 1101..1270@1280 / x 845..1014@1024 (y 553..710 both).
+   ================================================================= */
+
+/* -- §4.1 Eco-Combo badge: x 950..1090, y 666..710 @1280 (right:190 w:140).
+      @1024: x 728..832 (right:192 w:104) — 14px gap to hotbar, 13px to minimap. -- */
+#combo-badge { position: absolute; right: 190px; bottom: 10px; width: 140px; height: 44px; background: hsla(0, 0%, 0%, 0.68); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none; z-index: 5; opacity: 0; transform: translateY(8px); transition: opacity 0.3s ease, transform 0.3s ease; }
+#combo-badge.visible { opacity: 0.92; transform: translateY(0); }
+#combo-badge.expiring { transition: opacity 0.25s ease; opacity: 0; }
+/* sub-B: fully empty reserved box — no reflow, never painted. */
+#combo-badge.veiled { visibility: hidden; }
+#combo-badge .combo-rank { font-size: 1.55rem; font-weight: 900; font-style: italic; color: #cd7f32; text-shadow: 0 1px 3px #000; line-height: 1; }
+#combo-badge .combo-mult { font-size: 0.85rem; font-weight: bold; color: peachpuff; }
+#combo-badge .combo-timer { position: absolute; left: 6px; right: 6px; bottom: 3px; height: 2px; background: rgba(255, 255, 255, 0.18); border-radius: 2px; overflow: hidden; }
+#combo-badge .combo-timer-fill { height: 100%; width: 100%; background: #ffd700; border-radius: 2px; }
+#combo-badge.rank-B .combo-rank { color: #cd7f32; }
+#combo-badge.rank-A .combo-rank { color: #d9dde6; }
+#combo-badge.rank-S .combo-rank { color: #ffd700; }
+#combo-badge.rank-Sss .combo-rank { color: #ff7b25; }
+#combo-badge.rank-S { box-shadow: 0 0 8px rgba(255, 215, 0, 0.2); }
+#combo-badge.rank-Sss { border-color: #ffd700; animation: combo-breathe 0.8s ease-in-out infinite; }
+@keyframes combo-breathe { 0%, 100% { box-shadow: 0 0 4px rgba(255, 215, 0, 0.18); } 50% { box-shadow: 0 0 14px rgba(255, 215, 0, 0.4); } }
+#combo-badge.rankup { animation: combo-flash 0.35s ease; }
+@keyframes combo-flash { 0% { filter: brightness(1.9); transform: scale(1.08); } 100% { filter: brightness(1); transform: scale(1); } }
+@media (max-width: 1180px) { #combo-badge { right: 192px; width: 104px; height: 40px; } #combo-badge .combo-rank { font-size: 1.25rem; } }
+
+/* -- §4.2 Active relic slot: x 302..338, y 564..600 @720 (bottom:120).
+      Hotbar top edge is y 694@720 / 742@768 — vertical gap > 94px both. -- */
+#relic-slot { position: absolute; left: 302px; bottom: 120px; width: 36px; height: 36px; background: hsla(0, 0%, 0%, 0.68); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; z-index: 5; transform: translateX(-6px); opacity: 0; transition: transform 0.2s ease, opacity 0.2s ease; pointer-events: none; }
+#relic-slot.visible { transform: translateX(0); opacity: 1; pointer-events: auto; cursor: pointer; }
+#relic-slot .relic-icon { width: 30px; height: 30px; margin: 2px; position: relative; }
+#relic-slot .relic-icon svg { display: block; width: 100%; height: 100%; }
+#relic-slot .relic-hotkey { top: -6px; right: -8px; font-size: 0.6rem; padding: 1px 4px; }
+#relic-slot .relic-charges { position: absolute; bottom: -2px; left: 2px; font-size: 0.6rem; font-weight: bold; color: #cfe8ff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+#relic-slot .relic-sweep { position: absolute; inset: 0; border-radius: 8px; background: conic-gradient(rgba(255, 215, 0, 0.55) var(--sweep, 0deg), transparent 0deg); pointer-events: none; }
+#relic-slot.rarity-Rare { border-color: #c0c0c0; box-shadow: 0 0 8px rgba(192, 192, 192, 0.35); }
+#relic-slot.rarity-Epic { border-color: #ffd700; box-shadow: 0 0 10px rgba(155, 89, 182, 0.5); }
+#relic-slot.rarity-Legendary { border-color: #ff7b25; box-shadow: 0 0 12px rgba(255, 123, 37, 0.55); }
+#relic-slot.cursed { border-color: #ff4757; }
+#relic-slot.cursed::before { content: ""; position: absolute; inset: -2px; border: 1px solid #ff4757; border-radius: 8px; animation: curse-thread 3s linear infinite; opacity: 0.7; pointer-events: none; }
+@keyframes curse-thread { 0% { clip-path: inset(0 100% 0 0); } 25% { clip-path: inset(0 0 0 0); } 50% { clip-path: inset(0 0 100% 0); } 75% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 100% 0 0); } }
+/* Right-side anchored tooltip, same pattern as the side-box rows. */
+#relic-slot[data-tip]::after { content: attr(data-tip); position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); width: 18rem; max-width: 60vw; background: hsla(0, 0%, 0%, 0.92); border: 1px solid rgba(46, 204, 113, 0.55); border-radius: 8px; padding: 8px 12px; color: #eaffea; font-size: 0.68rem; line-height: 1.5; white-space: pre-line; text-align: left; pointer-events: none; opacity: 0; transition: opacity 0.15s ease 0.15s; z-index: 9; box-shadow: 0 0 14px rgba(0, 0, 0, 0.6); }
+#relic-slot[data-tip]:hover::after { opacity: 1; }
+
+/* -- §4.3 Discovery toast: top-center band x 430..850, y 138..172 @1280
+      (min(420px,40vw)); only empty screen + transient banners there. -- */
+#discovery-toast { position: absolute; top: 138px; left: 50%; transform: translateX(-50%); width: min(420px, 40vw); background: hsla(0, 0%, 0%, 0.68); border: 1px solid rgba(46, 204, 113, 0.6); border-radius: 10px; color: #eaffea; padding: 7px 14px; font-size: 0.78rem; text-align: center; z-index: 7; pointer-events: none; opacity: 0; transition: opacity 0.25s ease, transform 0.25s ease; }
+#discovery-toast.visible { opacity: 1; }
+#discovery-toast b { color: #ffd700; }
+#discovery-toast .toast-glyph { margin-right: 6px; }
+
+/* -- Hybrid offer whisper banner (03 §4.2): dark vignette, center-top. -- */
+#hybrid-offer-banner { position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); background: rgba(8, 12, 20, 0.9); border: 1px solid #7b2fbf; border-radius: 12px; padding: 14px 22px; color: #e8e2f5; text-align: center; z-index: 16; box-shadow: 0 0 24px rgba(58, 42, 90, 0.6); }
+#hybrid-offer-banner .hybrid-offer-title { font-size: 0.95rem; font-style: italic; margin-bottom: 4px; }
+#hybrid-offer-banner .hybrid-offer-kind { font-size: 1.1rem; font-weight: bold; color: #b57ce0; margin-bottom: 10px; }
+#hybrid-offer-banner .hybrid-offer-actions { display: flex; gap: 8px; justify-content: center; }
+.btn-hybrid-accept { background: #7b2fbf; }
+.btn-hybrid-decline { background: #555a66; }
+
+/* -- Almanac tab (03 §5): 60-entry book + 16 trophies, procedural SVG icons -- */
+.almanac-summary { font-size: 0.8rem; color: #1b5e3b; font-weight: bold; margin-bottom: 0.7rem; }
+.almanac-summary .veiled-hint { color: #777; font-weight: normal; font-style: italic; }
+.almanac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 8px; margin-bottom: 1rem; }
+.almanac-entry { background: #f5f5f0; border: 1px solid #bbb; border-radius: 8px; padding: 8px; font-size: 0.72rem; display: flex; gap: 10px; align-items: center; }
+.almanac-entry .almanac-icon { flex: 0 0 34px; height: 34px; display: flex; align-items: center; justify-content: center; }
+.almanac-entry .almanac-icon svg { width: 28px; height: 28px; }
+.almanac-entry.veiled { filter: grayscale(1); opacity: 0.55; }
+.almanac-entry.veiled .almanac-icon { opacity: 0.4; }
+.almanac-entry .almanac-name { font-weight: bold; color: #1b5e3b; font-size: 0.78rem; }
+.almanac-entry .almanac-tease { color: #666; font-style: italic; }
+.almanac-entry.discovered .almanac-tease { color: #3a5f4a; font-style: normal; }
+.almanac-entry .almanac-cat { margin-left: auto; font-size: 0.6rem; font-weight: bold; color: #fff; background: #2e8b57; border-radius: 4px; padding: 1px 6px; text-transform: uppercase; white-space: nowrap; }
+.almanac-entry.veiled .almanac-cat { background: #7a7a7a; }
+.almanac-entry.discovered { border-color: #ffd700; background: #fdf9e8; }
+.almanac-trophy-title { margin-top: 0.4rem; }
+.almanac-trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: 8px; }
+.almanac-trophy { background: #f5f5f0; border: 1px solid #bbb; border-radius: 8px; padding: 6px 8px; font-size: 0.68rem; display: flex; gap: 8px; align-items: center; }
+.almanac-trophy.earned { border-color: #ffd700; background: #fdf9e8; }
+.almanac-trophy .trophy-icon { font-size: 1.2rem; }
+.almanac-trophy .trophy-name { font-weight: bold; color: #1b5e3b; }
+.almanac-trophy .trophy-state { margin-left: auto; font-size: 0.62rem; color: #888; }
+.almanac-trophy.earned .trophy-state { color: #b8860b; font-weight: bold; }
+

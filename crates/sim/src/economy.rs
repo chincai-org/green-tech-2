@@ -226,6 +226,9 @@ mod tests {
             },
             input_seq: 0,
             viewport: (1920.0, 1080.0),
+            combo: crate::chains::ComboChainState::new(),
+            heat: crate::chains::PlayerHeat::new(),
+            needle: crate::relics::NeedleState::default(),
         }
     }
 

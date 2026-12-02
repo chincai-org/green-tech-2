@@ -11,7 +11,7 @@ use green_tech_protocol::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
-type DbResult<T> = Result<T, DbError>;
+pub(crate) type DbResult<T> = Result<T, DbError>;
 
 /// Persistence-layer error mapped to HTTP statuses by the REST handlers:
 /// `BadRequest` is a client rejection (400), everything else is internal
@@ -37,7 +37,7 @@ impl From<rusqlite::Error> for DbError {
 }
 
 /// Wraps a raw string error as an internal error.
-fn internal(e: impl std::fmt::Display) -> DbError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> DbError {
     DbError::Internal(e.to_string())
 }
 
@@ -262,7 +262,17 @@ impl Database {
         ] {
             conn.execute_batch(pragma)?;
         }
-        conn.execute_batch(include_str!("../migrations/001_init.sql"))?;
+        // Ordered migration list: 001 base schema, 002 Leshy's Almanac +
+        // mastery telemetry. Both files are fully `IF NOT EXISTS` /
+        // `INSERT OR IGNORE` so re-running on an existing WAL database is
+        // idempotent (05 §3.1).
+        const MIGRATIONS: &[&str] = &[
+            include_str!("../migrations/001_init.sql"),
+            include_str!("../migrations/002_almanac.sql"),
+        ];
+        for sql in MIGRATIONS {
+            conn.execute_batch(sql)?;
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -272,6 +282,16 @@ impl Database {
         self.conn
             .lock()
             .map_err(|_| internal("db mutex poisoned"))
+    }
+
+    /// Locks the connection for the almanac module (match-end flush +
+    /// read-only /api/almanac, /api/ratings queries). Visible only inside
+    /// the crate so the shop/ledger/equip code paths cannot touch the 002
+    /// tables (05 §3.4 write-path separation).
+    pub(crate) fn lock_for_almanac(
+        &self,
+    ) -> DbResult<MutexGuard<'_, Connection>> {
+        self.lock()
     }
 
     /// Creates a guest user + profile (150 starting Carbon Credits) + session.

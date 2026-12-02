@@ -21,7 +21,7 @@ const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
 const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 // Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
 const PIP_COSTS = [40, 80, 140];
-const CONTROLS_LINE = "WASD Move · Shift Sprint · Click/E Chop & Fight · 1–5 Build (Esc Cancel) · Space Ability · B Store";
+const CONTROLS_LINE = "WASD · Shift Sprint · Click/E Chop · 1–5 Build · Space Skill · G Relic · B Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 // Hover tooltips per side-box branch row (DESIGN.md §3.2 pip effects).
 // Used as the native `title` fallback and as CSS ::after tooltip text.
@@ -30,6 +30,20 @@ const BRANCH_TIPS = {
   Law: "🚓 LAW (Police & Fortifications)\nPip 1 (40⚗): Patrol Surge — officer cap 3 → 5, officers 150 HP & +35% speed\nPip 2 (80⚗): SWAT Barracks — stations 650 HP, cryo-net rounds (40% slow, 42 dmg)\nPip 3 (140⚗): Eco-Ranger Outpost — 220 HP energy shields, 55 dmg twin lasers, repairs nearby structures +8 HP/s",
   Tech: "⚡ TECH (Energy, Walls & Heavy Ordnance)\nPip 1 (40⚗): Overcharged Grid — solar capacitors +6⚡/s and +15% speed aura within 6 tiles\nPip 2 (80⚗): Poison Thorn Walls — Slot 4 walls 700 HP, stackable 8 dmg/s bio-poison\nPip 3 (140⚗): Seed Mortar Artillery — Slot 5 becomes long-range mortars (16-tile range, 45 AoE dmg, spawns Saplings)" };
 const el = (id) => document.getElementById(id);
+
+// Kill-feed wit layer (04 §3.4 CAUSE_VERB): client-side presentational PRNG
+// only — zero determinism impact; never shares strings with server barks.
+// Unknown causes fall back to the plain "eliminated (cause)" string.
+const CAUSE_VERB = {
+  WallSlam: ["wall-slammed", "introduced to a wall"],
+  Domino: ["dropped an oak on", "timber-surprised"],
+  Parry: ["deflected fate onto", "returned to sender"],
+  Snare: ["let the brambles have", "gifted to the thorns"],
+  LaserSurf: ["surfed a Police laser into", "rode the light into"],
+  Fever: ["overcooked", "audited by the weather"],
+  Whirlpool: ["drowned the ledger of", "filed under water"],
+  Sirin: ["sang the last note for", "silenced"],
+};
 
 // P1 XSS fix: escape untrusted strings (display names, kill-feed) before innerHTML.
 function escapeHtml(str) {
@@ -354,7 +368,16 @@ export class HudController {
     const feed = el("kill-feed");
     const line = document.createElement("div");
     line.className = "feed-line";
-    line.innerHTML = `<b>${escapeHtml(ev.killer ?? "?")}</b> eliminated ${escapeHtml(ev.victim ?? "?")} ${ev.cause ? `(${escapeHtml(ev.cause)})` : ""}`;
+    // Wit composes AFTER escapeHtml (XSS rule): only pre-escaped names enter
+    // the template. Wit lines fire only for known chained causes.
+    const verbs = CAUSE_VERB[ev.cause ?? ""];
+    const killer = escapeHtml(ev.killer ?? "?"), victim = escapeHtml(ev.victim ?? "?");
+    if (verbs) {
+      const verb = verbs[(Math.random() * verbs.length) | 0];
+      line.innerHTML = `<b>${killer}</b> ${verb} ${victim}!`;
+    } else {
+      line.innerHTML = `<b>${killer}</b> eliminated ${victim} ${ev.cause ? `(${escapeHtml(ev.cause)})` : ""}`;
+    }
     feed.appendChild(line);
     while (feed.children.length > 6) feed.removeChild(feed.firstChild);
     setTimeout(() => line.remove(), 6000); }

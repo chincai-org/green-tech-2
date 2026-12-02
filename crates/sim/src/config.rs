@@ -3,11 +3,15 @@
 //! needed, re-balance) every gameplay constant.
 
 use green_tech_protocol::{
-    HotbarSlot, SproutClass, TreeStage, CARBON_MAX, CARBON_START, GRID_WIDTH, TICK_RATE, TILE_SIZE,
+    HotbarSlot, SproutClass, TreeStage, CARBON_MAX, CARBON_START, TICK_RATE,
 };
 
 /// Simulation timestep in seconds (`30 TPS`, `SPEC.md` §4.1).
 pub const DT: f32 = 1.0 / (TICK_RATE as f32);
+
+/// Re-exports of the protocol's world geometry constants (public within
+/// the sim crate: `TILE_SIZE`, `GRID_WIDTH`, `GRID_HEIGHT`).
+pub use green_tech_protocol::{GRID_HEIGHT, GRID_WIDTH, TILE_SIZE};
 
 /// World extent on each axis (world units).
 pub const WORLD_SIZE: f32 = GRID_WIDTH as f32 * TILE_SIZE;
@@ -517,6 +521,267 @@ pub fn solar_energy_per_sec(tech_pips: u8, smog_active: bool) -> f32 {
         base
     }
 }
+
+// ---------------------------------------------------------------------------
+// MOMENTUM_* — the unified additive momentum law (`02` §1.2, `05` §2.4).
+// `WALK_SPEED` / `SPRINT_SPEED` above are NEVER edited by this block (C1).
+// ---------------------------------------------------------------------------
+
+/// Velocity retained per tick on the momentum channel.
+pub const MOMENTUM_FRICTION: f32 = 0.78;
+/// Hard cap on the additive momentum channel (u/s).
+pub const MOMENTUM_CHANNEL_CAP: f32 = 480.0;
+/// Composed-speed soft-cap onset (u/s).
+pub const SOFT_CAP_ONSET: f32 = 480.0;
+/// Composed-speed soft-cap slope (above-onset conversion rate).
+pub const SOFT_CAP_SLOPE: f32 = 0.25;
+/// Composed-speed asymptote (u/s).
+pub const SPEED_ASYMPTOTE: f32 = 640.0;
+/// Extra bleed while input opposes momentum.
+pub const MOMENTUM_INPUT_BRAKE: f32 = 0.85;
+/// Decay on impulses born from the player's own chain (hop-class, G5).
+pub const IMPULSE_CHAIN_DECAY: f32 = 0.6;
+/// Hostile impulse magnitudes (`02` §1.2 table): police laser / turret hit.
+pub const IMPULSE_LASER: f32 = 330.0;
+/// Spike wall contact.
+pub const IMPULSE_SPIKE_WALL: f32 = 240.0;
+/// Boss slam (Bulldozer Mech / Mega-Lumberjack), 6-tick telegraph.
+pub const IMPULSE_BOSS_SLAM: f32 = 420.0;
+/// Any-faction melee hit.
+pub const IMPULSE_MELEE: f32 = 180.0;
+/// Surf window: the impulse tick only (±60° input alignment).
+pub const SURF_WINDOW_TICKS: u32 = 1;
+/// Surf boost multiplier on the converted impulse.
+pub const SURF_BOOST: f32 = 1.25;
+/// Surf-tail friction (halved decay, ~9 ticks).
+pub const SURF_TAIL_FRICTION: f32 = 0.89;
+pub const SURF_TAIL_TICKS: u32 = 9;
+/// Energy refunded for dashing into a live surf tail.
+pub const SURF_DASH_ENERGY_REFUND: f32 = 10.0;
+/// Thorn-Skip: fraction of SPRINT_SPEED × remaining-slow granted on break.
+pub const THORN_SKIP_BONUS_FRAC: f32 = 0.25;
+pub const THORN_SKIP_TAIL_TICKS: u32 = 18;
+pub const THORN_SKIP_TAIL_FRICTION: f32 = 0.90;
+/// Thorn-Skip lockout (one conversion per slow instance).
+pub const THORN_SKIP_LOCKOUT_TICKS: u32 = 8;
+/// Self-inflicted slows convert at 0.5×.
+pub const THORN_SKIP_SELF_FRAC: f32 = 0.5;
+/// Grove-Glide plant buffer (press-`1`-while-sprinting window).
+pub const GROVE_GLIDE_BUFFER_TICKS: u32 = 6;
+/// Grove-Glide streak bonus impulse (u/s, chain-class).
+pub const GROVE_GLIDE_STREAK_BONUS: f32 = 30.0;
+pub const GROVE_GLIDE_STREAK_THRESHOLD: u32 = 3;
+/// Recoil-Glide: impulses doubled only while already ≥ this speed.
+pub const RECOIL_GLIDE_THRESHOLD: f32 = 200.0;
+pub const RECOIL_GLIDE_MULT: f32 = 2.0;
+/// Flow State: tech window, speed floor, distinct-tech threshold.
+pub const FLOW_WINDOW_TICKS: u64 = 90;
+pub const FLOW_SPEED_FLOOR: f32 = 260.0;
+pub const FLOW_TECH_COUNT: u8 = 3;
+/// Flow chop-speed bonus (+15%: melee cd 0.5 → 0.425 s).
+pub const FLOW_MELEE_CD_SECS: f32 = 0.425;
+
+// ---------------------------------------------------------------------------
+// TRAP_* — the binned trap law (`02` §1.7/§1.8, Errata #2)
+// ---------------------------------------------------------------------------
+
+/// Trigger floor: below this effective speed snares never fire.
+pub const TRAP_TRIGGER_FLOOR: f32 = 260.0;
+/// Bin 1 (260–320): CLIP — 1.0 s slow (0.4×), no root.
+pub const TRAP_BIN1_MAX: f32 = 320.0;
+pub const TRAP_BIN1_SLOW_SECS: f32 = 1.0;
+pub const TRAP_BIN1_SLOW_FACTOR: f32 = 0.4;
+/// Bin 2 (320–480): SNARE — 1.2 s root + 0.6 s slow + momentum zeroing.
+pub const TRAP_BIN2_MAX: f32 = 480.0;
+pub const TRAP_BIN2_ROOT_SECS: f32 = 1.2;
+pub const TRAP_BIN2_SLOW_SECS: f32 = 0.6;
+pub const TRAP_BIN2_SLOW_FACTOR: f32 = 0.5;
+/// Bin 3 (> 480): SHATTER — 1.8 s root + momentum zeroing.
+pub const TRAP_BIN3_ROOT_SECS: f32 = 1.8;
+/// Root-immunity: 1.5× root duration (min 1.5 s) after any root ≥ 1 s.
+pub const ROOT_IMMUNITY_MULT: f32 = 1.5;
+pub const ROOT_IMMUNITY_MIN_SECS: f32 = 1.5;
+/// Vine Snare: arm time, lifetime, per-player live cap, snap telegraph
+/// (Erratum #2: 0.35 s = 11 ticks of audio/visual snap windup before the
+/// root locks — Shimmering Stealth's honest tell).
+pub const VINE_SNARE_ARM_TICKS: u64 = 12;
+pub const VINE_SNARE_LIFETIME_SECS: f32 = 45.0;
+pub const VINE_SNARE_MAX_LIVE: u32 = 2;
+pub const VINE_SNARE_SNAP_TICKS: u64 = 11;
+pub const VINE_SNARE_DAMAGE: u16 = 25;
+
+// ---------------------------------------------------------------------------
+// CHAIN_* — the Geometric Decay Law GDL-1 (`02` §3.1)
+// ---------------------------------------------------------------------------
+
+pub const CHAIN_DECAY: f32 = 0.6;
+pub const MAX_CHAIN_DEPTH: u8 = 4;
+/// (1 − 0.6^5) / 0.4 — asserted in `chain_budget`.
+pub const CHAIN_CEILING_ANALYTIC: f32 = 2.3056;
+/// One chain ≤ 85% of a target's max HP.
+pub const CHAIN_BURST_CAP_FRAC: f32 = 0.85;
+/// Self-feeding loop corollary (C1).
+pub const CHAIN_ENV_DECAY: f32 = 0.85;
+/// Global floor: below 1 effective point the chain ends.
+pub const CHAIN_FLOOR: f32 = 1.0;
+/// Ledger records older than this are pruned.
+pub const CHAIN_RECORD_TTL_TICKS: u64 = 600;
+
+// ---------------------------------------------------------------------------
+// STYLE_* — the hidden Eco-Combo layer (`02` §4.1, Erratum #1)
+// ---------------------------------------------------------------------------
+
+/// 6.0 s chain window (180 ticks).
+pub const STYLE_WINDOW_TICKS: u64 = 180;
+/// Repeat-verb rhythm bonus, capped at `+0.10`.
+pub const STYLE_RHYTHM_BONUS: f32 = 0.02;
+pub const STYLE_RHYTHM_CAP: f32 = 0.10;
+/// Max SSS map broadcasts per player per match.
+pub const SSS_BROADCAST_MAX_PER_MATCH: u8 = 3;
+/// SSS boss aggro pull (`02` §4.1.5) — targeting hint only, never a spawn
+/// change (`observe_count` untouched, C2).
+pub const SSS_BOSS_AGGRO_BONUS: f32 = 0.25;
+/// Erratum #1: Eco-Combo escalation requires a hostile source or an active
+/// threat within this many tiles.
+pub const HOSTILE_THREAT_TILES: f32 = 10.0;
+
+// ---------------------------------------------------------------------------
+// COMBAT WINDOWS — Perfect Bloom, Axe-Parry (Erratum #4: 0.22 s / 7 ticks),
+// Wall-Slam, Domino Timber (`02` §2)
+// ---------------------------------------------------------------------------
+
+pub const PERFECT_BLOOM_TICKS: u64 = 6;
+pub const PERFECT_BLOOM_MULT: f32 = 1.5;
+pub const PERFECT_BLOOM_ENERGY_REFUND: f32 = 0.5;
+pub const PARRY_WINDOW_TICKS: u32 = 7;
+pub const PARRY_ARC_COS: f32 = 0.707_106_77; // cos(45°)
+pub const PARRY_SPEED_MULT: f32 = 1.25;
+pub const PARRY_LOCKOUT_TICKS: u32 = 8;
+pub const PARRY_REACH_TILES: f32 = 1.6;
+pub const WALL_SLAM_THRESHOLD: f32 = 240.0;
+pub const WALL_SLAM_DMG_AT_CAP: f32 = 55.0;
+pub const WALL_SLAM_STUN_SECS: f32 = 0.5;
+pub const WALL_SLAM_CREDIT_TICKS: u64 = 30;
+pub const WALL_SLAM_WALL_DMG_FRAC: f32 = 0.25;
+/// Bulldozer Mech slam reflection factor (onto the slammer).
+pub const WALL_SLAM_MECH_REFLECT: f32 = 0.6;
+pub const DOMINO_TELEGRAPH_TICKS: u64 = 36;
+pub const DOMINO_CRUSH_TICKS: u64 = 9;
+pub const DOMINO_AIM_TOLERANCE_COS: f32 = 0.866_025_4; // cos(30°)
+pub const DOMINO_KNOCK_IMPULSE: f32 = 300.0;
+pub const DOMINO_DAMAGE_MATURE: u16 = 60;
+pub const DOMINO_DAMAGE_ANCIENT: u16 = 90;
+pub const DOMINO_DAMAGE_GOLDEN: u16 = 120;
+pub const DOMINO_CRUSH_TILES: f32 = 3.0;
+/// Dominoed trunk drops only 50% wood (anti-farming balance).
+pub const DOMINO_WOOD_FRAC: f32 = 0.5;
+
+// ---------------------------------------------------------------------------
+// BOUNTY / DEATH-DROP (`02` §4.3)
+// ---------------------------------------------------------------------------
+
+/// Heat tiers: Wanted / Hunted / Koschei's Most Wanted.
+pub const BOUNTY_TIER_WANTED: f32 = 50.0;
+pub const BOUNTY_TIER_HUNTED: f32 = 150.0;
+pub const BOUNTY_TIER_MOST_WANTED: f32 = 400.0;
+/// Idle heat decay: −10% per minute.
+pub const HEAT_DECAY_PER_SEC: f32 = 0.1 / 60.0;
+/// Death drops: 30% of carried Wood/Biomass/Credits (relic always).
+pub const DEATH_DROP_RESOURCE_FRAC: f32 = 0.30;
+
+// ---------------------------------------------------------------------------
+// RELIC_* — Leshy's Curiosities frame (`03` §1)
+// ---------------------------------------------------------------------------
+
+pub const RELIC_GROUND_DESPAWN_SECS: f32 = 90.0;
+pub const RELIC_PICKUP_RADIUS_TILES: f32 = 1.5;
+/// "Break the Bargain" channel: 2 s rooted, interruptible by damage.
+pub const BREAK_BARGAIN_SECS: f32 = 2.0;
+pub const RELIC_TREE_FELL_CHANCE: f32 = 0.008;
+pub const RELIC_BRUTE_KILL_CHANCE: f32 = 0.03;
+pub const RELIC_CEO_KILL_CHANCE: f32 = 0.40;
+/// Koschei's Hollow Needle: one death refusal per 30 s.
+pub const NEEDLE_REFUSAL_COOLDOWN_TICKS: u64 = 900;
+/// Lightning Jar: max stored charges.
+pub const LIGHTNING_JAR_MAX_CHARGES: u8 = 3;
+pub const LIGHTNING_JAR_BOLT_DAMAGE_PER_CHARGE: u16 = 80;
+pub const LIGHTNING_JAR_BOLT_RANGE_TILES: f32 = 12.0;
+/// Midnight Fern: strain-bloom chance on plant.
+pub const MIDNIGHT_FERN_BLOOM_CHANCE: f32 = 0.30;
+
+// ---------------------------------------------------------------------------
+// STRAIN_* — Grove Genetics (`03` §2, Erratum #5 chunk cap)
+// ---------------------------------------------------------------------------
+
+/// Pair roll once per 10 s of co-existence.
+pub const STRAIN_BREED_CHANCE: f32 = 0.06;
+pub const STRAIN_BREED_INTERVAL_TICKS: u64 = 300;
+/// Max 6 live strains per player.
+pub const STRAIN_CAP_PER_PLAYER: usize = 6;
+/// Max 3 strains per 16×16-tile region.
+pub const STRAIN_CAP_PER_REGION: usize = 3;
+pub const STRAIN_REGION_TILES: u16 = 16;
+/// Erratum #5: sapling density cap per 5×5 tile chunk so Offensive
+/// Terraforming + Echoing Acorn cannot lock lanes or thrash the A* queue.
+pub const SAPLING_CHUNK_SIZE: u16 = 5;
+pub const SAPLING_CHUNK_CAP: usize = 6;
+/// Pair adjacency (Chebyshev tiles, center-to-center).
+pub const STRAIN_PAIR_TILES: f32 = 2.0;
+
+// ---------------------------------------------------------------------------
+// CRYPTID_* — the Cryptid Director (`03` §3)
+// ---------------------------------------------------------------------------
+
+pub const CRYPTID_MAX_ACTIVE: usize = 3;
+/// Never spawns within 20 tiles of any player (anti-camp invariant 2).
+pub const CRYPTID_SPAWN_MIN_DIST_TILES: f32 = 20.0;
+/// Per-kind cooldown floor after despawn (90 s).
+pub const CRYPTID_KIND_COOLDOWN_TICKS: u64 = 2700;
+/// Secondary contacts grant XP only (40).
+pub const CRYPTID_XP: u32 = 40;
+/// Director evaluation cadence.
+pub const CRYPTID_EVAL_INTERVAL_TICKS: u64 = 30;
+
+// ---------------------------------------------------------------------------
+// HYBRID_* — secret evolutions (`03` §4)
+// ---------------------------------------------------------------------------
+
+/// Hybrid offer expiry (6 s whisper window).
+pub const HYBRID_OFFER_EXPIRY_TICKS: u64 = 180;
+/// Storm-Warden: parries needed during one Acid Rain event.
+pub const STORMWARDEN_PARRY_STREAK: u8 = 7;
+/// Iron-Sapling: own boss-faction killing blows needed.
+pub const IRONSAPLING_BOSS_KILLS: u8 = 3;
+/// Yaga's Apprentice: distinct own strains alive simultaneously.
+pub const APPRENTICE_STRAINS: u8 = 3;
+/// Blight-Root: distinct poisoned victims in one window.
+pub const BLIGHTROOT_POISON_HOPS: u8 = 5;
+
+// ---------------------------------------------------------------------------
+// BOSS_THEATRE_* — multi-phase bosses, micro-fever, catastrophe justice
+// (`04` Part 2, Erratum #3)
+// ---------------------------------------------------------------------------
+
+pub const CEO_P2_HP_FRAC: f32 = 0.5;
+pub const MEGA_P2_HP_FRAC: f32 = 0.4;
+/// Phase transition channel: invulnerable + rooted + loud.
+pub const PHASE_CHANNEL_SECS: f32 = 2.0;
+/// Parried Mega cleave stagger (rooted, damage amp below).
+pub const BOSS_STAGGER_SECS: f32 = 2.5;
+pub const BOSS_STAGGER_AMP: f32 = 2.5;
+/// Boss bark rate cap: 1 line / 1.5 s.
+pub const BOSS_BARK_MIN_INTERVAL_TICKS: u64 = 45;
+/// Local Micro-Fever Pockets (Erratum #3): 18-tile radius overlay, ±4°C cap.
+pub const MICRO_FEVER_RADIUS_TILES: f32 = 18.0;
+pub const MICRO_FEVER_MAX_DELTA: f32 = 4.0;
+/// Mega phase-2 furnace local fever rate.
+pub const BOSS_FURNACE_FEVER_PER_SEC: f32 = 0.8;
+/// Charcoal Bonsai / Frost-Pine aura fever rates.
+pub const BONSAI_FEVER_PER_SEC: f32 = 1.0;
+pub const FROSTPINE_COOL_PER_SEC: f32 = 0.5;
+/// Catastrophe firestorm: the top half of emitters' structures take full
+/// DPS, the bottom half half-DPS (Anti-Polluter Justice, Erratum #3).
+pub const JUSTICE_FULL_DAMAGE_SHARE: f64 = 0.5;
 
 /// Sapling stage duration given GROVE pips and Gaia Bloom.
 pub fn sapling_growth_secs(grove_pips: u8, gaia_bloom: bool) -> f32 {

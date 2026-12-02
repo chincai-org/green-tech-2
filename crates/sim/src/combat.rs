@@ -16,6 +16,9 @@ pub struct DamageOutcome {
 /// Applies `raw` damage to `target`, returns whether the entity died.
 /// The caller resolves drops/XP/banners on death.
 pub fn apply_damage(target: &mut Entity, raw: u16) -> bool {
+    if matches!(target.body, EntityBody::Tree { regrow_in: Some(_), .. }) {
+        return false;
+    }
     let raw = raw.max(1);
     target.take_damage(raw)
 }
@@ -177,10 +180,19 @@ mod tests {
                 brain: None,
                 aoe_stomp: false,
                 firebird_until: None,
+                momentum: crate::momentum::MomentumChannel::new(),
+                relic_frame: crate::relics::RelicFrame::default(),
+                hybrid: None,
+                hybrid_offer_until: None,
+                hybrid_counters: crate::chains::HybridCounters::default(),
+                bloom_charge_at: None,
+                parry_until: None,
+                parry_lockout_until: None,
             },
             angle: 0.0,
             last_hit_by: None,
             shield: 0,
+            boss_phase: None,
         }
     }
 

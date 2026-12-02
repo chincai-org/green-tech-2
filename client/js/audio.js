@@ -17,6 +17,7 @@ export class AudioEngine {
     this.ambientNodes = null;
     this._noiseBuf = null;
     this._step = 0;
+    this.ducked = false; // one master-gain duck at a time (04 §4.5.2)
     this._unlock();
   }
 
@@ -94,6 +95,43 @@ export class AudioEngine {
     src.stop(start + dur);
   }
 
+  /** Bandpass noise variant (03 §6.6): metallic clang / lightning crackle —
+   *  the lowpass-only `_noise` cannot do resonant sweeps. */
+  _noiseBP(start, dur, gain, freq, q = 8, freqEnd = null) {
+    if (!this.ctx || !this.enabled) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noiseBuffer();
+    const f = this.ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.Q.value = q;
+    f.frequency.setValueAtTime(freq, start);
+    if (freqEnd != null) f.frequency.exponentialRampToValueAtTime(Math.max(1, freqEnd), start + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, start);
+    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    src.connect(f).connect(g).connect(this.master);
+    const offset = Math.random() * Math.max(0, 0.5 - dur);
+    src.start(start, offset, dur);
+    src.stop(start + dur);
+  }
+
+  /** Audio ducking (04 §4.5 discipline): master dips toward `floor` for
+   *  `ms` (never below 0.20, never longer than 200 ms), then ramps back —
+   *  the silence frames the next cue. No zipper noise (linear ramps). */
+  duck(floor = 0.22, ms = 100) {
+    if (!this.ctx || !this.master || !this.enabled) return;
+    if (this.ducked) return; // one duck at a time; overlapping big hits coalesce
+    this.ducked = true;
+    const t = this._now();
+    const clamped = Math.max(0.20, Math.min(0.35, floor));
+    const dur = Math.min(0.2, Math.max(0.02, ms / 1000));
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setValueAtTime(this.master.gain.value, t);
+    this.master.gain.linearRampToValueAtTime(clamped, t + dur * 0.3);
+    this.master.gain.linearRampToValueAtTime(0.35, t + dur);
+    setTimeout(() => { this.ducked = false; }, dur * 1000);
+  }
+
   /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve, boss, turret. */
   playCue(cue) {
     T.recordAudioCue(cue);
@@ -154,6 +192,73 @@ export class AudioEngine {
         this._osc("sawtooth", 2600, t, 0.06, 0.2, 400);
         this._osc("square", 1600, t, 0.05, 0.1, 600);
         this._noise(t, 0.03, 0.12, 4000);
+        break;
+      // -- Living-world cues (03 §6.6 / 04 §4.5; all procedural, C8) -------
+      case "parry": // metallic clang + deflection whoosh + return ping
+        this._noiseBP(t, 0.06, 0.55, 2600, 14);
+        this._noiseBP(t + 0.02, 0.10, 0.30, 3600, 18);
+        this._osc("square", 1450, t, 0.12, 0.20, 1420);
+        this._noiseBP(t + 0.06, 0.28, 0.40, 500, 2.5, 3200);
+        this._osc("sine", 880, t + 0.10, 0.14, 0.14, 1244.5);
+        this.duck(0.22, 80);
+        break;
+      case "knock_surf": // Doppler wind-rush pass-by
+        this._noiseBP(t, 0.40, 0.50, 2200, 3, 400);
+        this._noise(t, 0.35, 0.35, 700);
+        this._osc("sine", 160, t, 0.20, 0.30, 70);
+        this._osc("triangle", 2400, t + 0.25, 0.12, 0.08, 900);
+        break;
+      case "chain": // staggered crackle ticks + pitch-stepped saw ladder
+        for (let i = 0; i < 3; i++) this._noiseBP(t + i * 0.03, 0.05, 0.45 - i * 0.1, 5200 - i * 1400, 16);
+        [1800, 1350, 1012].forEach((f, i) => this._osc("sawtooth", f, t + i * 0.09, 0.09, 0.16, f * 0.6));
+        this._osc("sine", 90, t, 0.16, 0.28, 45);
+        break;
+      case "domino": // creak telegraph + heavy impact
+        this._noiseBP(t, 0.12, 0.30, 700, 6, 400);
+        this._osc("square", 120, t, 0.10, 0.15, 90);
+        this._noise(t + 0.15, 0.25, 0.60, 500);
+        this._osc("sine", 70, t + 0.15, 0.30, 0.40, 34);
+        this._noiseBP(t + 0.17, 0.08, 0.30, 2000, 4);
+        break;
+      case "boss_bark": // low boss-theatre bark pulse
+        this._osc("sawtooth", 82, t, 0.3, 0.30, 74);
+        this._osc("sine", 41, t, 0.32, 0.26, 37);
+        this.duck(0.20, 200);
+        break;
+      case "cryptid": // Sirin motif: two falling minor thirds
+        this._osc("triangle", 440, t, 0.30, 0.12, 415.3);
+        this._osc("triangle", 523.25, t + 0.35, 0.40, 0.10, 493.88);
+        break;
+      case "almanac": // Slavic minor-to-major discovery resolve
+        [293.66, 349.23, 440].forEach((f, i) => this._osc("triangle", f, t + i * 0.09, 0.28, 0.18));
+        this._osc("triangle", 369.99, t + 0.30, 0.22, 0.14);
+        [587.33, 739.99, 880].forEach((f, i) => this._osc("triangle", f, t + 0.42 + i * 0.05, 0.34, 0.20));
+        this._osc("sine", 1174.66, t + 0.72, 0.40, 0.09);
+        this._noiseBP(t + 0.42, 0.06, 0.06, 6000, 12);
+        break;
+      case "hybrid": // private whisper: D2 pedal + falling triangle
+        this._osc("sine", 146.83, t, 1.2, 0.14);
+        this._osc("triangle", 440, t, 0.6, 0.08, 369.99);
+        break;
+      case "combo_rank": // soft badge chime
+        this._osc("sine", 660, t, 0.12, 0.10, 880);
+        break;
+      case "sss": // ascension fanfare: stacked rising fifths + shimmer
+        [146.83, 220, 293.66, 440, 587.33].forEach((f, i) => {
+          this._osc("sawtooth", f, t + i * 0.09, 0.30, 0.18);
+          this._osc("triangle", f * 2, t + i * 0.09, 0.24, 0.12);
+        });
+        this._noiseBP(t + 0.45, 0.08, 0.20, 7000, 10);
+        this._osc("sine", 2349.3, t + 0.45, 0.50, 0.10);
+        this._osc("sine", 73.42, t, 0.80, 0.32, 58.27);
+        this.duck(0.35, 150);
+        break;
+      case "relic": // rarity-tuned pickup arpeggio
+        [440, 554, 659, 880].forEach((f, i) => this._osc("triangle", f * 1.5, t + i * 0.07, 0.25, 0.18));
+        break;
+      case "relic_drop":
+        this._osc("triangle", 392, t, 0.18, 0.20, 261.63);
+        this._noise(t, 0.08, 0.18, 1200);
         break;
       default:
         break;

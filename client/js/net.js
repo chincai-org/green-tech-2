@@ -174,6 +174,9 @@ export class NetClient {
       type: "join",
       display_name: this.user?.display_name || "Sprout",
       session_token: this.sessionToken,
+      // Capability flag (05 §0.2 C10): gates the server's living-world event
+      // emission + the DropRelic / BreakBargain / AcceptHybridEvo verbs.
+      features: ["living_world"],
     });
   }
 
@@ -235,6 +238,29 @@ export class NetClient {
 
   sendPing() {
     this._send({ type: "ping", client_ts: Date.now() });
+  }
+
+  // -- Living-world input verbs (03; server validates + gates on the
+  // "living_world" feature flag advertised in sendJoin). ----------------
+
+  /** Q tap: drop the active non-cursed relic at the player's feet. */
+  sendDropRelic() {
+    this._send({ type: "drop_relic" });
+  }
+
+  /** Q/G hold (2 s): begin the rooted "Break the Bargain" channel. */
+  sendBreakBargain() {
+    this._send({ type: "break_bargain" });
+  }
+
+  /** Answer a pending secret hybrid offer (03 §4.2 rule 1). */
+  sendAcceptHybridEvo(accept) {
+    this._send({ type: "accept_hybrid_evo", accept: !!accept });
+  }
+
+  /** GET /api/almanac — 60-entry book + 16 trophies (cosmetic flags only). */
+  async getAlmanac() {
+    return this._rest("GET", "/api/almanac");
   }
 }
 

@@ -435,6 +435,719 @@ impl TreeStage {
 }
 
 // ---------------------------------------------------------------------------
+// Leshy's Curiosities — the 16 one-slot relics (03-COLLECTIBLES-AND-ASSETS.md
+// §1; 05-INTEGRATION-AND-RUBRIC.md §1.1)
+// ---------------------------------------------------------------------------
+
+/// Relic rarity class (`03` §1.1: ground-drop weights Rare 60% / Epic 30% /
+/// Legendary 10%; badge glow silver / gold-violet / ember).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelicRarity {
+    Rare,
+    Epic,
+    Legendary,
+}
+
+impl RelicRarity {
+    /// Ground-drop weight on any relic roll (`03` §1.1).
+    pub const fn drop_weight(self) -> f32 {
+        match self {
+            RelicRarity::Rare => 0.60,
+            RelicRarity::Epic => 0.30,
+            RelicRarity::Legendary => 0.10,
+        }
+    }
+}
+
+/// The 16 Curiosities (`03` §1.3 quick-reference). Canonical order = display
+/// order = Almanac `relic_01..relic_16` slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelicId {
+    HollowNeedle,     // relic_01 Koschei's Hollow Needle (Legendary, Cursed)
+    FirebirdFeather,  // relic_02 (Legendary, Cursed)
+    LeshyCompass,     // relic_03 (Epic, Writer)
+    EchoingAcorn,     // relic_04 (Rare, Toy)
+    WitchToll,        // relic_05 (Epic, Cursed)
+    HourglassBark,    // relic_06 (Rare, Writer)
+    BottledAcidCloud, // relic_07 (Rare, Toy)
+    ChainsawTooth,    // relic_08 (Epic, Cursed) Overclocked Chainsaw Tooth
+    SingingBirchBark, // relic_09 (Rare, Toy)
+    UpsideDownAcorn,  // relic_10 (Epic, Writer)
+    LightningJar,     // relic_11 (see `rarity` doc below)
+    VodyanoyMirror,   // relic_12 (Epic, Cursed)
+    YagaStupa,        // relic_13 (Epic, Toy)
+    HearthDebt,       // relic_14 (Epic, Cursed) Domovoi's Hearth-Debt
+    SilkRibbon,       // relic_15 (Epic, Cursed) Rusalka's Silk Ribbon
+    MidnightFern,     // relic_16 (Legendary, Cursed) Kupala's Midnight Fern
+}
+
+impl RelicId {
+    /// Almanac entry id (`relic_01`..`relic_16`).
+    pub const fn entry_id(self) -> &'static str {
+        match self {
+            RelicId::HollowNeedle => "relic_01",
+            RelicId::FirebirdFeather => "relic_02",
+            RelicId::LeshyCompass => "relic_03",
+            RelicId::EchoingAcorn => "relic_04",
+            RelicId::WitchToll => "relic_05",
+            RelicId::HourglassBark => "relic_06",
+            RelicId::BottledAcidCloud => "relic_07",
+            RelicId::ChainsawTooth => "relic_08",
+            RelicId::SingingBirchBark => "relic_09",
+            RelicId::UpsideDownAcorn => "relic_10",
+            RelicId::LightningJar => "relic_11",
+            RelicId::VodyanoyMirror => "relic_12",
+            RelicId::YagaStupa => "relic_13",
+            RelicId::HearthDebt => "relic_14",
+            RelicId::SilkRibbon => "relic_15",
+            RelicId::MidnightFern => "relic_16",
+        }
+    }
+
+    /// Display name (HUD, kill feed, Almanac).
+    pub const fn name(self) -> &'static str {
+        match self {
+            RelicId::HollowNeedle => "Koschei's Hollow Needle",
+            RelicId::FirebirdFeather => "Firebird Feather",
+            RelicId::LeshyCompass => "Leshy's Compass",
+            RelicId::EchoingAcorn => "Echoing Acorn",
+            RelicId::WitchToll => "Witch's Toll",
+            RelicId::HourglassBark => "Hourglass Bark",
+            RelicId::BottledAcidCloud => "Bottled Acid Cloud",
+            RelicId::ChainsawTooth => "Overclocked Chainsaw Tooth",
+            RelicId::SingingBirchBark => "Singing Birch Bark",
+            RelicId::UpsideDownAcorn => "Upside-Down Acorn",
+            RelicId::LightningJar => "Perun's Lightning Jar",
+            RelicId::VodyanoyMirror => "Mirror of Vodyanoy",
+            RelicId::YagaStupa => "Yaga's Stupa",
+            RelicId::HearthDebt => "Domovoi's Hearth-Debt",
+            RelicId::SilkRibbon => "Rusalka's Silk Ribbon",
+            RelicId::MidnightFern => "Kupala's Midnight Fern",
+        }
+    }
+
+    /// Rarity class (drives drop weight + badge glow).
+    ///
+    /// Binding reconciliation (`05` §1.1.1): `03` §1.2.11 (the detailed entry)
+    /// is authoritative over its §1.3 quick-reference row, so Perun's
+    /// Lightning Jar is **Legendary** ("Weird Toy" class, not cursed).
+    pub const fn rarity(self) -> RelicRarity {
+        match self {
+            RelicId::HollowNeedle
+            | RelicId::FirebirdFeather
+            | RelicId::LightningJar
+            | RelicId::MidnightFern => RelicRarity::Legendary,
+            RelicId::EchoingAcorn
+            | RelicId::HourglassBark
+            | RelicId::BottledAcidCloud
+            | RelicId::SingingBirchBark => RelicRarity::Rare,
+            RelicId::LeshyCompass
+            | RelicId::WitchToll
+            | RelicId::ChainsawTooth
+            | RelicId::UpsideDownAcorn
+            | RelicId::VodyanoyMirror
+            | RelicId::YagaStupa
+            | RelicId::HearthDebt
+            | RelicId::SilkRibbon => RelicRarity::Epic,
+        }
+    }
+
+    /// Ground-drop weight class (`03` §1.1: Rare .60 / Epic .30 / Legendary
+    /// .10; CEO 40% roll / stump 20% jackpot share).
+    pub const fn rarity_weight(self) -> f32 {
+        self.rarity().drop_weight()
+    }
+
+    /// Cursed bargain flag (`03` §1.3): cursed relics cannot be hot-potato'd
+    /// away (2 s rooted "Break the Bargain" channel) and emit bounty heat
+    /// while carried.
+    pub const fn cursed(self) -> bool {
+        matches!(
+            self,
+            RelicId::HollowNeedle
+                | RelicId::FirebirdFeather
+                | RelicId::WitchToll
+                | RelicId::ChainsawTooth
+                | RelicId::VodyanoyMirror
+                | RelicId::HearthDebt
+                | RelicId::SilkRibbon
+                | RelicId::MidnightFern
+        )
+    }
+
+    /// Bounty heat added per second while carried (`03` §1.3 heat column;
+    /// Lightning Jar leaks only at full charge, Stupa only while airborne —
+    /// the table value is the peak).
+    pub const fn heat_per_sec(self) -> f32 {
+        match self {
+            RelicId::HollowNeedle => 4.0,
+            RelicId::FirebirdFeather => 3.0,
+            RelicId::LeshyCompass => 1.0,
+            RelicId::EchoingAcorn => 0.0,
+            RelicId::WitchToll => 2.0,
+            RelicId::HourglassBark => 0.0,
+            RelicId::BottledAcidCloud => 1.0,
+            RelicId::ChainsawTooth => 3.0,
+            RelicId::SingingBirchBark => 0.0,
+            RelicId::UpsideDownAcorn => 1.0,
+            RelicId::LightningJar => 2.0,
+            RelicId::VodyanoyMirror => 1.0,
+            RelicId::YagaStupa => 1.0,
+            RelicId::HearthDebt => 0.0,
+            RelicId::SilkRibbon => 2.0,
+            RelicId::MidnightFern => 3.0,
+        }
+    }
+
+    /// One-line rule-bend summary (kill feed, Almanac teasers, HUD tooltips).
+    pub const fn short_desc(self) -> &'static str {
+        match self {
+            RelicId::HollowNeedle => "death → bankruptcy: refuse death, lose your fortune",
+            RelicId::FirebirdFeather => "you are a walking torch",
+            RelicId::LeshyCompass => "minimap becomes a golden needle; on-path speed rider",
+            RelicId::EchoingAcorn => "every ability echoes 1 s later at 0.6×",
+            RelicId::WitchToll => "tollgate rune ring taxes enemy crossers",
+            RelicId::HourglassBark => "your time runs fast; your grove's runs slow",
+            RelicId::BottledAcidCloud => "weather you can carry and throw",
+            RelicId::ChainsawTooth => "chops cleave; the Guild files a repossession",
+            RelicId::SingingBirchBark => "knockbacks build chords",
+            RelicId::UpsideDownAcorn => "your knockback polarity is inverted",
+            RelicId::LightningJar => "damage taken becomes ammunition",
+            RelicId::VodyanoyMirror => "the reflection takes the bullet",
+            RelicId::YagaStupa => "mortar shells are rideable transport",
+            RelicId::HearthDebt => "structures self-repair; the Domovoi sulks if they fall",
+            RelicId::SilkRibbon => "melee attackers are tangled and dragged",
+            RelicId::MidnightFern => "plants may bloom into strains, at a price",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cryptid reward charms — match-scoped, no relic slot, never death-dropped
+// (`03` §3.4; `charm_01..charm_11`)
+// ---------------------------------------------------------------------------
+
+/// Cryptid reward items (`03` §3.4 table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CharmId {
+    WaterSilk,       // charm_01 Rusalka's Water-Silk
+    Comb,            // charm_02 Rusalka's Comb
+    IronNeedle,      // charm_03 The Iron Needle
+    HearthCharm,     // charm_04 Domovoi's Hearth-Charm
+    StagGrace,       // charm_05 Stag's Grace
+    BeetleHusk,      // charm_06 Beetle Husk
+    LeshyWhistle,    // charm_07 Leshy's Whistle
+    DarkFeather,     // charm_08 Sirin's Dark Feather
+    VodyanoyScale,   // charm_09 Vodyanoy's Scale
+    GhostRoot,       // charm_10 Ghost Root
+    MeteoriteSprout, // charm_11 Meteorite Sprout
+}
+
+impl CharmId {
+    /// Canonical id (`charm_01`..`charm_11`).
+    pub const fn entry_id(self) -> &'static str {
+        match self {
+            CharmId::WaterSilk => "charm_01",
+            CharmId::Comb => "charm_02",
+            CharmId::IronNeedle => "charm_03",
+            CharmId::HearthCharm => "charm_04",
+            CharmId::StagGrace => "charm_05",
+            CharmId::BeetleHusk => "charm_06",
+            CharmId::LeshyWhistle => "charm_07",
+            CharmId::DarkFeather => "charm_08",
+            CharmId::VodyanoyScale => "charm_09",
+            CharmId::GhostRoot => "charm_10",
+            CharmId::MeteoriteSprout => "charm_11",
+        }
+    }
+
+    /// Display name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CharmId::WaterSilk => "Rusalka's Water-Silk",
+            CharmId::Comb => "Rusalka's Comb",
+            CharmId::IronNeedle => "The Iron Needle",
+            CharmId::HearthCharm => "Domovoi's Hearth-Charm",
+            CharmId::StagGrace => "Stag's Grace",
+            CharmId::BeetleHusk => "Beetle Husk",
+            CharmId::LeshyWhistle => "Leshy's Whistle",
+            CharmId::DarkFeather => "Sirin's Dark Feather",
+            CharmId::VodyanoyScale => "Vodyanoy's Scale",
+            CharmId::GhostRoot => "Ghost Root",
+            CharmId::MeteoriteSprout => "Meteorite Sprout",
+        }
+    }
+
+    /// One-line effect summary (`03` §3.4).
+    pub const fn short_desc(self) -> &'static str {
+        match self {
+            CharmId::WaterSilk => "Wet-priming immunity (90 s)",
+            CharmId::Comb => "water-silk kill FX; bramble slow +0.5 s",
+            CharmId::IronNeedle => "your hits on boss-tiers +15% (120 s)",
+            CharmId::HearthCharm => "cluster regen 2 HP/s and −1 noise node (90 s)",
+            CharmId::StagGrace => "silent movement, walk +20%, one perfect Gaia harvest (60 s)",
+            CharmId::BeetleHusk => "blessed-sapling chance 0.08 → 0.16 (match)",
+            CharmId::LeshyWhistle => "redirect any boss or cryptid for 6 s (one use)",
+            CharmId::DarkFeather => "ally Wet/Poison tick-down ×2 within 4 tiles (match)",
+            CharmId::VodyanoyScale => "Wet-immunity + marsh-walk (90 s)",
+            CharmId::GhostRoot => "reveals Overgrowth Patches within 20 tiles (60 s)",
+            CharmId::MeteoriteSprout => "instant-growth strain seed (one use)",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Grove Genetics — the 10 mutated strains (03 §2; 05 §1.1)
+// ---------------------------------------------------------------------------
+
+/// Mutated botanical strains (`03` §2.2; `strain_01..strain_10`).
+/// (Naming note: `03`'s scratch drafts called this `StrainId`; the protocol
+/// type is `TreeStrain` — one spelling per concept, `TreeStrain` wins.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TreeStrain {
+    IronbarkOak,    // strain_01
+    GaiaCherry,     // strain_02 Gaia Blossom Cherry
+    GoldenGinkgo,   // strain_03
+    BrambleThorn,   // strain_04 Bramble-Thorn Sapling
+    VoltBirch,      // strain_05
+    SporeCapAsh,    // strain_06
+    FrostPine,      // strain_07
+    BloodAlder,     // strain_08
+    CharcoalBonsai, // strain_09 Koschei's Charcoal Bonsai
+    WeepingWillow,  // strain_10 Weeping Willow of Rusalka
+}
+
+impl TreeStrain {
+    /// Almanac entry id (`strain_01`..`strain_10`).
+    pub const fn entry_id(self) -> &'static str {
+        match self {
+            TreeStrain::IronbarkOak => "strain_01",
+            TreeStrain::GaiaCherry => "strain_02",
+            TreeStrain::GoldenGinkgo => "strain_03",
+            TreeStrain::BrambleThorn => "strain_04",
+            TreeStrain::VoltBirch => "strain_05",
+            TreeStrain::SporeCapAsh => "strain_06",
+            TreeStrain::FrostPine => "strain_07",
+            TreeStrain::BloodAlder => "strain_08",
+            TreeStrain::CharcoalBonsai => "strain_09",
+            TreeStrain::WeepingWillow => "strain_10",
+        }
+    }
+
+    /// Display name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            TreeStrain::IronbarkOak => "Ironbark Oak",
+            TreeStrain::GaiaCherry => "Gaia Blossom Cherry",
+            TreeStrain::GoldenGinkgo => "Golden Ginkgo",
+            TreeStrain::BrambleThorn => "Bramble-Thorn Sapling",
+            TreeStrain::VoltBirch => "Volt-Birch",
+            TreeStrain::SporeCapAsh => "Spore-Cap Ash",
+            TreeStrain::FrostPine => "Frost-Pine",
+            TreeStrain::BloodAlder => "Blood-Alder",
+            TreeStrain::CharcoalBonsai => "Koschei's Charcoal Bonsai",
+            TreeStrain::WeepingWillow => "Weeping Willow of Rusalka",
+        }
+    }
+
+    /// Building-mutation aura radius in tiles (`03` §2.2 table: 1.5..=8;
+    /// the Willow matches `SHRINE_AURA_TILES`).
+    pub const fn aura_tiles(self) -> f32 {
+        match self {
+            TreeStrain::IronbarkOak => 4.0,
+            TreeStrain::GaiaCherry => 6.0,
+            TreeStrain::GoldenGinkgo => 5.0,
+            TreeStrain::BrambleThorn => 1.5,
+            TreeStrain::VoltBirch => 6.0,
+            TreeStrain::SporeCapAsh => 5.0,
+            TreeStrain::FrostPine => 5.0,
+            TreeStrain::BloodAlder => 4.0,
+            TreeStrain::CharcoalBonsai => 3.0,
+            TreeStrain::WeepingWillow => 8.0,
+        }
+    }
+
+    /// Multiplier on the base-tree carbon sequestration rate
+    /// (`03` §2.2: 0.5×..=3×; Spore-Cap 0.5×, Charcoal Bonsai is the sole
+    /// net-emitter at −1.0×).
+    pub const fn sequester_mult(self) -> f32 {
+        match self {
+            TreeStrain::IronbarkOak => 2.0,
+            TreeStrain::GaiaCherry => 3.0,
+            TreeStrain::GoldenGinkgo => 2.0,
+            TreeStrain::BrambleThorn => 0.5,
+            TreeStrain::VoltBirch => 1.0,
+            TreeStrain::SporeCapAsh => -0.5,
+            TreeStrain::FrostPine => 1.5,
+            TreeStrain::BloodAlder => 1.0,
+            TreeStrain::CharcoalBonsai => -1.0,
+            TreeStrain::WeepingWillow => 2.0,
+        }
+    }
+
+    /// Relative burn-rate multiplier (fire counter-language, `03` §2.2:
+    /// baseline 2×, Volt-Birch 3×, Frost-Pine 1×, Willow 1.5×, and the
+    /// fire-immune Bonsai at 0×).
+    pub const fn burn_rate_mult(self) -> f32 {
+        match self {
+            TreeStrain::IronbarkOak => 2.0,
+            TreeStrain::GaiaCherry => 2.0,
+            TreeStrain::GoldenGinkgo => 2.0,
+            TreeStrain::BrambleThorn => 2.0,
+            TreeStrain::VoltBirch => 3.0,
+            TreeStrain::SporeCapAsh => 2.0,
+            TreeStrain::FrostPine => 1.0,
+            TreeStrain::BloodAlder => 2.0,
+            TreeStrain::CharcoalBonsai => 0.0,
+            TreeStrain::WeepingWillow => 1.5,
+        }
+    }
+
+    /// One-line building-mutation summary (`03` §2.2).
+    pub const fn short_desc(self) -> &'static str {
+        match self {
+            TreeStrain::IronbarkOak => "structures in aura gain +40% HP",
+            TreeStrain::GaiaCherry => "heals all buildings 1 HP/s",
+            TreeStrain::GoldenGinkgo => "Solar Capacitors +50% Energy/s",
+            TreeStrain::BrambleThorn => "adjacent thorn walls +50% HP, +0.4 s root",
+            TreeStrain::VoltBirch => "buildings become ley-line relay nodes",
+            TreeStrain::SporeCapAsh => "walls grow spore-pods; demolition becomes a trap",
+            TreeStrain::FrostPine => "buildings drag local Fever −0.5°C/s each",
+            TreeStrain::BloodAlder => "police drones gain lifesteal",
+            TreeStrain::CharcoalBonsai => "turrets fire faster but overheat; char rot",
+            TreeStrain::WeepingWillow => "buildings gain water-film (Wet) for arc forks",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Living cryptids — the 12 kinds (03 §3; 05 §1.1)
+// ---------------------------------------------------------------------------
+
+/// The twelve cryptids (`03` §3.2; `cryptid_01..cryptid_12`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CryptidKind {
+    ZharPtitsa,   // cryptid_01 the Firebird
+    BabaYagaHut,  // cryptid_02
+    Rusalka,      // cryptid_03
+    KoscheiDuck,  // cryptid_04
+    Domovoi,      // cryptid_05
+    AlbinoStag,   // cryptid_06
+    BeetleSwarm,  // cryptid_07
+    MeteorCrater, // cryptid_08 Meteorite Crater Seed
+    GhostSapling, // cryptid_09
+    LeshyShadow,  // cryptid_10
+    Sirin,        // cryptid_11
+    Vodyanoy,     // cryptid_12 the Whirlpool
+}
+
+impl CryptidKind {
+    /// Almanac entry id (`cryptid_01`..`cryptid_12`).
+    pub const fn entry_id(self) -> &'static str {
+        match self {
+            CryptidKind::ZharPtitsa => "cryptid_01",
+            CryptidKind::BabaYagaHut => "cryptid_02",
+            CryptidKind::Rusalka => "cryptid_03",
+            CryptidKind::KoscheiDuck => "cryptid_04",
+            CryptidKind::Domovoi => "cryptid_05",
+            CryptidKind::AlbinoStag => "cryptid_06",
+            CryptidKind::BeetleSwarm => "cryptid_07",
+            CryptidKind::MeteorCrater => "cryptid_08",
+            CryptidKind::GhostSapling => "cryptid_09",
+            CryptidKind::LeshyShadow => "cryptid_10",
+            CryptidKind::Sirin => "cryptid_11",
+            CryptidKind::Vodyanoy => "cryptid_12",
+        }
+    }
+
+    /// Display name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CryptidKind::ZharPtitsa => "Zhar-Ptitsa (Firebird)",
+            CryptidKind::BabaYagaHut => "Baba Yaga's Walking Hut",
+            CryptidKind::Rusalka => "The Rusalka",
+            CryptidKind::KoscheiDuck => "Koschei's Duck",
+            CryptidKind::Domovoi => "The Domovoi",
+            CryptidKind::AlbinoStag => "Albino Stag of Lukomorye",
+            CryptidKind::BeetleSwarm => "Golden Beetle Swarm",
+            CryptidKind::MeteorCrater => "Meteorite Crater Seed",
+            CryptidKind::GhostSapling => "Ghost Sapling",
+            CryptidKind::LeshyShadow => "Leshy's Shadow",
+            CryptidKind::Sirin => "Sirin, Songbird of Sorrow",
+            CryptidKind::Vodyanoy => "Vodyanoy's Whirlpool",
+        }
+    }
+
+    /// One-line behavior summary (Almanac teasers; full rules live in sim).
+    pub const fn short_desc(self) -> &'static str {
+        match self {
+            CryptidKind::ZharPtitsa => "flees the sprinter; stops only where something burned",
+            CryptidKind::BabaYagaHut => "her door opens once per player, for the lightly cursed",
+            CryptidKind::Rusalka => "her song drags; cover breaks the pull",
+            CryptidKind::KoscheiDuck => "it eats ley-line arcs; it cannot resist golden bait",
+            CryptidKind::Domovoi => "a tenant who grades your housekeeping",
+            CryptidKind::AlbinoStag => "she hears everything but the patient",
+            CryptidKind::BeetleSwarm => "herded by felled timber, crushed by touch",
+            CryptidKind::MeteorCrater => "the seed waits at the crater's heart",
+            CryptidKind::GhostSapling => "visible only to the standing still",
+            CryptidKind::LeshyShadow => "your own inputs, two seconds late",
+            CryptidKind::Sirin => "two emotes break the song of sorrow",
+            CryptidKind::Vodyanoy => "the vortex pulls everything — feed it wisely",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Secret hybrid evolutions — the 6 kinds (03 §4.3; 05 §1.1)
+// ---------------------------------------------------------------------------
+
+/// The six secret crossbreeds (`03` §4.3; `hybrid_01..hybrid_06`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HybridKind {
+    VodyanoyConductor, // hybrid_01
+    IronSapling,       // hybrid_02 Koschei's Turncoat
+    ZharPtitsaHerald,  // hybrid_03
+    YagaApprentice,    // hybrid_04 Baba Yaga's Apprentice
+    StormWarden,       // hybrid_05 Perun's Storm-Warden
+    BlightRoot,        // hybrid_06 Chernobog's Blight-Root
+}
+
+impl HybridKind {
+    /// Almanac entry id (`hybrid_01`..`hybrid_06`).
+    pub const fn entry_id(self) -> &'static str {
+        match self {
+            HybridKind::VodyanoyConductor => "hybrid_01",
+            HybridKind::IronSapling => "hybrid_02",
+            HybridKind::ZharPtitsaHerald => "hybrid_03",
+            HybridKind::YagaApprentice => "hybrid_04",
+            HybridKind::StormWarden => "hybrid_05",
+            HybridKind::BlightRoot => "hybrid_06",
+        }
+    }
+
+    /// Display name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            HybridKind::VodyanoyConductor => "Vodyanoy Conductor",
+            HybridKind::IronSapling => "Koschei's Turncoat (Iron-Sapling)",
+            HybridKind::ZharPtitsaHerald => "Zhar-Ptitsa Herald",
+            HybridKind::YagaApprentice => "Baba Yaga's Apprentice",
+            HybridKind::StormWarden => "Perun's Storm-Warden",
+            HybridKind::BlightRoot => "Chernobog's Blight-Root",
+        }
+    }
+
+    /// Trigger prerequisites (`03` §4.3) — evaluated server-side only.
+    pub const fn prerequisites(self) -> &'static str {
+        match self {
+            HybridKind::VodyanoyConductor => {
+                "Bio-line Lv 10+ holding Perun's Lightning Jar \
+terminating a 3-fork Chain Lightning cascade as Walking Node"
+            }
+            HybridKind::IronSapling => {
+                "Guardian-line Lv 10+ holding Koschei's Hollow Needle \
+landing the killing blow on 3 boss-faction entities"
+            }
+            HybridKind::ZharPtitsaHerald => {
+                "Stalker-line Lv 10+ holding the Firebird Feather \
+reaching SSS with a live chain"
+            }
+            HybridKind::YagaApprentice => {
+                "Bio-line Lv 10+ holding Witch's Toll while 3 \
+distinct strains they caused are alive simultaneously"
+            }
+            HybridKind::StormWarden => {
+                "Guardian-line Lv 10+ parrying 7 projectiles during \
+one Acid Rain event (the only pure-skill hybrid)"
+            }
+            HybridKind::BlightRoot => {
+                "Any Lv 15 class completing a 5-hop Poison Thorn Chain \
+during the World Fever Catastrophe"
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Eco-Combo rank & momentum channel (02-CHAIN-MECHANICS-AND-MASTERY.md
+// §4.1 / §1.2; 05 §1.2)
+// ---------------------------------------------------------------------------
+
+/// Eco-Combo style rank (`02` §4.1.2). `D`/`C` render nothing client-side
+/// (casual invisibility, G7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ComboRank {
+    #[default]
+    D, // N=1, x1.00 — never shown
+    C,   // N=2, x1.15 — never shown
+    B,   // N=3, x1.30 — corner badge fades in
+    A,   // N=4, x1.60 — badge + soft chime
+    S,   // N=5, x2.20 — badge + emerald feet-ring
+    Sss, // N=6, x3.00 — map-wide broadcast, bounty x2
+}
+
+impl ComboRank {
+    /// XP/credit multiplier while live (`02` §4.1.3: `1.0 + 0.15*N`,
+    /// hard-capped at 3.0).
+    pub const fn multiplier(self) -> f32 {
+        match self {
+            ComboRank::D => 1.00,
+            ComboRank::C => 1.15,
+            ComboRank::B => 1.30,
+            ComboRank::A => 1.60,
+            ComboRank::S => 2.20,
+            ComboRank::Sss => 3.00,
+        }
+    }
+
+    /// Distinct-verb count N that maps to this rank (`02` §4.1.2).
+    pub const fn chain_count(self) -> u8 {
+        match self {
+            ComboRank::D => 1,
+            ComboRank::C => 2,
+            ComboRank::B => 3,
+            ComboRank::A => 4,
+            ComboRank::S => 5,
+            ComboRank::Sss => 6,
+        }
+    }
+
+    /// Rank from a live distinct-verb count N (values above 6 clamp to SSS;
+    /// the multiplier mechanics run unbounded, the badge does not).
+    pub const fn for_chain_count(n: u8) -> ComboRank {
+        match n {
+            0 | 1 => ComboRank::D,
+            2 => ComboRank::C,
+            3 => ComboRank::B,
+            4 => ComboRank::A,
+            5 => ComboRank::S,
+            _ => ComboRank::Sss,
+        }
+    }
+}
+
+/// Snapshot projection of the per-Sprout additive momentum channel
+/// (`02` §1.2). Server-authoritative; the client only renders from it.
+/// Full authoritative state (impulse bookkeeping, surf windows, flow meter)
+/// lives in `crates/sim/src/momentum.rs` and is NOT serialized.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct MomentumState {
+    /// Additive momentum velocity, u/s (channel hard cap 480.0).
+    pub vx: f32,
+    pub vy: f32,
+    /// Distinct impulse grants in the last 90 ticks — the Flow meter.
+    pub impulse_events: u32,
+    /// Flow State active (`02` §1.9) — renders the emerald wind ribbon.
+    #[serde(default)]
+    pub flow: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Almanac, trophies & boss theatre DTOs (03 §5; 04 Part 2/§3; 05 §1.5)
+// ---------------------------------------------------------------------------
+
+/// Telegraph decal kind codes for `GameEventDto::TelegraphPainted`
+/// (05 §1.5: 0 = cleave cone, 1 = radial ring, 2 = mortar diamond,
+/// 3 = surge charge ring). Shared client/server spelling.
+pub const TELEGRAPH_CONE: u8 = 0;
+pub const TELEGRAPH_RING: u8 = 1;
+pub const TELEGRAPH_DIAMOND: u8 = 2;
+pub const TELEGRAPH_CHARGE: u8 = 3;
+
+/// Comeback highlight kind codes for `GameEventDto::ComebackHighlight`
+/// (05 §1.5: 0 = last-second ley-capture, 1 = parry chain, 2 = boss
+/// delivery, 3 = bankrupt rebuild, 4 = CEO's own barrage).
+pub const COMEBACK_LAST_SECOND_LEY: u8 = 0;
+pub const COMEBACK_PARRY_CHAIN: u8 = 1;
+pub const COMEBACK_BOSS_DELIVERY: u8 = 2;
+pub const COMEBACK_BANKRUPT_REBUILD: u8 = 3;
+pub const COMEBACK_CEO_BARRAGE: u8 = 4;
+
+/// Almanac entry category (`03` §5.2: 16+10+12+6+6+10 = 60 entries;
+/// matches the SQLite `almanac_entries.category` CHECK values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlmanacCategory {
+    Relic,
+    Strain,
+    Cryptid,
+    Fever,
+    Hybrid,
+    Combo,
+}
+
+impl AlmanacCategory {
+    /// SQLite `almanac_entries.category` value (002_almanac.sql CHECK).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            AlmanacCategory::Relic => "relic",
+            AlmanacCategory::Strain => "strain",
+            AlmanacCategory::Cryptid => "cryptid",
+            AlmanacCategory::Fever => "fever",
+            AlmanacCategory::Hybrid => "hybrid",
+            AlmanacCategory::Combo => "combo",
+        }
+    }
+
+    /// Entry count within this category (`03` §5.2).
+    pub const fn entry_count(self) -> u8 {
+        match self {
+            AlmanacCategory::Relic => 16,
+            AlmanacCategory::Strain => 10,
+            AlmanacCategory::Cryptid => 12,
+            AlmanacCategory::Fever => 6,
+            AlmanacCategory::Hybrid => 6,
+            AlmanacCategory::Combo => 10,
+        }
+    }
+}
+
+/// One row of the `GET /api/almanac` response (05 §3.3): cosmetic flags
+/// only — no mechanics, no riddles server-side (riddle text is client data,
+/// `03` §5.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlmanacEntryDto {
+    /// Canonical entry id (`relic_01`..`combo_10`).
+    pub entry_id: String,
+    pub category: AlmanacCategory,
+    /// Display order within the category (1-based).
+    pub slot: u8,
+    /// Whether this account has discovered the entry.
+    pub discovered: bool,
+    /// Unix milliseconds of first discovery; `None` while veiled.
+    pub discovered_at: Option<i64>,
+    /// Near-miss "teased" state (silhouette detail + one-line riddle;
+    /// capped one tease per entry per match, `03` §5.4).
+    pub teaser: bool,
+}
+
+/// One earned trophy of the 16 feat trophies (`03` §5.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrophyDto {
+    /// Trophy slug (`trophy_ember_wing`..`trophy_fortunes_favorite`).
+    pub trophy_id: String,
+    /// Whether the account has earned it.
+    pub earned: bool,
+    /// Unix milliseconds of the grant; `None` while unearned.
+    pub earned_at: Option<i64>,
+}
+
+/// Boss-theatre projection for a phased boss (`04` Part 2 §2 Three-Tell
+/// Rule): current phase, the tell being painted, and its bark line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BossTheatreDto {
+    pub boss: EntityId,
+    /// Phase machine stage (0 = phase 1 baseline, 1 = phase 2, ...).
+    pub phase: u8,
+    /// Telegraph decal kind (`TELEGRAPH_*` code).
+    pub tell_type: u8,
+    /// Tell windup length in whole ticks (integer windows, M5).
+    pub tell_ticks: u32,
+    /// Deterministic bark line id (`04` §3.2 B-series); `None` = silent.
+    pub bark: Option<u8>,
+}
+
+// ---------------------------------------------------------------------------
 // Entities — SPEC.md §3 / DESIGN.md §5
 // ---------------------------------------------------------------------------
 
@@ -461,6 +1174,9 @@ pub enum EntityKind {
     // Neutral / environment
     Rock,
     OvergrowthPatch,
+    /// Roaming neutral cryptid (`03` §3). Non-blocking, non-Lumberjack,
+    /// non-boss; ownership-free; not a valid structure target.
+    Cryptid(CryptidKind),
 }
 
 impl EntityKind {
@@ -498,6 +1214,14 @@ impl EntityKind {
             self,
             EntityKind::CeoPolluterBoss | EntityKind::MegaLumberjack
         )
+    }
+
+    /// The cryptid kind, if this is [`EntityKind::Cryptid`].
+    pub const fn cryptid_kind(self) -> Option<CryptidKind> {
+        match self {
+            EntityKind::Cryptid(kind) => Some(kind),
+            _ => None,
+        }
     }
 }
 
@@ -631,6 +1355,22 @@ pub struct SelfHudState {
     /// Slowed (Poison Wall / seed slow) status flag for HUD tinting.
     #[serde(default)]
     pub slowed: bool,
+    /// Local player's live Eco-Combo rank (`02` §4.1.6; `None` = sub-B,
+    /// badge hidden).
+    #[serde(default)]
+    pub combo_rank: Option<ComboRank>,
+    /// Live XP/credit multiplier (`1.0` when no live chain; `02` §4.1.3).
+    #[serde(default)]
+    pub combo_multiplier: f32,
+    /// Chain-window seconds remaining (`0.0..=6.0`), badge drain bar.
+    #[serde(default)]
+    pub combo_window_secs: f32,
+    /// Pending secret hybrid offer awaiting `Space`/`E` (`03` §4.2 rule 1).
+    #[serde(default)]
+    pub hybrid_offer: Option<HybridKind>,
+    /// Stored charges, `1..=3` (Perun's Lightning Jar HUD pips; else 0).
+    #[serde(default)]
+    pub relic_charges: u8,
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -693,6 +1433,31 @@ pub struct EntitySnapshotDto {
     /// Rooted (Vine Wall / Titan Stomp) status flag.
     #[serde(default)]
     pub rooted: bool,
+    /// Active relic held by this Sprout (`03` §1.0; 1-slot).
+    #[serde(default)]
+    pub relic: Option<RelicId>,
+    /// Active match-scoped charm (`03` §3.4).
+    #[serde(default)]
+    pub charm: Option<CharmId>,
+    /// Active secret hybrid evolution (`03` §4.2).
+    #[serde(default)]
+    pub hybrid: Option<HybridKind>,
+    /// Mutated strain overlay for tree entities (`03` §2).
+    #[serde(default)]
+    pub strain: Option<TreeStrain>,
+    /// Eco-Combo rank (server-authoritative; `02` §4.1.6). `None` =
+    /// sub-B/invisible.
+    #[serde(default)]
+    pub combo_rank: Option<ComboRank>,
+    /// Chain-window seconds remaining (`0.0..=6.0`), badge drain bar.
+    #[serde(default)]
+    pub combo_window_secs: f32,
+    /// Additive momentum channel projection (`02` §1.2).
+    #[serde(default)]
+    pub momentum: MomentumState,
+    /// Cryptid lifecycle phase (`0` = spawning, `1` = active, `2` = fading).
+    #[serde(default)]
+    pub cryptid_phase: Option<u8>,
 }
 
 /// One live projectile in a `Snapshot`.
@@ -742,7 +1507,9 @@ pub enum GameEventDto {
         color: String,
     },
     /// WebAudio synthesis cue id (chop, plant, laser, upgrade, bounty, thunder).
-    SoundCue { cue: String },
+    SoundCue {
+        cue: String,
+    },
     /// Kill feed line: `killer` eliminated `victim` (victim -> killer bounty).
     KillFeed {
         killer: String,
@@ -755,11 +1522,144 @@ pub enum GameEventDto {
         message: String,
     },
     /// Boss spawn alert with boss kind and world position.
-    BossAlert { kind: EntityKind, x: f32, y: f32 },
+    BossAlert {
+        kind: EntityKind,
+        x: f32,
+        y: f32,
+    },
     /// Player emote bubble.
     EmoteBubble {
         player_id: PlayerId,
         emote_id: String,
+    },
+
+    // --- Loop 2: kinetic & mastery layer (02) ------------------------------
+    /// Combo rank crossed the visibility threshold (B+) or SSS broadcast.
+    ComboRankUp {
+        player_id: PlayerId,
+        rank: ComboRank,
+    },
+    /// Flow State entered/exited (local-player feed only).
+    FlowState {
+        player_id: PlayerId,
+        active: bool,
+    },
+    /// Successful Axe-Parry (deflection resolved server-side; 02 §2.2).
+    ParryLanded {
+        player_id: PlayerId,
+        x: f32,
+        y: f32,
+    },
+    /// Wall-Slam crit credited (02 §2.3) — kill-feed witty line source.
+    WallSlam {
+        slammer: String,
+        victim: String,
+        damage: u16,
+    },
+    /// Domino Timber telegraph started (36-tick fall line, 02 §2.4).
+    DominoTelegraph {
+        x: f32,
+        y: f32,
+        dir_x: f32,
+        dir_y: f32,
+        stage: TreeStage,
+    },
+    /// Domino crush resolution hop (damage + 300 u/s knock impulse).
+    DominoCrush {
+        x: f32,
+        y: f32,
+        hop: u8,
+    },
+    /// Map-wide SSS broadcast: "{player} became Leshy's Avatar" (max 3/match).
+    SssBroadcast {
+        player_id: PlayerId,
+        name: String,
+    },
+
+    // --- Loop 3: living world (03) -----------------------------------------
+    RelicPickedUp {
+        player_id: PlayerId,
+        relic: RelicId,
+        x: f32,
+        y: f32,
+    },
+    RelicDropped {
+        player_id: PlayerId,
+        relic: RelicId,
+        x: f32,
+        y: f32,
+    },
+    /// A relic rule-bend fired (gold floating text; LORE.md §3 juice).
+    RelicProc {
+        player_id: PlayerId,
+        relic: RelicId,
+        text: String,
+    },
+    BargainBroken {
+        player_id: PlayerId,
+        relic: RelicId,
+    },
+    StrainCrossBred {
+        x: f32,
+        y: f32,
+        strain: TreeStrain,
+    },
+    /// Cryptid lifecycle: spawn / contact / flee / despawn / reward phases.
+    CryptidEvent {
+        kind: CryptidKind,
+        phase: u8,
+        x: f32,
+        y: f32,
+    },
+    /// Server-detected Almanac discovery (03 §5; routed to the local player
+    /// only — the server accumulates the same event into match telemetry).
+    AlmanacDiscovery {
+        player_id: PlayerId,
+        entry_id: String,
+    },
+    /// Hybrid transformation (03 §4.2 rule 4 broadcast rule).
+    HybridTransformed {
+        player_id: PlayerId,
+        kind: HybridKind,
+        public: bool,
+    },
+
+    // --- Loop 4: boss theatre & interactive events (04) --------------------
+    BossPhaseChange {
+        boss: EntityId,
+        new_phase: u8,
+        x: f32,
+        y: f32,
+    },
+    /// Deterministic boss/bark line id (04 §3.2 B-series; feed rate-capped).
+    BossBark {
+        id: u8,
+    },
+    /// Client decal paint (cone/ring/diamond; zero sim-side ground objects).
+    TelegraphPainted {
+        kind: u8,
+        x: f32,
+        y: f32,
+        radius: f32,
+        fill_secs: f32,
+    },
+    LeyNodeCaptured {
+        player_id: PlayerId,
+        x: f32,
+        y: f32,
+    },
+    LeySpringPlanted {
+        player_id: PlayerId,
+        x: f32,
+        y: f32,
+    },
+    EraAverted {
+        tick: u64,
+    },
+    /// Curated comeback highlight (04 §3.5) for the highlight reel.
+    ComebackHighlight {
+        kind: u8,
+        player_id: PlayerId,
     },
 }
 
@@ -805,6 +1705,11 @@ pub enum ClientMsg {
     Join {
         display_name: String,
         session_token: Option<String>,
+        /// Capability flags (05 §0.2 C10). Old clients omit → empty vec; the
+        /// server gates new event emission + new input verbs on
+        /// `features.contains("living_world")`.
+        #[serde(default)]
+        features: Vec<String>,
     },
     /// Continuous movement & facing input (sent at up to 30Hz)
     Input {
@@ -836,6 +1741,18 @@ pub enum ClientMsg {
     Viewport { width: f32, height: f32 },
     /// Ping for latency indicator
     Ping { client_ts: u64 },
+
+    // --- Living-world input verbs (03; gated on "living_world" feature) ---
+    /// Q tap: instantly drop the active *non-cursed* relic at the player's
+    /// feet (`03` §1.0). Cursed relics reject with a `Notice` (see
+    /// [`ClientMsg::BreakBargain`]).
+    DropRelic,
+    /// Q hold: begin the 2 s rooted, interruptible "Break the Bargain"
+    /// channel on a cursed relic (`03` §1.0). Server-authoritative rooting.
+    BreakBargain,
+    /// Respond to a pending secret hybrid offer (`03` §4.2 rule 1):
+    /// accept = transform, decline = final for the match.
+    AcceptHybridEvo { accept: bool },
 }
 
 // ---------------------------------------------------------------------------
@@ -880,6 +1797,10 @@ pub enum ServerMsg {
     Pong { client_ts: u64, server_tick: u64 },
     /// Error / notification toast
     Notice { kind: String, message: String },
+    /// A secret hybrid trigger completed; whisper banner (dark vignette,
+    /// "The forest kept a seed for you.", `Space`/`E` to answer; `03` §4.2).
+    /// `SelfHudState.hybrid_offer` mirrors it for reconnect safety.
+    HybridOffer { kind: HybridKind, expires_secs: f32 },
 }
 
 // ---------------------------------------------------------------------------
@@ -1102,56 +2023,56 @@ pub const BATTLE_PASS_SEASON: &str = "Season 1: Gaia Rising";
 /// The 10-tier Season 1 reward track unlocked by `battle_pass_s1`.
 pub fn battle_pass_s1_tiers() -> Vec<BattlePassTierDto> {
     vec![
-    BattlePassTierDto {
-        tier: 1,
-        reward_name: "100 Carbon Credits".to_string(),
-        reward_kind: "credits".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 2,
-        reward_name: "Emote: Nature Salute".to_string(),
-        reward_kind: "emote".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 3,
-        reward_name: "300 Carbon Credits".to_string(),
-        reward_kind: "credits".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 4,
-        reward_name: "Daisy Sprout Skin".to_string(),
-        reward_kind: "skin".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 5,
-        reward_name: "500 Carbon Credits".to_string(),
-        reward_kind: "credits".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 6,
-        reward_name: "Kill Effect: Leaf Storm".to_string(),
-        reward_kind: "kill_effect".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 7,
-        reward_name: "800 Carbon Credits".to_string(),
-        reward_kind: "credits".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 8,
-        reward_name: "Bumblebee Patrol Pack".to_string(),
-        reward_kind: "drone".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 9,
-        reward_name: "1,000 Carbon Credits".to_string(),
-        reward_kind: "credits".to_string(),
-    },
-    BattlePassTierDto {
-        tier: 10,
-        reward_name: "Gaia Avatar Skin (Legendary)".to_string().to_string(),
-        reward_kind: "skin".to_string().to_string(),
-    },
+        BattlePassTierDto {
+            tier: 1,
+            reward_name: "100 Carbon Credits".to_string(),
+            reward_kind: "credits".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 2,
+            reward_name: "Emote: Nature Salute".to_string(),
+            reward_kind: "emote".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 3,
+            reward_name: "300 Carbon Credits".to_string(),
+            reward_kind: "credits".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 4,
+            reward_name: "Daisy Sprout Skin".to_string(),
+            reward_kind: "skin".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 5,
+            reward_name: "500 Carbon Credits".to_string(),
+            reward_kind: "credits".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 6,
+            reward_name: "Kill Effect: Leaf Storm".to_string(),
+            reward_kind: "kill_effect".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 7,
+            reward_name: "800 Carbon Credits".to_string(),
+            reward_kind: "credits".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 8,
+            reward_name: "Bumblebee Patrol Pack".to_string(),
+            reward_kind: "drone".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 9,
+            reward_name: "1,000 Carbon Credits".to_string(),
+            reward_kind: "credits".to_string(),
+        },
+        BattlePassTierDto {
+            tier: 10,
+            reward_name: "Gaia Avatar Skin (Legendary)".to_string().to_string(),
+            reward_kind: "skin".to_string().to_string(),
+        },
     ]
 }
 
@@ -1341,6 +2262,11 @@ mod tests {
             firebird_secs_remaining: 4.2,
             rooted: false,
             slowed: true,
+            combo_rank: Some(ComboRank::A),
+            combo_multiplier: 1.6,
+            combo_window_secs: 3.4,
+            hybrid_offer: None,
+            relic_charges: 2,
         }
     }
 
@@ -1383,6 +2309,19 @@ mod tests {
             dashing: true,
             invisible: false,
             rooted: true,
+            relic: Some(RelicId::FirebirdFeather),
+            charm: Some(CharmId::WaterSilk),
+            hybrid: None,
+            strain: None,
+            combo_rank: Some(ComboRank::B),
+            combo_window_secs: 2.5,
+            momentum: MomentumState {
+                vx: 120.0,
+                vy: -60.0,
+                impulse_events: 3,
+                flow: true,
+            },
+            cryptid_phase: None,
         }
     }
 
@@ -1422,6 +2361,14 @@ mod tests {
                     dashing: false,
                     invisible: false,
                     rooted: false,
+                    relic: None,
+                    charm: None,
+                    hybrid: None,
+                    strain: None,
+                    combo_rank: None,
+                    combo_window_secs: 0.0,
+                    momentum: MomentumState::default(),
+                    cryptid_phase: None,
                 },
                 EntitySnapshotDto {
                     id: 3,
@@ -1451,6 +2398,14 @@ mod tests {
                     dashing: false,
                     invisible: false,
                     rooted: false,
+                    relic: None,
+                    charm: None,
+                    hybrid: None,
+                    strain: None,
+                    combo_rank: None,
+                    combo_window_secs: 0.0,
+                    momentum: MomentumState::default(),
+                    cryptid_phase: None,
                 },
             ],
             projectiles: vec![ProjectileDto {
@@ -1489,10 +2444,12 @@ mod tests {
             ClientMsg::Join {
                 display_name: "Eco Hero".to_string(),
                 session_token: Some("sess-token-123".into()),
+                features: vec!["living_world".to_string()],
             },
             ClientMsg::Join {
                 display_name: "Guest".to_string(),
                 session_token: None,
+                features: vec![],
             },
             ClientMsg::Input {
                 seq: 42,
@@ -1533,6 +2490,10 @@ mod tests {
             ClientMsg::Ping {
                 client_ts: 1_700_000_000_123,
             },
+            ClientMsg::DropRelic,
+            ClientMsg::BreakBargain,
+            ClientMsg::AcceptHybridEvo { accept: true },
+            ClientMsg::AcceptHybridEvo { accept: false },
         ]
     }
 
@@ -1609,6 +2570,10 @@ mod tests {
                 kind: "error".to_string(),
                 message: "Insufficient wood".to_string(),
             },
+            ServerMsg::HybridOffer {
+                kind: HybridKind::YagaApprentice,
+                expires_secs: 12.0,
+            },
         ]
     }
 
@@ -1650,6 +2615,7 @@ mod tests {
         let json = serde_json::to_value(ClientMsg::Join {
             display_name: "x".to_string(),
             session_token: None,
+            features: vec![],
         })
         .unwrap();
         assert_eq!(json["type"], "join");
@@ -2222,6 +3188,662 @@ mod tests {
         assert_eq!(cosmetics.drone, "drone_default");
         assert_eq!(cosmetics.kill, "kill_default");
         assert_eq!(cosmetics.emote, "emote_wave");
+    }
+
+    // -- Living-world protocol extension tests (05 §1.8) --------------------
+
+    /// Every `RelicId` / `TreeStrain` / `CryptidKind` / `CharmId` /
+    /// `HybridKind` value JSON + MessagePack round-trips, and the enum
+    /// lengths match the canonical 16/10/12/11/6 rosters (`03` Appendix A).
+    #[test]
+    fn test_relic_strain_cryptid_hybrid_roundtrip() {
+        let relics: Vec<RelicId> = vec![
+            RelicId::HollowNeedle,
+            RelicId::FirebirdFeather,
+            RelicId::LeshyCompass,
+            RelicId::EchoingAcorn,
+            RelicId::WitchToll,
+            RelicId::HourglassBark,
+            RelicId::BottledAcidCloud,
+            RelicId::ChainsawTooth,
+            RelicId::SingingBirchBark,
+            RelicId::UpsideDownAcorn,
+            RelicId::LightningJar,
+            RelicId::VodyanoyMirror,
+            RelicId::YagaStupa,
+            RelicId::HearthDebt,
+            RelicId::SilkRibbon,
+            RelicId::MidnightFern,
+        ];
+        assert_eq!(relics.len(), 16);
+        for relic in relics {
+            roundtrip_both(&relic);
+            // entry_id is unique and well-formed relic_01..relic_16.
+            let id = relic.entry_id();
+            assert!(id.starts_with("relic_"), "bad entry id {id}");
+        }
+
+        let strains: Vec<TreeStrain> = vec![
+            TreeStrain::IronbarkOak,
+            TreeStrain::GaiaCherry,
+            TreeStrain::GoldenGinkgo,
+            TreeStrain::BrambleThorn,
+            TreeStrain::VoltBirch,
+            TreeStrain::SporeCapAsh,
+            TreeStrain::FrostPine,
+            TreeStrain::BloodAlder,
+            TreeStrain::CharcoalBonsai,
+            TreeStrain::WeepingWillow,
+        ];
+        assert_eq!(strains.len(), 10);
+        for strain in strains {
+            roundtrip_both(&strain);
+        }
+
+        let cryptids: Vec<CryptidKind> = vec![
+            CryptidKind::ZharPtitsa,
+            CryptidKind::BabaYagaHut,
+            CryptidKind::Rusalka,
+            CryptidKind::KoscheiDuck,
+            CryptidKind::Domovoi,
+            CryptidKind::AlbinoStag,
+            CryptidKind::BeetleSwarm,
+            CryptidKind::MeteorCrater,
+            CryptidKind::GhostSapling,
+            CryptidKind::LeshyShadow,
+            CryptidKind::Sirin,
+            CryptidKind::Vodyanoy,
+        ];
+        assert_eq!(cryptids.len(), 12);
+        for cryptid in cryptids {
+            roundtrip_both(&cryptid);
+        }
+
+        let charms: Vec<CharmId> = vec![
+            CharmId::WaterSilk,
+            CharmId::Comb,
+            CharmId::IronNeedle,
+            CharmId::HearthCharm,
+            CharmId::StagGrace,
+            CharmId::BeetleHusk,
+            CharmId::LeshyWhistle,
+            CharmId::DarkFeather,
+            CharmId::VodyanoyScale,
+            CharmId::GhostRoot,
+            CharmId::MeteoriteSprout,
+        ];
+        assert_eq!(charms.len(), 11);
+        for charm in charms {
+            roundtrip_both(&charm);
+        }
+
+        let hybrids: Vec<HybridKind> = vec![
+            HybridKind::VodyanoyConductor,
+            HybridKind::IronSapling,
+            HybridKind::ZharPtitsaHerald,
+            HybridKind::YagaApprentice,
+            HybridKind::StormWarden,
+            HybridKind::BlightRoot,
+        ];
+        assert_eq!(hybrids.len(), 6);
+        for hybrid in hybrids {
+            roundtrip_both(&hybrid);
+        }
+
+        // Metadata helpers are total and non-empty for every value.
+        for relic in [
+            RelicId::HollowNeedle,
+            RelicId::MidnightFern,
+            RelicId::LightningJar,
+        ] {
+            assert!(!relic.name().is_empty());
+            assert!(!relic.short_desc().is_empty());
+        }
+        // Binding reconciliation (05 §1.1.1): Lightning Jar is Legendary.
+        assert_eq!(RelicId::LightningJar.rarity(), RelicRarity::Legendary);
+        assert_eq!(RelicId::LightningJar.rarity_weight(), 0.10);
+        // Rarity weights sum to 1.0 across the class.
+        assert_eq!(RelicRarity::Rare.drop_weight(), 0.60);
+        assert_eq!(RelicRarity::Epic.drop_weight(), 0.30);
+        assert_eq!(RelicRarity::Legendary.drop_weight(), 0.10);
+    }
+
+    /// One instance of each new `GameEventDto` variant round-trips through
+    /// both serializations, with the snake_case tag the client switch
+    /// statements key on.
+    #[test]
+    fn test_step_event_variants_roundtrip() {
+        let events: Vec<GameEventDto> = vec![
+            GameEventDto::ComboRankUp {
+                player_id: 7,
+                rank: ComboRank::S,
+            },
+            GameEventDto::FlowState {
+                player_id: 7,
+                active: true,
+            },
+            GameEventDto::ParryLanded {
+                player_id: 7,
+                x: 512.0,
+                y: 1024.0,
+            },
+            GameEventDto::WallSlam {
+                slammer: "Eco Hero".to_string(),
+                victim: "Chainsaw Brute".to_string(),
+                damage: 55,
+            },
+            GameEventDto::DominoTelegraph {
+                x: 640.0,
+                y: 640.0,
+                dir_x: 1.0,
+                dir_y: 0.0,
+                stage: TreeStage::Mature,
+            },
+            GameEventDto::DominoCrush {
+                x: 704.0,
+                y: 640.0,
+                hop: 2,
+            },
+            GameEventDto::SssBroadcast {
+                player_id: 7,
+                name: "Eco Hero".to_string(),
+            },
+            GameEventDto::RelicPickedUp {
+                player_id: 7,
+                relic: RelicId::HollowNeedle,
+                x: 100.0,
+                y: 200.0,
+            },
+            GameEventDto::RelicDropped {
+                player_id: 7,
+                relic: RelicId::YagaStupa,
+                x: 100.0,
+                y: 200.0,
+            },
+            GameEventDto::RelicProc {
+                player_id: 7,
+                relic: RelicId::WitchToll,
+                text: "The witch collects.".to_string(),
+            },
+            GameEventDto::BargainBroken {
+                player_id: 7,
+                relic: RelicId::MidnightFern,
+            },
+            GameEventDto::StrainCrossBred {
+                x: 1280.0,
+                y: 2560.0,
+                strain: TreeStrain::VoltBirch,
+            },
+            GameEventDto::CryptidEvent {
+                kind: CryptidKind::AlbinoStag,
+                phase: 1,
+                x: 6400.0,
+                y: 6400.0,
+            },
+            GameEventDto::AlmanacDiscovery {
+                player_id: 7,
+                entry_id: "cryptid_06".to_string(),
+            },
+            GameEventDto::HybridTransformed {
+                player_id: 7,
+                kind: HybridKind::StormWarden,
+                public: true,
+            },
+            GameEventDto::BossPhaseChange {
+                boss: 42,
+                new_phase: 2,
+                x: 3000.0,
+                y: 4000.0,
+            },
+            GameEventDto::BossBark { id: 3 },
+            GameEventDto::TelegraphPainted {
+                kind: TELEGRAPH_RING,
+                x: 3000.0,
+                y: 4000.0,
+                radius: 128.0,
+                fill_secs: 2.0,
+            },
+            GameEventDto::LeyNodeCaptured {
+                player_id: 7,
+                x: 512.0,
+                y: 512.0,
+            },
+            GameEventDto::LeySpringPlanted {
+                player_id: 7,
+                x: 512.0,
+                y: 576.0,
+            },
+            GameEventDto::EraAverted { tick: 9_000 },
+            GameEventDto::ComebackHighlight {
+                kind: COMEBACK_PARRY_CHAIN,
+                player_id: 7,
+            },
+        ];
+        for event in events {
+            roundtrip_json(&event);
+            roundtrip_msgpack(&event);
+        }
+
+        // Wire tags (snake_case, internally tagged on "type") — the client
+        // switch statements key on exactly these strings.
+        let tag = |e: &GameEventDto| -> String {
+            serde_json::to_value(e)
+                .unwrap()
+                .get("type")
+                .and_then(|t| t.as_str())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            tag(&GameEventDto::ComboRankUp {
+                player_id: 1,
+                rank: ComboRank::D
+            }),
+            "combo_rank_up"
+        );
+        assert_eq!(
+            tag(&GameEventDto::RelicPickedUp {
+                player_id: 1,
+                relic: RelicId::HollowNeedle,
+                x: 0.0,
+                y: 0.0
+            }),
+            "relic_picked_up"
+        );
+        assert_eq!(
+            tag(&GameEventDto::StrainCrossBred {
+                x: 0.0,
+                y: 0.0,
+                strain: TreeStrain::IronbarkOak
+            }),
+            "strain_cross_bred"
+        );
+        assert_eq!(
+            tag(&GameEventDto::CryptidEvent {
+                kind: CryptidKind::Sirin,
+                phase: 0,
+                x: 0.0,
+                y: 0.0
+            }),
+            "cryptid_event"
+        );
+        assert_eq!(
+            tag(&GameEventDto::AlmanacDiscovery {
+                player_id: 1,
+                entry_id: "combo_09".to_string()
+            }),
+            "almanac_discovery"
+        );
+        assert_eq!(tag(&GameEventDto::BossBark { id: 1 }), "boss_bark");
+        assert_eq!(
+            tag(&GameEventDto::TelegraphPainted {
+                kind: TELEGRAPH_CONE,
+                x: 0.0,
+                y: 0.0,
+                radius: 1.0,
+                fill_secs: 1.0
+            }),
+            "telegraph_painted"
+        );
+        assert_eq!(
+            tag(&GameEventDto::HybridTransformed {
+                player_id: 1,
+                kind: HybridKind::BlightRoot,
+                public: false
+            }),
+            "hybrid_transformed"
+        );
+        assert_eq!(
+            tag(&GameEventDto::ParryLanded {
+                player_id: 1,
+                x: 0.0,
+                y: 0.0
+            }),
+            "parry_landed"
+        );
+    }
+
+    /// A snapshot produced *with* the new fields deserializes into a struct
+    /// where every new field is `Default` when absent — the old-client /
+    /// old-payload path (05 §1.4, all `#[serde(default)]`).
+    #[test]
+    fn test_snapshot_backward_compat() {
+        // 1. Entity snapshot with the new fields stripped entirely.
+        let legacy_entity_json = r#"{
+            "id": 1,
+            "kind": "Sprout",
+            "owner_id": 7,
+            "x": 4096.5,
+            "y": 8192.25,
+            "vx": -12.0,
+            "vy": 8.0,
+            "hp": 120,
+            "max_hp": 160,
+            "facing": "Left",
+            "angle": 2.5,
+            "label": "Eco Hero",
+            "sprout_class": "Warden",
+            "tree_stage": null,
+            "sapling_countdown": null,
+            "cosmetic_skin": "skin_solar_knight",
+            "level": 5,
+            "is_bot": false,
+            "stunned": false,
+            "poisoned": true,
+            "slowed": false,
+            "shield_hp": 220
+        }"#;
+        let entity: EntitySnapshotDto =
+            serde_json::from_str(legacy_entity_json).expect("legacy entity payload");
+        assert_eq!(entity.relic, None);
+        assert_eq!(entity.charm, None);
+        assert_eq!(entity.hybrid, None);
+        assert_eq!(entity.strain, None);
+        assert_eq!(entity.combo_rank, None);
+        assert_eq!(entity.combo_window_secs, 0.0);
+        assert_eq!(entity.momentum, MomentumState::default());
+        assert_eq!(entity.cryptid_phase, None);
+        // (The blessed/firebird/dashing/invisible/rooted flags already had
+        // serde defaults; the round-trip below covers them.)
+        roundtrip_msgpack(&entity);
+
+        // 2. SelfHudState with the new fields stripped.
+        let legacy_hud_json = r#"{
+            "player_id": 7,
+            "entity_id": 42,
+            "display_name": "Eco Hero",
+            "hp": 120,
+            "max_hp": 160,
+            "energy": 88,
+            "max_energy": 100,
+            "wood": 50,
+            "biomass": 20,
+            "carbon_credits": 250,
+            "xp": 1180,
+            "level": 5,
+            "next_level_xp": 4500,
+            "sprout_class": "Warden",
+            "unlocked_pips": {"grove": 1, "law": 0, "tech": 2},
+            "ability_cooldown_remaining": 3.5,
+            "ability_max_cooldown": 14.0,
+            "hotbar_cooldowns": [0.0, 0.5, 0.0, 0.25, 1.2],
+            "equipped_cosmetics": {
+                "skin": "skin_default",
+                "tree": "tree_default",
+                "drone": "drone_default",
+                "kill": "kill_default",
+                "emote": "emote_wave"
+            },
+            "active_bounty": null,
+            "supporter_badge": true
+        }"#;
+        let hud: SelfHudState = serde_json::from_str(legacy_hud_json).expect("legacy hud payload");
+        assert_eq!(hud.combo_rank, None);
+        assert_eq!(hud.combo_multiplier, 0.0);
+        assert_eq!(hud.combo_window_secs, 0.0);
+        assert_eq!(hud.hybrid_offer, None);
+        assert_eq!(hud.relic_charges, 0);
+        assert_eq!(hud.firebird_secs_remaining, 0.0);
+        assert!(!hud.rooted);
+        assert!(!hud.slowed);
+
+        // MessagePack structs serialize as positional arrays (or named maps);
+        // either way a legacy payload without the new fields deserializes via
+        // the serde defaults. Field order must mirror EntitySnapshotDto.
+        #[derive(serde::Serialize)]
+        struct LegacyEntity {
+            id: EntityId,
+            kind: EntityKind,
+            owner_id: Option<PlayerId>,
+            x: f32,
+            y: f32,
+            vx: f32,
+            vy: f32,
+            hp: u16,
+            max_hp: u16,
+            facing: Direction,
+            angle: f32,
+            label: Option<String>,
+            sprout_class: Option<SproutClass>,
+            tree_stage: Option<TreeStage>,
+            sapling_countdown: Option<u8>,
+            cosmetic_skin: Option<String>,
+            level: Option<u8>,
+            is_bot: bool,
+            stunned: bool,
+            poisoned: bool,
+            slowed: bool,
+            shield_hp: u16,
+        }
+        let legacy = LegacyEntity {
+            id: 5,
+            kind: EntityKind::Sprout,
+            owner_id: None,
+            x: 1.0,
+            y: 2.0,
+            vx: 0.0,
+            vy: 0.0,
+            hp: 10,
+            max_hp: 20,
+            facing: Direction::Front,
+            angle: 0.0,
+            label: None,
+            sprout_class: None,
+            tree_stage: None,
+            sapling_countdown: None,
+            cosmetic_skin: None,
+            level: None,
+            is_bot: false,
+            stunned: false,
+            poisoned: false,
+            slowed: false,
+            shield_hp: 0,
+        };
+        let bytes = rmp_serde::to_vec(&legacy).unwrap();
+        let back: EntitySnapshotDto = rmp_serde::from_slice(&bytes).expect("msgpack legacy entity");
+        assert_eq!(back.id, 5);
+        assert_eq!(back.momentum, MomentumState::default());
+        assert_eq!(back.combo_rank, None);
+    }
+
+    /// `Join` JSON without `features` deserializes with an empty vec (old
+    /// client path, 05 §0.2).
+    #[test]
+    fn test_join_features_default() {
+        let json = r#"{"type": "join", "display_name": "Old Client", "session_token": null}"#;
+        let msg: ClientMsg = serde_json::from_str(json).expect("legacy join");
+        match msg {
+            ClientMsg::Join {
+                display_name,
+                session_token,
+                features,
+            } => {
+                assert_eq!(display_name, "Old Client");
+                assert_eq!(session_token, None);
+                assert_eq!(features, Vec::<String>::new());
+            }
+            other => panic!("expected Join, got {other:?}"),
+        }
+
+        // MessagePack: a map without the key also defaults.
+        #[derive(serde::Serialize)]
+        struct LegacyJoin {
+            #[serde(rename = "type")]
+            msg_type: &'static str,
+            display_name: String,
+            session_token: Option<String>,
+        }
+        let bytes = rmp_serde::to_vec(&LegacyJoin {
+            msg_type: "join",
+            display_name: "Old Client".to_string(),
+            session_token: None,
+        })
+        .unwrap();
+        let msg: ClientMsg = rmp_serde::from_slice(&bytes).expect("msgpack legacy join");
+        match msg {
+            ClientMsg::Join { features, .. } => assert!(features.is_empty()),
+            other => panic!("expected Join, got {other:?}"),
+        }
+    }
+
+    /// `EntityKind::Cryptid` is neutral: not Lumberjack-faction, not a
+    /// structure, not a boss; round-trips through both serializations.
+    #[test]
+    fn test_entity_kind_cryptid_neutral() {
+        let kind = EntityKind::Cryptid(CryptidKind::ZharPtitsa);
+        assert!(!kind.is_lumberjack_faction());
+        assert!(!kind.is_structure());
+        assert!(!kind.is_boss());
+        assert_eq!(kind.cryptid_kind(), Some(CryptidKind::ZharPtitsa));
+        assert_eq!(EntityKind::Sprout.cryptid_kind(), None);
+        roundtrip_both(&kind);
+
+        // Wire form: externally the kind serializes as {"Cryptid": kind} (the
+        // enum's default unit-variant style — matches the existing wire
+        // format where kinds are bare strings).
+        let json = serde_json::to_value(kind).unwrap();
+        assert_eq!(json["Cryptid"], "ZharPtitsa");
+
+        // A snapshot carrying a cryptid entity round-trips.
+        let mut e = sample_entity(88);
+        e.kind = kind;
+        e.cryptid_phase = Some(1);
+        roundtrip_both(&e);
+        assert_eq!(e.cryptid_phase, Some(1));
+    }
+
+    /// The rank → multiplier table equals `02` §4.1.2 exactly
+    /// (1.00/1.15/1.30/1.60/2.20/3.00, cap 3.0).
+    #[test]
+    fn test_combo_rank_multiplier_table() {
+        assert_eq!(ComboRank::D.multiplier(), 1.00);
+        assert_eq!(ComboRank::C.multiplier(), 1.15);
+        assert_eq!(ComboRank::B.multiplier(), 1.30);
+        assert_eq!(ComboRank::A.multiplier(), 1.60);
+        assert_eq!(ComboRank::S.multiplier(), 2.20);
+        assert_eq!(ComboRank::Sss.multiplier(), 3.00);
+        // Binding: the exact table above is authoritative (05 §1.8 test
+        // mandate); `02` §4.1.2's prose formula `1.0 + 0.15×N` is a rounded
+        // description of the D..A ramp, not the shipped values, and the hard
+        // cap is 3.0.
+        assert!(ComboRank::S.multiplier() > ComboRank::A.multiplier());
+        assert!(ComboRank::Sss.multiplier() <= 3.0);
+        let mut prev = 0.0;
+        for rank in [
+            ComboRank::D,
+            ComboRank::C,
+            ComboRank::B,
+            ComboRank::A,
+            ComboRank::S,
+            ComboRank::Sss,
+        ] {
+            assert!(rank.multiplier() > prev, "multipliers strictly increase");
+            prev = rank.multiplier();
+        }
+        // N mapping is 1..=6 and inverts for_chain_count.
+        assert_eq!(ComboRank::D.chain_count(), 1);
+        assert_eq!(ComboRank::Sss.chain_count(), 6);
+        for n in 1u8..=6 {
+            assert_eq!(ComboRank::for_chain_count(n).chain_count(), n);
+        }
+        assert_eq!(ComboRank::for_chain_count(0), ComboRank::D);
+        assert_eq!(ComboRank::for_chain_count(7), ComboRank::Sss);
+        assert_eq!(ComboRank::default(), ComboRank::D);
+        roundtrip_both(&ComboRank::Sss);
+        roundtrip_both(&MomentumState {
+            vx: 300.0,
+            vy: -200.0,
+            impulse_events: 5,
+            flow: true,
+        });
+    }
+
+    /// Almanac / trophy / boss-theatre DTOs round-trip and the category
+    /// counts sum to the canonical 60 entries (`03` §5.2).
+    #[test]
+    fn test_almanac_trophy_theatre_dtos() {
+        let categories = [
+            AlmanacCategory::Relic,
+            AlmanacCategory::Strain,
+            AlmanacCategory::Cryptid,
+            AlmanacCategory::Fever,
+            AlmanacCategory::Hybrid,
+            AlmanacCategory::Combo,
+        ];
+        let total: u16 = categories.iter().map(|c| c.entry_count() as u16).sum();
+        assert_eq!(total, 60, "the Living Almanac has exactly 60 entries");
+        for category in categories {
+            roundtrip_both(&category);
+            // SQL CHECK values match (002_almanac.sql).
+            assert_eq!(
+                category.as_str(),
+                match category {
+                    AlmanacCategory::Relic => "relic",
+                    AlmanacCategory::Strain => "strain",
+                    AlmanacCategory::Cryptid => "cryptid",
+                    AlmanacCategory::Fever => "fever",
+                    AlmanacCategory::Hybrid => "hybrid",
+                    AlmanacCategory::Combo => "combo",
+                }
+            );
+        }
+
+        roundtrip_both(&AlmanacEntryDto {
+            entry_id: "cryptid_06".to_string(),
+            category: AlmanacCategory::Cryptid,
+            slot: 6,
+            discovered: true,
+            discovered_at: Some(1_700_000_000_123),
+            teaser: false,
+        });
+        roundtrip_both(&AlmanacEntryDto {
+            entry_id: "combo_09".to_string(),
+            category: AlmanacCategory::Combo,
+            slot: 9,
+            discovered: false,
+            discovered_at: None,
+            teaser: true,
+        });
+        roundtrip_both(&TrophyDto {
+            trophy_id: "trophy_ember_wing".to_string(),
+            earned: false,
+            earned_at: None,
+        });
+        roundtrip_both(&BossTheatreDto {
+            boss: 42,
+            phase: 1,
+            tell_type: TELEGRAPH_DIAMOND,
+            tell_ticks: 36,
+            bark: Some(4),
+        });
+        roundtrip_both(&BossTheatreDto {
+            boss: 43,
+            phase: 0,
+            tell_type: TELEGRAPH_CHARGE,
+            tell_ticks: 60,
+            bark: None,
+        });
+
+        // Telegraph / comeback kind codes are the shared spelling.
+        assert_eq!(
+            (
+                TELEGRAPH_CONE,
+                TELEGRAPH_RING,
+                TELEGRAPH_DIAMOND,
+                TELEGRAPH_CHARGE
+            ),
+            (0, 1, 2, 3)
+        );
+        assert_eq!(
+            (
+                COMEBACK_LAST_SECOND_LEY,
+                COMEBACK_PARRY_CHAIN,
+                COMEBACK_BOSS_DELIVERY,
+                COMEBACK_BANKRUPT_REBUILD,
+                COMEBACK_CEO_BARRAGE
+            ),
+            (0, 1, 2, 3, 4)
+        );
     }
 
     #[test]

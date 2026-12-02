@@ -10,6 +10,7 @@ use green_tech_protocol::ServerMsg;
 use green_tech_sim::World;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::almanac::MatchDiscoveries;
 use crate::db::Database;
 
 #[derive(Debug, Clone)]
@@ -66,6 +67,15 @@ pub struct AppState {
     pub user_to_player: Arc<Mutex<HashMap<i64, PlayerId>>>,
     pub player_to_user: Arc<Mutex<HashMap<PlayerId, i64>>>,
     pub client_senders: Arc<Mutex<HashMap<PlayerId, UnboundedSender<ServerMsg>>>>,
+    /// Per-player Almanac discovery + trophy accumulation for the live
+    /// match (`03` §5.3: the sim emits `AlmanacDiscovery` events; the server
+    /// accumulates and flushes on disconnect without blocking the tick
+    /// loop — the map is only touched by the async WS task).
+    pub match_discoveries: Arc<Mutex<MatchDiscoveries>>,
+    /// Sockets that advertised the `living_world` capability (05 §0.2): the
+    /// sim loop gates new `GameEventDto` variants and accepts
+    /// `DropRelic`/`BreakBargain`/`AcceptHybridEvo` only from them.
+    pub living_world_players: Arc<Mutex<std::collections::BTreeSet<PlayerId>>>,
 }
 
 impl AppState {
@@ -77,6 +87,8 @@ impl AppState {
             user_to_player: Arc::new(Mutex::new(HashMap::new())),
             player_to_user: Arc::new(Mutex::new(HashMap::new())),
             client_senders: Arc::new(Mutex::new(HashMap::new())),
+            match_discoveries: Arc::new(Mutex::new(MatchDiscoveries::new())),
+            living_world_players: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
         }
     }
 

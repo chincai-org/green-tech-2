@@ -17,7 +17,27 @@ use crate::config::*;
 use crate::entities::{EntityBody, Knockback, Player, PlayerInputCmd, Projectile, StepEvents};
 use crate::grid::{self, tile_center};
 use crate::World;
-use crate::{ai_bots, ai_lumberjacks, combat, economy, pathfind};
+use crate::{ai_bots, ai_lumberjacks, boss_theatre, chains, combat, cryptids, economy, momentum,
+    pathfind, strains};
+
+/// The 12 cryptid kinds in canonical order (deterministic spawn evaluation).
+fn cryptid_kinds() -> [green_tech_protocol::CryptidKind; 12] {
+    use green_tech_protocol::CryptidKind;
+    [
+        CryptidKind::ZharPtitsa,
+        CryptidKind::BabaYagaHut,
+        CryptidKind::Rusalka,
+        CryptidKind::KoscheiDuck,
+        CryptidKind::Domovoi,
+        CryptidKind::AlbinoStag,
+        CryptidKind::BeetleSwarm,
+        CryptidKind::MeteorCrater,
+        CryptidKind::GhostSapling,
+        CryptidKind::LeshyShadow,
+        CryptidKind::Sirin,
+        CryptidKind::Vodyanoy,
+    ]
+}
 
 /// Carbon Credit cost of placing a bounty on a rival Sprout.
 const BOUNTY_COST: f32 = 50.0;
@@ -258,6 +278,18 @@ impl World {
                 }
             }
             ClientMsg::Join { .. } | ClientMsg::Ping { .. } => {}
+
+            // --- Living-world input verbs (03; server only forwards, the
+            // sim validates authoritatively) ------------------------------
+            ClientMsg::DropRelic => {
+                self.drop_relic(player_id);
+            }
+            ClientMsg::BreakBargain => {
+                self.begin_break_bargain(player_id);
+            }
+            ClientMsg::AcceptHybridEvo { accept } => {
+                self.accept_hybrid_evo(player_id, accept);
+            }
         }
     }
 
@@ -1425,13 +1457,21 @@ impl World {
         if self.tick.is_multiple_of(30) {
             self.refresh_solar_bonus_cache();
         }
+        // 16-stage deterministic tick order (05 §2.3). Climate now runs
+        // BEFORE the cryptid director (03 §3.1 "after climate, before
+        // bots"); the micro-climate overlay is a read-only consumer.
+        self.step_climate();
+        self.step_cryptids();
+        self.step_relics_and_bargains();
         self.step_bots();
         self.step_sprouts();
         self.step_trees();
+        self.step_strains();
         self.step_structures();
-        self.step_lumberjacks();
+        self.step_lumberjack_theatre();
         self.step_projectiles();
-        self.step_climate();
+        self.step_chains_and_style();
+        self.step_deaths_and_heat();
 
         StepEvents {
             events: std::mem::take(&mut self.pending_events),
@@ -1442,6 +1482,613 @@ impl World {
     // =====================================================================
     // Bot AI
     // =====================================================================
+
+    // =====================================================================
+    // New-world stages: cryptids, relics, strains, chains, heat
+    // =====================================================================
+
+    /// Stage 5: the Cryptid Director (`03` §3.1 — after climate, before
+    /// bots; no-ops with zero humans connected).
+    fn step_cryptids(&mut self) {
+        // The director only acts with humans present (bot-only lobbies stay
+        // timing-stable for headless_bot_arena_3000_ticks).
+        let humans = self.players.values().any(|p| !p.is_bot);
+        self.cryptid_director.humans_connected = humans;
+        if !humans {
+            return;
+        }
+        // Dwell leashes + despawns + events, in deterministic id order.
+        let live: Vec<u64> = self.cryptid_director.live.keys().copied().collect();
+        for eid in live {
+            let Some(remaining) = self.cryptid_director.dwell_remaining(eid, self.tick) else {
+                continue;
+            };
+            // Fading phase over the last 10 s.
+            if remaining <= 300 {
+                if let Some(c) = self.cryptid_director.live.get_mut(&eid) {
+                    c.phase = 2;
+                }
+            }
+            if remaining == 0 {
+                if let Some(kind) = self.cryptid_director.on_despawn(eid, self.tick) {
+                    if let Some(e) = self.entity(eid) {
+                        self.pending_events.push(GameEventDto::CryptidEvent {
+                            kind,
+                            phase: 3,
+                            x: e.x,
+                            y: e.y,
+                        });
+                    }
+                    self.remove_entity(eid);
+                }
+            }
+        }
+        // Spawn evaluations at a 1 Hz cadence: state-gated predicates only
+        // (invariant 3 — you MAKE cryptids happen, you can't queue them).
+        if self.tick.is_multiple_of(CRYPTID_EVAL_INTERVAL_TICKS) {
+            for kind in cryptid_kinds() {
+                // Rejection sampling: up to 8 tries, ≥ 20 tiles from every
+                // player (invariant 2), biome-gated where the table says.
+                let local_fever = boss_theatre::local_fever_at(
+                    self.climate.temperature,
+                    &self.fever_pockets,
+                    0.0,
+                    0.0,
+                );
+                if !self
+                    .cryptid_director
+                    .can_spawn(kind, self.climate.active_event, local_fever, self.tick)
+                {
+                    continue;
+                }
+                for _ in 0..8 {
+                    let tx = self.rng.next_range(4, 196) as u16;
+                    let ty = self.rng.next_range(4, 196) as u16;
+                    let (x, y) = grid::tile_center(tx, ty);
+                    let too_close = self
+                        .entities_iter()
+                        .filter(|e| e.kind == EntityKind::Sprout)
+                        .any(|e| {
+                            dist(e.x, e.y, x, y)
+                                < CRYPTID_SPAWN_MIN_DIST_TILES * TILE_SIZE
+                        });
+                    if too_close {
+                        continue;
+                    }
+                    if !self.grid.at(tx, ty).is_empty() {
+                        continue;
+                    }
+                    let dwell = cryptids::dwell_secs(kind);
+                    let eid = self.alloc_entity(
+                        EntityKind::Cryptid(kind),
+                        x,
+                        y,
+                        200,
+                        EntityBody::Cryptid { kind },
+                    );
+                    if self.cryptid_director.on_spawn(eid, kind, dwell, self.tick) {
+                        self.pending_events.push(GameEventDto::CryptidEvent {
+                            kind,
+                            phase: 0,
+                            x,
+                            y,
+                        });
+                    } else {
+                        self.remove_entity(eid);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Stage 6: relic procs + Break-Bargain channels + ground-drop pickup
+    /// magnetism (`03` §1; `02` §5.8 stage 1).
+    fn step_relics_and_bargains(&mut self) {
+        // Ground drops despawn; players walking over one pick it up
+        // (1-slot swap; the displaced relic drops at their feet).
+        let expired = self.relic_drops.prune(self.tick);
+        let _ = expired;
+        let drops: Vec<(u64, green_tech_protocol::RelicId, f32, f32)> = self
+            .relic_drops
+            .ground
+            .values()
+            .map(|g| (0, g.relic, g.x, g.y))
+            .collect();
+        let _ = drops;
+        let ids: Vec<u64> = self.relic_drops.ground.keys().copied().collect();
+        for gid in ids {
+            let Some(g) = self.relic_drops.ground.get(&gid).copied() else {
+                continue;
+            };
+            // Magnet: any sprout within 1.5 tiles picks it up.
+            let mut claimed_by = None;
+            for e in self.entities_iter() {
+                if e.kind == EntityKind::Sprout {
+                    if dist(e.x, e.y, g.x, g.y) <= RELIC_PICKUP_RADIUS_TILES * TILE_SIZE {
+                        claimed_by = e.body.owner();
+                        break;
+                    }
+                }
+            }
+            let Some(pid) = claimed_by else { continue };
+            let eid = self.players.get(&pid).and_then(|p| p.entity_id);
+            let Some(eid) = eid else { continue };
+            let displaced = {
+                let Some(e) = self.entity_mut(eid) else { continue };
+                let EntityBody::Sprout { relic_frame, .. } = &mut e.body else {
+                    continue;
+                };
+                let displaced = relic_frame.pick_up(g.relic);
+                displaced
+            };
+            self.relic_drops.ground.remove(&gid);
+            self.pending_events.push(GameEventDto::RelicPickedUp {
+                player_id: pid,
+                relic: g.relic,
+                x: g.x,
+                y: g.y,
+            });
+            // Almanac discovery: first pickup of a relic is a discovery
+            // (humans only — bots don't discover, 03 §5.1).
+            if !self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true) {
+                self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                    player_id: pid,
+                    entry_id: g.relic.entry_id().to_string(),
+                });
+            }
+            if let Some(old) = displaced {
+                let (x, y) = self.entity(eid).map(|e| (e.x, e.y)).unwrap_or((g.x, g.y));
+                self.relic_drops.drop(old, x, y, self.tick);
+            }
+        }
+
+        // Break-Bargain channels complete: the cursed relic is discarded
+        // and the heat stops (interrupt handling: any damage cancels —
+        // checked in the damage path via `cancel_bargain`).
+        let completions: Vec<(PlayerId, u64)> = self
+            .relic_drops
+            .bargain_channels
+            .iter()
+            .filter(|(_, &end)| self.tick >= end)
+            .map(|(&pid, &end)| (pid, end))
+            .collect();
+        for (pid, _) in completions {
+            self.relic_drops.bargain_channels.remove(&pid);
+            if let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) {
+                let broken = {
+                    let Some(e) = self.entity_mut(eid) else { continue };
+                    let EntityBody::Sprout { relic_frame, .. } = &mut e.body else {
+                        continue;
+                    };
+                    relic_frame.break_bargain()
+                };
+                if let Some(relic) = broken {
+                    self.pending_events.push(GameEventDto::BargainBroken {
+                        player_id: pid,
+                        relic,
+                    });
+                }
+            }
+        }
+
+        // Cursed heat accrues into the bounty ledger (once per second).
+        if self.tick.is_multiple_of(30) {
+            let accruals: Vec<(PlayerId, f32)> = self
+                .entities_iter()
+                .filter(|e| e.kind == EntityKind::Sprout)
+                .filter_map(|e| {
+                    let EntityBody::Sprout { relic_frame, owner, .. } = &e.body else {
+                        return None;
+                    };
+                    Some((*owner, relic_frame.heat_per_sec()))
+                })
+                .collect();
+            for (pid, heat) in accruals {
+                if let Some(p) = self.players.get_mut(&pid) {
+                    p.heat.heat += heat;
+                }
+            }
+        }
+    }
+
+    /// Stage 10 addition: strain breeding rolls (`03` §2 — 10 s cadence,
+    /// capped pair scans) + per-strain aura recompute.
+    fn step_strains(&mut self) {
+        if !self.tick.is_multiple_of(STRAIN_BREED_INTERVAL_TICKS) {
+            return;
+        }
+        // Collect Mature+ base trees (id-ordered scan, bounded by the
+        // tree population).
+        let trees: Vec<(u64, f32, f32, Option<PlayerId>)> = self
+            .entities_iter()
+            .filter(|e| e.kind == EntityKind::Tree)
+            .filter_map(|e| match &e.body {
+                EntityBody::Tree { stage, strain, .. }
+                    if matches!(
+                        stage,
+                        TreeStage::Mature | TreeStage::AncientWorldTree | TreeStage::GoldenEcoShrine
+                    ) && strain.is_none() =>
+                {
+                    Some((e.id, e.x, e.y, e.body.owner()))
+                }
+                _ => None,
+            })
+            .collect();
+        // Pair up adjacent trees (id-ordered; max 2 parents per region scan).
+        let mut i = 0;
+        while i + 1 < trees.len() {
+            let (a_id, a_x, a_y, a_owner) = trees[i];
+            let (b_id, b_x, b_y, b_owner) = trees[i + 1];
+            i += 2;
+            let d = dist(a_x, a_y, b_x, b_y);
+            if d > STRAIN_PAIR_TILES * TILE_SIZE {
+                continue;
+            }
+            // Seeded 6% roll + the recipe table + caps + the dud rule.
+            if self.rng.next_f32() >= STRAIN_BREED_CHANCE {
+                continue;
+            }
+            let local_fever = boss_theatre::local_fever_at(
+                self.climate.temperature,
+                &self.fever_pockets,
+                (a_x + b_x) * 0.5,
+                (a_y + b_y) * 0.5,
+            );
+            let mid_x = (a_x + b_x) * 0.5;
+            let mid_y = (a_y + b_y) * 0.5;
+            let strain = strains::recipe_for(
+                local_fever,
+                self.climate.is_gaia_bloom(),
+                self.climate.is_acid_rain(),
+                self.climate.is_catastrophe(),
+                self.near_thorn_wall(mid_x, mid_y),
+                self.near_solar(mid_x, mid_y),
+                false,
+                false,
+                false,
+                false,
+                false,
+            );
+            let Some(strain) = strain else { continue };
+            // Caps: 6 per player / 3 per 16×16 region.
+            let owner = a_owner.or(b_owner);
+            let player_count = owner
+                .map(|o| self.count_strains_for(o))
+                .unwrap_or(0);
+            let region_count = self.count_strains_in_region(mid_x, mid_y);
+            if !strains::within_caps(player_count, region_count) {
+                continue; // the dud: mutation stacking is impossible
+            }
+            // Fusion: both parents consumed; the strain sprouts at the
+            // midpoint as a Stage-3-equivalent tree with its own HP table.
+            let hp = strains::strain_hp(strain);
+            let (tx, ty) = grid::tile_of(mid_x, mid_y);
+            if !self.tile_buildable(tx, ty) {
+                continue;
+            }
+            self.remove_entity(a_id);
+            self.remove_entity(b_id);
+            let eid = self.alloc_entity(
+                EntityKind::Tree,
+                mid_x,
+                mid_y,
+                hp,
+                EntityBody::Tree {
+                    owner,
+                    stage: TreeStage::Mature,
+                    age: TREE_MATURE_AGE_SECS + 5.0,
+                    growth_total: 0.0,
+                    regrow_in: None,
+                    blessed: false,
+                    strain: Some(strain),
+                },
+            );
+            let _ = eid;
+            self.pending_events.push(GameEventDto::StrainCrossBred {
+                x: mid_x,
+                y: mid_y,
+                strain,
+            });
+            // Almanac discovery for the cause (humans only).
+            if let Some(o) = owner {
+                if !self.players.get(&o).map(|p| p.is_bot).unwrap_or(true) {
+                    self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                        player_id: o,
+                        entry_id: strain.entry_id().to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn count_strains_for(&self, owner: PlayerId) -> usize {
+        self.entities_iter()
+            .filter(|e| e.kind == EntityKind::Tree)
+            .filter(|e| {
+                matches!(&e.body, EntityBody::Tree { owner: Some(o), strain: Some(_), .. } if *o == owner)
+            })
+            .count()
+    }
+
+    fn count_strains_in_region(&self, x: f32, y: f32) -> usize {
+        let (tx, ty) = grid::tile_of(x, y);
+        let rx = (tx / STRAIN_REGION_TILES) * STRAIN_REGION_TILES;
+        let ry = (ty / STRAIN_REGION_TILES) * STRAIN_REGION_TILES;
+        self.entities_iter()
+            .filter(|e| e.kind == EntityKind::Tree)
+            .filter(|e| {
+                matches!(&e.body, EntityBody::Tree { strain: Some(_), .. })
+                    && {
+                        let (etx, ety) = e.tile();
+                        (etx / STRAIN_REGION_TILES) == (rx / STRAIN_REGION_TILES)
+                            && (ety / STRAIN_REGION_TILES) == (ry / STRAIN_REGION_TILES)
+                    }
+            })
+            .count()
+    }
+
+    fn near_thorn_wall(&self, x: f32, y: f32) -> bool {
+        self.grid
+            .query_radius(x, y, 3.0 * TILE_SIZE)
+            .into_iter()
+            .any(|id| {
+                self.entity(id)
+                    .map(|e| matches!(e.kind, EntityKind::VineWall | EntityKind::PoisonThornWall))
+                    .unwrap_or(false)
+            })
+    }
+
+    fn near_solar(&self, x: f32, y: f32) -> bool {
+        self.grid
+            .query_radius(x, y, 2.0 * TILE_SIZE)
+            .into_iter()
+            .any(|id| {
+                self.entity(id)
+                    .map(|e| e.kind == EntityKind::SolarPanel)
+                    .unwrap_or(false)
+            })
+    }
+
+    /// Stage 12: Lumberjack AI + the boss phase machines (`04` §2).
+    fn step_lumberjack_theatre(&mut self) {
+        // Phase machines first (O(1) per boss): transitions, channels,
+        // staggers, barks.
+        self.step_boss_theatre();
+        self.step_lumberjacks();
+    }
+
+    fn step_boss_theatre(&mut self) {
+        let boss_ids: Vec<EntityId> = self
+            .entities_iter()
+            .filter(|e| e.kind.is_boss())
+            .map(|e| e.id)
+            .collect();
+        for id in boss_ids {
+            let kind = match self.entity(id).map(|e| e.kind) {
+                Some(k) => k,
+                None => continue,
+            };
+            // Ensure the phase machine exists.
+            let need_init = self.entity(id).map(|e| e.boss_phase.is_none()).unwrap_or(true);
+            if need_init {
+                if let Some(e) = self.entity_mut(id) {
+                    e.boss_phase = Some(Box::new(boss_theatre::BossPhase::new()));
+                }
+            }
+            let (hp, max_hp, x, y) = match self.entity(id) {
+                Some(e) => (e.hp, e.max_hp, e.x, e.y),
+                None => continue,
+            };
+            let transition = {
+                let Some(e) = self.entity_mut(id) else { continue };
+                let Some(bp) = e.boss_phase.as_deref_mut() else { continue };
+                let t = bp.check_transition(kind, hp, max_hp);
+                bp.tick();
+                t
+            };
+            if let Some(new_phase) = transition {
+                self.pending_events.push(GameEventDto::BossPhaseChange {
+                    boss: id,
+                    new_phase,
+                    x,
+                    y,
+                });
+                // B2 / B5 bark on the phase transition.
+                let bark = if kind == EntityKind::CeoPolluterBoss {
+                    boss_theatre::BARK_CEO_P2
+                } else {
+                    boss_theatre::BARK_MEGA_P2
+                };
+                self.emit_boss_bark(bark);
+                // Mega phase 2: the furnace spikes local Fever (+0.8°C/s in
+                // a 12-tile footprint — a walking micro-climate, Erratum #3).
+                if kind == EntityKind::MegaLumberjack {
+                    self.fever_pockets.push(boss_theatre::FeverPocket {
+                        x,
+                        y,
+                        delta_per_sec: BOSS_FURNACE_FEVER_PER_SEC,
+                    });
+                }
+            }
+            // Stagger damage amp is consumed in the damage path via
+            // `boss_phase.damage_amp()` (combat.rs call sites).
+        }
+        // Track Mega furnace pockets with the boss each second.
+        if self.tick.is_multiple_of(30) {
+            let megaliths: Vec<(f32, f32)> = self
+                .entities_iter()
+                .filter(|e| e.kind == EntityKind::MegaLumberjack)
+                .filter(|e| e.boss_phase.as_deref().map(|b| b.phase >= 1).unwrap_or(false))
+                .map(|e| (e.x, e.y))
+                .collect();
+            self.fever_pockets
+                .retain(|p| p.delta_per_sec < 0.0); // keep cooling pockets
+            for (x, y) in megaliths {
+                self.fever_pockets.push(boss_theatre::FeverPocket {
+                    x,
+                    y,
+                    delta_per_sec: BOSS_FURNACE_FEVER_PER_SEC,
+                });
+            }
+        }
+    }
+
+    /// Rate-capped boss bark (1 line / 1.5 s, deterministic id).
+    fn emit_boss_bark(&mut self, bark: u8) -> bool {
+        if self.tick.saturating_sub(self.last_bark_tick) >= BOSS_BARK_MIN_INTERVAL_TICKS {
+            self.last_bark_tick = self.tick;
+            self.pending_events.push(GameEventDto::BossBark { id: bark });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Stage 14: chain ledger roll/decay (GDL-1 prune) + verb/style + Flow +
+    /// hybrid trigger evaluation (`02` §5.8 stages 6–7; `03` §4.2).
+    fn step_chains_and_style(&mut self) {
+        // Ledger prune (bounded state, TTL 20 s).
+        self.chain_ledger.prune(self.tick);
+
+        // Hybrid trigger evaluation (after verb/kill resolution, before
+        // ability resolution — fixed tick order, 03 §4.2).
+        let candidates: Vec<PlayerId> = self
+            .players
+            .values()
+            .filter(|p| !p.is_bot && p.entity_id.is_some())
+            .map(|p| p.player_id)
+            .collect();
+        for pid in candidates {
+            if self.refused_hybrid.contains(&pid)
+                || self
+                    .pending_hybrid_offers
+                    .iter()
+                    .any(|(p, _)| *p == pid)
+            {
+                continue;
+            }
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let (level, class, relic, hybrid, counters, combo) = {
+                let Some(e) = self.entity(eid) else { continue };
+                let EntityBody::Sprout {
+                    relic_frame,
+                    hybrid,
+                    hybrid_counters,
+                    ..
+                } = &e.body else {
+                    continue;
+                };
+                let level = match &e.body {
+                    EntityBody::Sprout { level, .. } => *level,
+                    _ => 1,
+                };
+                let class = match &e.body {
+                    EntityBody::Sprout { sprout_class, .. } => *sprout_class,
+                    _ => green_tech_protocol::SproutClass::Sproutling,
+                };
+                (
+                    level,
+                    class,
+                    relic_frame.relic,
+                    *hybrid,
+                    *hybrid_counters,
+                    self.players.get(&pid).map(|p| p.combo).unwrap_or_default(),
+                )
+            };
+            let trigger = chains::evaluate_hybrid_triggers(
+                level,
+                class,
+                relic,
+                hybrid,
+                &counters,
+                &combo,
+                self.tick,
+            );
+            if let Some(kind) = trigger {
+                // Whisper offer: the player answers via Space/E.
+                let offer_until = self.tick + HYBRID_OFFER_EXPIRY_TICKS;
+                if let Some(e) = self.entity_mut(eid) {
+                    if let EntityBody::Sprout {
+                        hybrid_offer_until,
+                        ..
+                    } = &mut e.body
+                    {
+                        *hybrid_offer_until = Some(offer_until);
+                    }
+                }
+                let offer = GameEventDto::FloatingText {
+                    x: 0.0,
+                    y: 0.0,
+                    text: "The forest kept a seed for you.".into(),
+                    color: "#5d2a6b".into(),
+                };
+                self.pending_hybrid_offers.push((pid, kind));
+                self.pending_events.push(offer);
+            }
+        }
+
+        // Hybrid offer expiry (collect first: the retain closure must not
+        // borrow self while iterating a self field).
+        let expired_offers: Vec<PlayerId> = self
+            .pending_hybrid_offers
+            .iter()
+            .filter(|(pid, _)| {
+                self.players
+                    .get(pid)
+                    .and_then(|p| p.entity_id)
+                    .and_then(|eid| self.entity(eid))
+                    .and_then(|e| match &e.body {
+                        EntityBody::Sprout { hybrid_offer_until, .. } => *hybrid_offer_until,
+                        _ => None,
+                    })
+                    .map(|until| self.tick >= until)
+                    .unwrap_or(true)
+            })
+            .map(|(pid, _)| *pid)
+            .collect();
+        self.pending_hybrid_offers
+            .retain(|(pid, _)| !expired_offers.contains(pid));
+    }
+
+    /// Stage 16: heat accrual/decay, death-drop telemetry, underdog gate
+    /// (every 10 s), SSS broadcast bookkeeping.
+    fn step_deaths_and_heat(&mut self) {
+        // Idle heat decay (−10%/min) once per second.
+        if self.tick.is_multiple_of(30) {
+            let pids: Vec<PlayerId> = self.players.keys().copied().collect();
+            for pid in pids {
+                if let Some(p) = self.players.get_mut(&pid) {
+                    p.heat.tick_decay();
+                }
+            }
+        }
+        // Underdog median gate (every 10 s; suppressed for the first 30 s).
+        if self.tick.is_multiple_of(300) && self.tick > 900 {
+            let stats: Vec<(PlayerId, u32, f32)> = self
+                .players
+                .values()
+                .filter(|p| p.entity_id.is_some())
+                .map(|p| (p.player_id, p.xp, p.credits))
+                .collect();
+            if stats.len() >= 2 {
+                let mut xps: Vec<u32> = stats.iter().map(|s| s.1).collect();
+                let mut creds: Vec<f32> = stats.iter().map(|s| s.2).collect();
+                xps.sort_unstable();
+                creds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let med_xp = xps[xps.len() / 2];
+                let med_cr = creds[creds.len() / 2];
+                for (pid, xp, cr) in stats {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.heat.underdog = xp < med_xp || cr < med_cr;
+                        p.heat.underdog_until_tick = self.tick + 300;
+                    }
+                }
+            }
+        }
+    }
 
     fn step_bots(&mut self) {
         if !self.tick.is_multiple_of(BOT_DECISION_INTERVAL_TICKS) {
@@ -1753,6 +2400,9 @@ impl World {
 
             let rooted = e.statuses.rooted > 0.0 || e.statuses.stunned > 0.0;
             let slowed = e.statuses.slowed > 0.0;
+            let _slow_factor = e.statuses.slow_factor;
+            let sprout_e = e.clone();
+            let e = &sprout_e;
             let sprint = input.sprint;
             // Additive speed bonuses (Firebird Frenzy + Raider lineage)
             // with a hard cap of +50% total (LORE.md §3.2).
@@ -1807,11 +2457,52 @@ impl World {
                 speed *= 1.0 - e.statuses.slow_factor.min(0.9);
             }
 
-            let (dx, dy) = if rooted {
-                (0.0, 0.0)
-            } else {
-                (input.move_x * speed * DT, input.move_y * speed * DT)
+            // Momentum channel (02 §1.2): friction → input brake → cap, then
+            // compose with input movement through the soft cap. Rooted /
+            // stunned sprouts have their channel zeroed (Flow breaks).
+            let momentum_speed = {
+                let Some(e_mut) = self.entity_mut(id) else { continue };
+                let EntityBody::Sprout { momentum, .. } = &mut e_mut.body else {
+                    continue;
+                };
+                if rooted {
+                    momentum.zero();
+                    0.0
+                } else {
+                    momentum.tick(input.move_x, input.move_y);
+                    let ch = momentum.composed_speed(speed);
+                    // Flow State evaluation (02 §1.9) on the composed speed.
+                    let flow = momentum.evaluate_flow(ch);
+                    let _ = flow;
+                    ch
+                }
             };
+            // Compose: the movement magnitude uses the soft-capped total;
+            // direction follows input when present, else the momentum
+            // vector alone.
+            let (mdx, mdy) = {
+                let Some(e) = self.entity(id) else { continue };
+                match &e.body {
+                    EntityBody::Sprout { momentum, .. } => (momentum.vx, momentum.vy),
+                    _ => (0.0, 0.0),
+                }
+            };
+            let _ = momentum_speed;
+            let composed = (mdx * mdx + mdy * mdy).sqrt() + speed;
+            let composed_capped = momentum::clamp_soft(composed);
+            let (move_dx, move_dy) = if rooted {
+                (0.0, 0.0)
+            } else if input.move_x != 0.0 || input.move_y != 0.0 {
+                let (nx, ny) = normalize(input.move_x, input.move_y);
+                (nx * composed_capped, ny * composed_capped)
+            } else if mdx != 0.0 || mdy != 0.0 {
+                let (nx, ny) = normalize(mdx, mdy);
+                (nx * composed_capped, ny * composed_capped)
+            } else {
+                (0.0, 0.0)
+            };
+
+            let (dx, dy) = (move_dx * DT, move_dy * DT);
             let (kdx, kdy) = if rooted { (0.0, 0.0) } else { (kb_vx * DT, kb_vy * DT) };
 
             if dx != 0.0 || dy != 0.0 {
@@ -1988,6 +2679,7 @@ impl World {
                     growth_total,
                     regrow_in,
                     blessed,
+                    strain: _,
                 } = &mut e.body
                 else {
                     continue;
@@ -3105,7 +3797,7 @@ impl World {
         {
             let Some(e) = self.entity(id) else { continue };
             let is_self = id == eid;
-            let (label, sprout_class, tree_stage, level, firebird_active, blessed) =
+            let (label, sprout_class, tree_stage, level, firebird_active, blessed, strain) =
                 match &e.body {
                     EntityBody::Sprout {
                         owner, sprout_class, level, firebird_until, ..
@@ -3124,21 +3816,31 @@ impl World {
                             Some(*level),
                             firebird_until.map(|u| self.tick < u).unwrap_or(false),
                             false,
+                            None,
                         )
                     }
-                    EntityBody::Tree { stage, blessed, .. } => {
-                        (None, None, Some(*stage), None, false, *blessed)
+                    EntityBody::Tree { stage, blessed, strain, .. } => {
+                        (None, None, Some(*stage), None, false, *blessed, *strain)
                     }
-                    EntityBody::Structure { .. } => (None, None, None, None, false, false),
+                    EntityBody::Structure { .. } => (None, None, None, None, false, false, None),
                     EntityBody::Lumberjack { kind, .. } => {
                         let l = if e.kind.is_boss() {
                             "MEGA-LUMBERJACK".to_string()
                         } else {
                             lumberjack_display_name(*kind).to_string()
                         };
-                        (Some(l), None, None, None, false, false)
+                        (Some(l), None, None, None, false, false, None)
                     }
-                    _ => (None, None, None, None, false, false),
+                    EntityBody::Cryptid { kind } => (
+                        Some(cryptids::cryptid_label(*kind)),
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        None,
+                    ),
+                    _ => (None, None, None, None, false, false, None),
                 };
             let (cosmetic_skin, is_bot) = match &e.body {
                 EntityBody::Sprout {
@@ -3162,6 +3864,40 @@ impl World {
                 } => Some((growth_total - age).max(0.0).ceil() as u8),
                 _ => None,
             };
+            // Living-world snapshot fields (05 §1.4 — all `#[serde(default)]`).
+            let (sprout_relic, sprout_charm, sprout_hybrid, sprout_combo, sprout_window, sprout_momentum) =
+                match &e.body {
+                    EntityBody::Sprout { owner, relic_frame, hybrid, momentum, .. } => {
+                        let combo = self.players.get(owner).map(|pp| pp.combo);
+                        let (rank, window) = match combo {
+                            Some(c) => (
+                                c.rank(self.tick),
+                                c.window_until
+                                    .map(|u| ((u as i64 - self.tick as i64).max(0) as f32) * DT)
+                                    .unwrap_or(0.0),
+                            ),
+                            None => (None, 0.0),
+                        };
+                        let charm = relic_frame
+                            .charm
+                            .filter(|&(_, exp)| self.tick < exp)
+                            .map(|(c, _)| c);
+                        (
+                            relic_frame.relic,
+                            charm,
+                            *hybrid,
+                            rank,
+                            window.clamp(0.0, 6.0),
+                            momentum.projection(),
+                        )
+                    }
+                    _ => (None, None, None, None, 0.0, Default::default()),
+                };
+            let cryptid_phase = self
+                .cryptid_director
+                .live
+                .get(&id)
+                .map(|c| c.phase);
             entities.push(EntitySnapshotDto {
                 id,
                 kind: e.kind,
@@ -3190,6 +3926,14 @@ impl World {
                 dashing: e.statuses.dashing > 0.0,
                 invisible: e.statuses.invisible > 0.0,
                 rooted: e.statuses.rooted > 0.0,
+                relic: sprout_relic,
+                charm: sprout_charm,
+                hybrid: sprout_hybrid,
+                strain,
+                combo_rank: sprout_combo,
+                combo_window_secs: sprout_window,
+                momentum: sprout_momentum,
+                cryptid_phase,
             });
         }
 
@@ -3261,6 +4005,43 @@ impl World {
             })
             .unwrap_or((false, false));
 
+        // Living-world HUD fields (05 §1.4): local combo rank + window, the
+        // pending hybrid offer, and the Lightning-Jar charge pips.
+        let (self_combo_rank, self_combo_mult, self_combo_window) = {
+            let c = &p.combo;
+            (
+                c.rank(self.tick),
+                c.multiplier(self.tick),
+                c.window_until
+                    .map(|u| ((u as i64 - self.tick as i64).max(0) as f32) * DT)
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 6.0),
+            )
+        };
+        let self_hybrid_offer = self
+            .pending_hybrid_offers
+            .iter()
+            .find(|(pid, _)| *pid == player_id)
+            .map(|(_, k)| *k)
+            .filter(|_| {
+                p.entity_id
+                    .and_then(|eid| self.entity(eid))
+                    .and_then(|e| match &e.body {
+                        EntityBody::Sprout { hybrid_offer_until, .. } => *hybrid_offer_until,
+                        _ => None,
+                    })
+                    .map(|until| self.tick < until)
+                    .unwrap_or(false)
+            });
+        let self_relic_charges = p
+            .entity_id
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { relic_frame, .. } => Some(relic_frame.charges),
+                _ => None,
+            })
+            .unwrap_or(0);
+
         Some(ServerMsg::Snapshot {
             tick: self.tick,
             last_input_seq: p.input_seq,
@@ -3289,6 +4070,11 @@ impl World {
                 firebird_secs_remaining,
                 rooted,
                 slowed,
+                combo_rank: self_combo_rank,
+                combo_multiplier: self_combo_mult,
+                combo_window_secs: self_combo_window,
+                hybrid_offer: self_hybrid_offer,
+                relic_charges: self_relic_charges,
             },
             climate: self.climate.to_dto(),
             entities,

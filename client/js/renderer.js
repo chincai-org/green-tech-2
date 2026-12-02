@@ -21,9 +21,52 @@ const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, Gold
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
 const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
-const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8 };
+const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6 };
 const GHOST_LABELS = ["1: Sapling (2🪵)", "2: Police Station (50🪵)", "3: Solar Panel (25🪵 10🌿)", "4: Vine Wall (12🪵 4🌿)", "5: Eco-Turret (70🪵 30🌿)"];
 const SWING_MS = 300, HIT_FLASH_MS = 160, BUILD_RANGE = 896, HOME_ARROW_DIST = 70, THREAT_ARROW_DIST = 60, HOME_OFFSCREEN = 450, THREAT_RANGE = 900;
+// -- Living-world render tables (03 §6 / 04; Erratum #5) ---------------------
+// Telegraph decal kind codes — must mirror crates/protocol TELEGRAPH_* consts.
+const TELEGRAPH_KINDS = { 0: "cone", 1: "ring", 2: "diamond", 3: "charge" };
+// 10 strain tints: { canopy, bark, accent (FX/aura) }.
+const STRAIN_STYLE = {
+  IronbarkOak: { canopy: "#3a5f4a", bark: "#5a6a7a", accent: "#b8c4d0" },
+  GaiaCherry: { canopy: "#ffb7c5", bark: "#8a5a2b", accent: "#ffd9b3" },
+  GoldenGinkgo: { canopy: "#ffd700", bark: "#b8860b", accent: "#fff2b3" },
+  BrambleThorn: { canopy: "#4a148c", bark: "#2a0a3a", accent: "#7b2fbf" },
+  VoltBirch: { canopy: "#d8e8e0", bark: "#e8f0e6", accent: "#40e0d0" },
+  SporeCapAsh: { canopy: "#1e7a4a", bark: "#2e5b1f", accent: "#9acd32" },
+  FrostPine: { canopy: "rgba(168,216,234,0.55)", bark: "#e8f0e6", accent: "#a8d8ea" },
+  BloodAlder: { canopy: "rgba(160,32,32,0.85)", bark: "#5a1a0a", accent: "#a02020" },
+  CharcoalBonsai: { canopy: "#3a2a1a", bark: "#1a1a1a", accent: "#ff7b25" },
+  WeepingWillow: { canopy: null, bark: "#3a5f4a", accent: "#7fd4d9" },
+};
+// 12 cryptid body palettes: { size, main, accent, glow }.
+const CRYPTID_STYLE = {
+  ZharPtitsa: { w: 56, h: 40, main: "#ffd700", accent: "#ff7b25", glow: "#ffd700" },
+  BabaYagaHut: { w: 72, h: 84, main: "#8a5a2b", accent: "#5a3a1a", glow: "#ffb7c5" },
+  Rusalka: { w: 36, h: 56, main: "#7fd4d9", accent: "#3a5f4a", glow: "#7fd4d9" },
+  KoscheiDuck: { w: 40, h: 32, main: "#f5f5f0", accent: "#daa520", glow: "#daa520" },
+  Domovoi: { w: 20, h: 20, main: "#d4a373", accent: "#4a7c2f", glow: "#ffb347" },
+  AlbinoStag: { w: 64, h: 64, main: "#f5f5f0", accent: "#e8e8e8", glow: "#ffd700" },
+  BeetleSwarm: { w: 60, h: 36, main: "#ffd700", accent: "#b8860b", glow: "#fff2b3" },
+  MeteorCrater: { w: 128, h: 128, main: "#3a2a1a", accent: "#ff7b25", glow: "#ffd700" },
+  GhostSapling: { w: 24, h: 24, main: "rgba(232,240,230,0.5)", accent: "#e8f0e6", glow: "#e8f0e6" },
+  LeshyShadow: { w: 48, h: 48, main: "#0e2418", accent: "#4a7c2f", glow: "#4a7c2f" },
+  Sirin: { w: 44, h: 52, main: "#3a2a5a", accent: "#7b2fbf", glow: "#7b2fbf" },
+  Vodyanoy: { w: 40, h: 40, main: "#2f6d4f", accent: "#a8d8ea", glow: "#a8d8ea" },
+};
+// 6 hybrid Sprout forms: silhouette tint + aura accent + glyph.
+const HYBRID_STYLE = {
+  VodyanoyConductor: { tint: "#2f6d4f", aura: "#7fd4d9", glyph: "🌊" },
+  IronSapling: { tint: "#5a6a7a", aura: "#b8c4d0", glyph: "⚙" },
+  ZharPtitsaHerald: { tint: "#ff7b25", aura: "#ffd700", glyph: "🔥" },
+  YagaApprentice: { tint: "#5a3a1a", aura: "#ffb7c5", glyph: "🏠" },
+  StormWarden: { tint: "#3a4a5a", aura: "#cfe8ff", glyph: "⚡" },
+  BlightRoot: { tint: "#2a0a3a", aura: "#7b2fbf", glyph: "🌑" },
+};
+const COMBO_RANK_COLORS = { B: "#cd7f32", A: "#d9dde6", S: "#ffd700", Sss: "#ff7b25" };
+
+function now0() { return performance.now(); }
 
 export class Renderer {
   constructor(canvasId = "game-canvas") {
@@ -31,6 +74,18 @@ export class Renderer {
     this.ctx = this.canvas.getContext("2d"); this.images = {}; this.camera = { x: 6400, y: 6400 };
     this.aimAngle = 0; this.swingTimer = 0; this.swingAngle = 0;
     this.lastHpById = new Map(); this.hitFlashById = new Map(); this.emotes = new Map(); this._lastDraw = performance.now();
+    // Living-world render state: telegraph decals (TelegraphPainted),
+    // domino falls, ley-line arcs, parry flashes, combo/hybrid overlays.
+    this.decals = [];            // { kind, x, y, radius, fill, born }
+    this.dominos = [];           // { x, y, dirX, dirY, stage, born } (telegraph + fall)
+    this.leyArcs = [];           // { ax, ay, bx, by, hops, born }
+    this.parryFx = [];           // { x, y, born }
+    this.snareFx = [];           // { x, y, phase, born } shimmering-stealth + snap tell
+    this.bossPhases = new Map(); // entity id -> { phase, until }
+    this.flowTrail = [];         // local Flow ribbon ring buffer { x, y, t }
+    this._combatHot = 0;         // >0 while combat is near: mutes ally trails (Erratum #5)
+    this._lastFlowSample = 0;
+    this._relicAtlas = null; this._strainAtlas = new Map(); this._cryptidAtlas = new Map();
     for (const [key, path] of Object.entries(IMG_PATHS)) { const img = new Image(); img.src = path; this.images[key] = img; }
     this.resize(); addEventListener("resize", () => this.resize()); }
   resize() { // HiDPI: backing store scaled by devicePixelRatio (clamped 1..=2); w/h stay in CSS pixels.
@@ -48,19 +103,81 @@ export class Renderer {
   showEmote(playerId, emoteId) { // canvas speech bubble for ~2.8s
     this.emotes.set(playerId, { icon: EMOTE_ICONS[emoteId] ?? "🌱", expires: performance.now() + 2800 }); }
 
-  /** Main frame draw. state: renderState; opts: { ghost }. */
+  /** TelegraphPainted event -> ground decal (kind codes mirror TELEGRAPH_*).
+   *  Painted in the TOP layer so it reads above all additive auras. */
+  paintTelegraph(kind, x, y, radius, fillSecs) {
+    if (this.decals.length > 24) this.decals.shift(); // rate cap
+    this.decals.push({ kind: TELEGRAPH_KINDS[kind] ?? "ring", x, y, radius, fill: Math.max(0.2, fillSecs), born: performance.now() }); }
+  /** DominoTelegraph event -> 36-tick fall line. */
+  addDomino(x, y, dirX, dirY, stage) {
+    if (this.dominos.length > 16) this.dominos.shift();
+    this.dominos.push({ x, y, dirX, dirY, size: TREE_SZ[stage] ?? 48, born: performance.now() }); }
+  /** Ley arc between two nodes (hops 1..3 decay the intensity). */
+  addLeyArc(ax, ay, bx, by, hops = 1) {
+    if (this.leyArcs.length > 12) this.leyArcs.shift();
+    this.leyArcs.push({ ax, ay, bx, by, hops, born: performance.now() }); }
+  /** ParryLanded event -> white spark star (1-frame flash + 120 ms star). */
+  addParry(x, y) {
+    if (this.parryFx.length > 8) this.parryFx.shift();
+    this.parryFx.push({ x, y, born: performance.now() }); }
+  /** Shimmering Stealth Vine Snare (Erratum #2): faint disturbed-earth
+   *  shimmer; `snap` true during the 0.35 s pre-root snap telegraph. */
+  addSnare(x, y, snap = false) {
+    if (!snap) { // dedupe persistent shimmers by tile
+      const kx = Math.floor(x / 64), ky = Math.floor(y / 64);
+      if (this.snareFx.some((sn) => Math.floor(sn.x / 64) === kx && Math.floor(sn.y / 64) === ky)) return; }
+    if (this.snareFx.length > 12) this.snareFx.shift();
+    this.snareFx.push({ x, y, snap, born: performance.now() }); }
+  /** BossPhaseChange event -> phase shock ring at the boss. */
+  addBossPhase(x, y, phase) { this.bossPhases.set(x * 131071 ^ Math.floor(y), { phase, until: performance.now() + 2000 }); }
+  /** Local Flow ribbon sample (02 §1.9): 10-sample ring buffer, 50 ms cadence. */
+  sampleFlow(x, y, active, now = performance.now()) {
+    if (!active) { this.flowTrail.length = 0; return; }
+    if (now - this._lastFlowSample < 50) return;
+    this._lastFlowSample = now;
+    this.flowTrail.push({ x, y, t: now });
+    if (this.flowTrail.length > 10) this.flowTrail.shift(); }
+
+  _pruneFx(now) {
+    this.decals = this.decals.filter((d) => now - d.born < (d.fill + 0.4) * 1000);
+    this.dominos = this.dominos.filter((d) => now - d.born < 1600);
+    this.leyArcs = this.leyArcs.filter((a) => now - a.born < 900);
+    this.parryFx = this.parryFx.filter((p) => now - p.born < 260);
+    this.snareFx = this.snareFx.filter((sn) => sn.snap ? now - sn.born < 350 : now - sn.born < 45000);
+  }
+
+  /** Main frame draw. state: renderState; opts: { ghost, combatHot }.
+   *  Render order enforces the 4-layer visual priority (Erratum #5):
+   *  Telegraphs > Threats > Player > Juice — additive `lighter` auras are
+   *  collected during the entity pass and painted AFTER the threat layer but
+   *  BEFORE telegraph decals, so boss tells always read above the glow. */
   draw(state, particles, shake = { x: 0, y: 0 }, opts = {}) {
     const ctx = this.ctx, now = performance.now();
     this.swingTimer = Math.max(0, this.swingTimer - Math.max(0, now - this._lastDraw)); this._lastDraw = now;
     if (state?.entities) this._pruneTrackedIds(state.entities);
     for (const [id, em] of this.emotes) { if (em.expires <= now) this.emotes.delete(id); } // prune expired bubbles
+    this._combatHot = opts.combatHot ? 1 : Math.max(0, this._combatHot - 0.03);
+    this._pruneFx(now);
     const dpr = this.dpr || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#1c6340"; ctx.fillRect(0, 0, this.w, this.h); // dark forest green
     if (!state) return;
     this._gridLines(shake);
+    // Ground layer: ley arcs + vine snares (shimmering stealth, Erratum #2) + domino shadows.
+    this._leyArcs(ctx, shake, now);
+    this._snareDecals(ctx, shake, now);
+    this._dominoShadows(ctx, shake, now);
+    // Threat layer: entities (sorted). Additive auras defer to the aura pass.
+    this._auraQueue = [];
     if (state.entities) this._entities(ctx, state.entities, shake, state, now);
     if (state.projectiles) this._projectiles(ctx, state.projectiles, shake);
+    this._auraPass(ctx, now); // additive glow UNDER telegraphs, above entities
+    this._flowRibbon(ctx, shake, now); // Flow-State wind ribbon (juice layer)
     if (!opts.ghost && state?.entities && state?.self_state) this._meleeTargetRing(ctx, state, shake);
     if (opts.ghost) this._ghost(ctx, opts.ghost, state);
+    // TELEGRAPH LAYER (top visual priority): boss decals, domino falls,
+    // parry flash — painted above every `lighter` aura.
+    this._telegraphDecals(ctx, shake, now);
+    this._dominoFalls(ctx, shake, now);
+    this._parryFx(ctx, shake, now);
     if (particles) { ctx.save(); ctx.translate(-this.camera.x + this.w / 2 + shake.x, -this.camera.y + this.h / 2 + shake.y); particles.draw(ctx); ctx.restore(); }
     const tint = state.climate && CLIMATE_TINTS[state.climate.active_event];
     if (tint) { ctx.fillStyle = tint; ctx.fillRect(0, 0, this.w, this.h); }
@@ -92,10 +209,10 @@ export class Renderer {
     for (let y = -offY; y <= this.h; y += TILE) { ctx.moveTo(0, y + 0.5); ctx.lineTo(this.w, y + 0.5); }
     ctx.stroke(); }
   _entities(ctx, entities, shake, state, now) {
-    const sorted = [...entities].sort((a, b) => (ORDER[a.kind] ?? 5) - (ORDER[b.kind] ?? 5) || a.y - b.y);
+    const sorted = [...entities].sort((a, b) => (ORDER[this._orderKind(a)] ?? 5) - (ORDER[this._orderKind(b)] ?? 5) || a.y - b.y);
     for (const e of sorted) {
       const s = this.worldToScreen(e.x, e.y, shake);
-      if (s.x < -80 || s.x > this.w + 80 || s.y < -60 || s.y > this.h + 16) continue;
+      if (s.x < -160 || s.x > this.w + 160 || s.y < -120 || s.y > this.h + 120) continue;
       // Hit detection: HP drop triggers a short hit-flash + horizontal shake.
       const prevHp = this.lastHpById.get(e.id);
       if (prevHp !== undefined && e.hp < prevHp) this.hitFlashById.set(e.id, now + HIT_FLASH_MS);
@@ -106,7 +223,9 @@ export class Renderer {
       if (e.rooted) this._rootRing(ctx, s, now);
       ctx.save();
       if (e.invisible) ctx.globalAlpha = 0.38; // camouflage: ghosted sprite
-      switch (e.kind) {
+      const cryptid = e.kind?.Cryptid; // EntityKind::Cryptid(k) wire form
+      if (cryptid) this._cryptid(ctx, e, s, cryptid, now);
+      else switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
         case "PoliceOfficer": this._officer(ctx, e, s, state); break;
@@ -117,12 +236,14 @@ export class Renderer {
         case "RegularLumberjack": case "ChainsawBrute": case "BulldozerMech": case "CeoPolluterBoss": case "MegaLumberjack": this._lumberjack(ctx, e, s, now); break;
         default: this._structure(ctx, e, s, state); break; }
       ctx.restore();
-      if (flashing) this._aura(ctx, s.x, s.y, 30, "rgba(255,255,255,0.4)");
+      if (flashing) this._queueAura(s.x, s.y, 30, "rgba(255,255,255,0.4)");
       if (e.max_hp > 0 && (e.hp < e.max_hp || e.kind === "Sprout" || String(e.kind).includes("Lumberjack")))
         this._hpBar(ctx, s, e.hp / e.max_hp, e.shield_hp > 0 ? e.shield_hp : null);
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
+  /** Sort/draw key: Cryptid(k) collapses to "Cryptid" for the ORDER table. */
+  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind; }
   _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
     const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
@@ -159,7 +280,7 @@ export class Renderer {
     ctx.restore(); }
   _tree(ctx, e, s, state) {
     const stage = e.tree_stage || "Sapling", size = TREE_SZ[stage] ?? 48, img = this._img("tree");
-    if (e.blessed) { this._aura(ctx, s.x, s.y, size * 0.65, "rgba(255, 215, 0, 0.32)"); // Blessed Golden Sapling: shimmer + ✨
+    if (e.blessed) { this._queueAura(s.x, s.y, size * 0.65, "rgba(255, 215, 0, 0.32)"); // Blessed Golden Sapling: shimmer + ✨
       ctx.save(); ctx.font = "13px 'Segoe UI Emoji','Noto Color Emoji',sans-serif"; ctx.textAlign = "center"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText("✨", s.x, s.y - size / 2 - 20); ctx.fillStyle = "#ffd700"; ctx.fillText("✨", s.x, s.y - size / 2 - 20); ctx.restore(); }
     if (e.owner_id != null && e.owner_id === state?.self_state?.player_id) this._ownerRing(ctx, s);
     if (stage === "Sapling") { // legacy green sapling + growth countdown text (60..0)
@@ -172,9 +293,9 @@ export class Renderer {
       ctx.restore(); return; }
     if (img) ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
     else { ctx.fillStyle = "#8B4513"; ctx.beginPath(); ctx.arc(s.x, s.y, size / 2, 0, 6.284); ctx.fill(); }
-    if (stage === "AncientWorldTree") this._aura(ctx, s.x, s.y, size * 0.75, "rgba(255,215,0,0.35)"); // golden aura
+    if (stage === "AncientWorldTree") this._queueAura(s.x, s.y, size * 0.75, "rgba(255,215,0,0.35)"); // golden aura
     if (stage === "GoldenEcoShrine") {
-      this._aura(ctx, s.x, s.y, size * 0.7, "rgba(0,255,255,0.3)"); this._aura(ctx, s.x, s.y, size * 0.55, "rgba(255,215,0,0.25)"); // cyan/gold aura
+      this._queueAura(s.x, s.y, size * 0.7, "rgba(0,255,255,0.3)"); this._queueAura(s.x, s.y, size * 0.55, "rgba(255,215,0,0.25)"); // cyan/gold aura
       { // pulsing golden concentric aura rings radiating outward
         const t = performance.now(), p = (t % 1600) / 1600;
         ctx.save(); ctx.strokeStyle = "#ffd700"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 8;
@@ -192,27 +313,102 @@ export class Renderer {
         ctx.fillStyle = "#ffd700"; ctx.fillText(txt, s.x, s.y - size / 2 - 14); ctx.restore(); } }
     const cos = e.owner_id != null && e.owner_id === state?.self_state?.player_id // own-grove-only Sakura / Cyber-Pine variant
       ? state?.self_state?.equipped_cosmetics?.tree : null;
-    if (cos === "tree_cherry_blossom") this._canopy(ctx, s, size, "#ffb7c5"); else if (cos === "tree_cyber_pine") this._canopy(ctx, s, size, "#00f5d4"); }
+    if (cos === "tree_cherry_blossom") this._canopy(ctx, s, size, "#ffb7c5"); else if (cos === "tree_cyber_pine") this._canopy(ctx, s, size, "#00f5d4");
+    if (e.strain) this._strainOverlay(ctx, s, size, e.strain, now0()); }
   _canopy(ctx, s, size, color) {
     ctx.save(); ctx.globalAlpha = 0.55; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x, s.y - size * 0.2, size * 0.55, 0, 6.284); ctx.fill(); ctx.restore(); }
+  /** Mutated strain overlay (03 §6.3): tinted canopy + per-strain signature
+   *  FX, all closed-form (no per-frame allocations). */
+  _strainOverlay(ctx, s, size, strain, now) {
+    const st = STRAIN_STYLE[strain]; if (!st) return;
+    const t = now * 0.001, cx = s.x, cy = s.y - size * 0.2, r = size * 0.55;
+    ctx.save();
+    if (st.canopy) { // tinted canopy over the legacy sprite
+      ctx.globalAlpha = 0.5; ctx.fillStyle = st.canopy;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.284); ctx.fill(); }
+    switch (strain) {
+      case "IronbarkOak": // metallic trunk highlights + iron rib
+        ctx.globalAlpha = 0.8; ctx.strokeStyle = st.accent; ctx.lineWidth = 1.5;
+        for (const dx of [-2, 0, 2]) { ctx.beginPath(); ctx.moveTo(s.x + dx, s.y + size * 0.25); ctx.lineTo(s.x + dx, cy); ctx.stroke(); }
+        ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+        break;
+      case "GaiaCherry": // drifting petals + heal motes
+        if (Math.random() < 0.06) { ctx.globalAlpha = 0.7; ctx.fillStyle = "#ffb7c5";
+          const a = t * 2 + Math.random() * 6.284; ctx.beginPath(); ctx.ellipse(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3, 2, a, 0, 6.284); ctx.fill(); }
+        this._queueAura(s.x, s.y, size * 0.7, "rgba(255,183,197,0.14)");
+        break;
+      case "GoldenGinkgo": { // fan-leaf canopy + rotating gleam
+        ctx.globalAlpha = 0.75; ctx.fillStyle = "#ffd700";
+        for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.284 + 0.3;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a, a + 0.9); ctx.closePath(); ctx.fill(); }
+        ctx.globalAlpha = 0.9; ctx.strokeStyle = "#fff2b3"; ctx.lineWidth = 1;
+        const ga = t * 0.8; ctx.beginPath(); ctx.moveTo(cx - Math.cos(ga) * r, cy - Math.sin(ga) * r); ctx.lineTo(cx + Math.cos(ga) * r, cy + Math.sin(ga) * r); ctx.stroke();
+        this._queueAura(s.x, s.y, size * 0.65, "rgba(255,215,0,0.18)"); }
+        break;
+      case "BrambleThorn": { // spiky 8-point star + thorns
+        ctx.globalAlpha = 0.85; ctx.fillStyle = "#4a148c"; ctx.strokeStyle = "#7b2fbf"; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) { const a = (i / 16) * 6.284 + 0.3927, rr = i % 2 ? r * 0.5 : r;
+          ctx[i ? "lineTo" : "moveTo"](cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        this._queueAura(s.x, s.y, size * 0.6, "rgba(123,47,191,0.16)"); }
+        break;
+      case "VoltBirch": // cyan vein flicker
+        ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(t * 40)); ctx.strokeStyle = "#40e0d0"; ctx.lineWidth = 1.5;
+        for (const dx of [-3, 0, 3]) { ctx.beginPath(); ctx.moveTo(s.x + dx, s.y + size * 0.25);
+          ctx.lineTo(s.x + dx + 2, s.y + size * 0.05); ctx.lineTo(s.x + dx - 2, cy); ctx.stroke(); }
+        break;
+      case "SporeCapAsh": { // bioluminescent dots at golden-angle positions
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < 12; i++) { const a = i * 2.39996, rr = r * 0.64;
+          ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 3.14 + i);
+          ctx.fillStyle = "#40e0d0"; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 2, 0, 6.284); ctx.fill(); }
+        this._queueAura(s.x, s.y, size * 0.7, "rgba(64,224,208,0.12)"); }
+        break;
+      case "FrostPine": // frost mist
+        this._queueAura(s.x, s.y, size * 0.8, "rgba(168,216,234,0.16)");
+        break;
+      case "BloodAlder": { // breathing dark canopy + sap drips
+        const breathe = 0.75 + 0.1 * Math.sin(t * 2.2);
+        ctx.globalAlpha = breathe; ctx.fillStyle = "rgba(160,32,32,0.6)";
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.284); ctx.fill(); }
+        break;
+      case "CharcoalBonsai": // ember cracks + smog bands
+        ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(t * 25)); ctx.strokeStyle = "#ff7b25"; ctx.lineWidth = 1.5;
+        for (const dx of [-3, 0, 3]) { ctx.beginPath(); ctx.moveTo(s.x + dx, s.y + size * 0.25); ctx.lineTo(s.x + dx + 2, s.y + size * 0.0); ctx.lineTo(s.x + dx - 2, cy); ctx.stroke(); }
+        ctx.globalAlpha = 0.35; ctx.fillStyle = "rgba(85,85,85,0.5)";
+        for (const dy of [-6, 0, 6]) ctx.fillRect(cx - r * 0.8, cy + dy, r * 1.6, 3);
+        break;
+      case "WeepingWillow": { // 7 weeping curves swaying underwater-style
+        ctx.globalAlpha = 0.9; ctx.strokeStyle = "#7fd4d9"; ctx.lineWidth = 2;
+        for (let i = 0; i < 7; i++) { const bx = cx - r + (i / 6) * r * 2, sway = Math.sin(t * 2.1 + i) * r * 0.12;
+          ctx.beginPath(); ctx.moveTo(bx, cy);
+          ctx.quadraticCurveTo(bx + r * 0.15, cy + size * 0.3, bx + sway, cy + size * 0.55); ctx.stroke(); }
+        this._queueAura(s.x, s.y, size * 0.75, "rgba(127,212,217,0.12)"); }
+        break;
+    }
+    ctx.restore(); }
   _sprout(ctx, e, s, state) {
     const skin = e.cosmetic_skin, size = 48, isSelf = e.id === state?.self_state?.entity_id;
     if (isSelf) { // emerald ground ring + golden aim chevron
-      this._aura(ctx, s.x, s.y + 14, 27, "rgba(80,250,123,0.18)");
+      this._queueAura(s.x, s.y + 14, 27, "rgba(80,250,123,0.18)");
       ctx.save(); ctx.strokeStyle = "rgba(80,250,123,0.9)"; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.ellipse(s.x, s.y + 14, 24, 10, 0, 0, 6.284); ctx.stroke();
       ctx.translate(s.x + Math.cos(this.aimAngle) * 46, s.y + Math.sin(this.aimAngle) * 46); ctx.rotate(this.aimAngle);
       ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-4, -7); ctx.lineTo(-1, 0); ctx.lineTo(-4, 7); ctx.closePath();
       ctx.fillStyle = "rgba(255,215,0,0.9)"; ctx.fill(); ctx.restore();
       if (this.swingTimer > 0) this._swingArc(ctx, s); }
-    if (skin === "skin_daisy") this._aura(ctx, s.x, s.y, 30, "rgba(255,255,200,0.35)");
-    if (skin === "skin_solar_knight") this._aura(ctx, s.x, s.y, 32, "rgba(0,229,255,0.3)");
-    if (skin === "skin_gaia_avatar") this._aura(ctx, s.x, s.y, 36, "rgba(80,255,120,0.35)");
-    if (e.firebird_active) { const p = 0.75 + 0.25 * Math.abs(Math.sin(performance.now() * 0.006)); this._aura(ctx, s.x, s.y, 34 * p, "rgba(255, 123, 37, 0.35)"); // Firebird Frenzy ember-gold aura
+    if (skin === "skin_daisy") this._queueAura(s.x, s.y, 30, "rgba(255,255,200,0.35)");
+    if (skin === "skin_solar_knight") this._queueAura(s.x, s.y, 32, "rgba(0,229,255,0.3)");
+    if (skin === "skin_gaia_avatar") this._queueAura(s.x, s.y, 36, "rgba(80,255,120,0.35)");
+    if (e.firebird_active) { const p = 0.75 + 0.25 * Math.abs(Math.sin(performance.now() * 0.006)); this._queueAura(s.x, s.y, 34 * p, "rgba(255, 123, 37, 0.35)"); // Firebird Frenzy ember-gold aura
       ctx.save(); ctx.globalAlpha = p; ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, 40 * p, 0, 6.284); ctx.stroke(); ctx.restore(); }
     const img = this._img(SPROUT_IMGS[e.facing] || "sproutFront");
     if (img) ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
     else { ctx.fillStyle = "#2e8b57"; ctx.beginPath(); ctx.arc(s.x, s.y, size / 2, 0, 6.284); ctx.fill(); }
+    if (e.hybrid) this._hybridOverlay(ctx, e, s, now0()); // secret evolution silhouette
+    if (e.combo_rank) this._comboOverlays(ctx, e, s, now0()); // feet-ring + SSS aura
+    if (e.relic) this._relicHolderRing(ctx, s, now0()); // hot-potato tell ring
     if (skin === "skin_solar_knight") { ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle = "#00e5ff"; ctx.fillRect(s.x - 10, s.y - 14, 20, 5); ctx.restore(); } // visor
     if (e.label) { // floating class/level tag
       const txt = `${e.is_bot ? "[AI] " : ""}${e.label}${e.level != null ? ` Lv${e.level}` : ""}${e.sprout_class ? ` [${e.sprout_class}]` : ""}`;
@@ -238,6 +434,39 @@ export class Renderer {
     ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(2, 0); ctx.stroke(); // axe handle
     ctx.fillStyle = "#9cff6f"; ctx.beginPath(); ctx.moveTo(14, 0); ctx.quadraticCurveTo(2, -10, -8, 0); ctx.quadraticCurveTo(2, 10, 14, 0); ctx.fill(); // leaf blade
     ctx.restore(); }
+  /** Secret hybrid silhouette (03 §4.3): tinted body wash + accent aura +
+   *  glyph crown — the transformed Sprout reads at a glance. */
+  _hybridOverlay(ctx, e, s, now) {
+    const st = HYBRID_STYLE[e.hybrid]; if (!st) return;
+    ctx.save(); ctx.globalAlpha = 0.28; ctx.fillStyle = st.tint;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 24, 0, 6.284); ctx.fill();
+    ctx.restore();
+    this._queueAura(s.x, s.y, 34, this._hexA(st.aura, 0.22));
+    ctx.save(); ctx.font = "15px 'Segoe UI Emoji','Noto Color Emoji',sans-serif"; ctx.textAlign = "center";
+    const bob = Math.sin(now * 0.004) * 2;
+    ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(st.glyph, s.x, s.y - 50 + bob);
+    ctx.fillStyle = st.aura; ctx.fillText(st.glyph, s.x, s.y - 50 + bob); ctx.restore(); }
+  /** Eco-Combo rank overlays (02 §4.1): S emerald feet-ring, SSS 3-ring
+   *  rotating rune aura. B/A render nothing here (badge only). */
+  _comboOverlays(ctx, e, s, now) {
+    const rank = String(e.combo_rank);
+    if (rank === "S" || rank === "Sss") { // emerald feet-ring
+      ctx.save(); ctx.strokeStyle = "rgba(80,250,123,0.75)"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(s.x, s.y + 16, 27, 11, 0, 0, 6.284); ctx.stroke(); ctx.restore(); }
+    if (rank === "Sss") { // 3 concentric rotating rune rings (03 §6.5)
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      const t = now * 0.001, pulse = 0.7 + 0.3 * Math.sin(t * 6.284 / 1.5);
+      const rings = [[22, 2, 0.5], [28, 1.5, -0.8], [34, 1, 1.2]];
+      for (let i = 0; i < rings.length; i++) { const [r, w, spin] = rings[i];
+        ctx.strokeStyle = `rgba(255,215,0,${(0.75 * pulse).toFixed(2)})`; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.arc(s.x, s.y, r, t * spin, t * spin + 5.24); ctx.stroke(); }
+      ctx.restore(); } }
+  /** Relic hot-potato tell: 3px accent ring arc (240°) rotating at the
+   *  holder's feet (03 §6.2 shared ground-drop state). */
+  _relicHolderRing(ctx, s, now) {
+    ctx.save(); ctx.strokeStyle = "rgba(255,215,0,0.8)"; ctx.lineWidth = 3;
+    const a0 = (now * 0.0016) % 6.284;
+    ctx.beginPath(); ctx.arc(s.x, s.y + 14, 20, a0, a0 + 4.19); ctx.stroke(); ctx.restore(); }
   _officer(ctx, e, s, state) {
     const owned = e.owner_id != null && e.owner_id === state?.self_state?.player_id;
     if (owned) this._droneCosmeticRing(ctx, s, state?.self_state?.equipped_cosmetics?.drone);
@@ -337,7 +566,7 @@ export class Renderer {
       ctx.fill(); ctx.stroke(); ctx.restore(); } }
   _lumberjack(ctx, e, s, now = performance.now()) {
     const [scale, tint, aura] = LJ[e.kind] || LJ.RegularLumberjack, size = 48 * scale;
-    if (aura) this._aura(ctx, s.x, s.y, size * 0.6, this._hexA(aura, 0.3));
+    if (aura) this._queueAura(s.x, s.y, size * 0.6, this._hexA(aura, 0.3));
     const img = this._img("lumberjack");
     if (img) { ctx.save(); ctx.globalAlpha = 0.85; ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
       ctx.globalAlpha = 0.3; ctx.fillStyle = tint; ctx.fillRect(s.x - size / 2, s.y - size / 2, size, size); ctx.restore(); }
@@ -405,6 +634,279 @@ export class Renderer {
     ctx.strokeStyle = "rgba(255,230,150,0.85)"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
     ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0.5, 1.1); ctx.stroke();
     ctx.restore(); }
+  // -- Living-world procedural renderers (03 §6.4–6.5 / 04 Part 2) --------
+
+  /** TELEGRAPH LAYER (top priority, Erratum #5): cone / ring / diamond /
+   *  charge decals fill over `fill` seconds then flash. */
+  _telegraphDecals(ctx, shake, now) {
+    for (const d of this.decals) {
+      const s = this.worldToScreen(d.x, d.y, shake);
+      if (s.x < -200 || s.x > this.w + 200 || s.y < -200 || s.y > this.h + 200) continue;
+      const age = (now - d.born) / 1000, prog = Math.max(0, Math.min(1, age / d.fill));
+      const flash = age > d.fill; // the swing landed: bright frame
+      const a = flash ? 0.85 : 0.25 + 0.45 * prog;
+      const r = d.radius;
+      ctx.save();
+      const red = d.kind === "diamond" ? "255,60,30" : "255,80,40";
+      ctx.strokeStyle = `rgba(${red},${a})`; ctx.fillStyle = `rgba(${red},${(a * 0.18).toFixed(2)})`; ctx.lineWidth = flash ? 4 : 2.5;
+      if (d.kind === "cone") { // 140° frontal cleave cone
+        const ang = 0; // boss facing comes via the decal center; default east
+        ctx.beginPath(); ctx.moveTo(s.x, s.y);
+        ctx.arc(s.x, s.y, r, ang - 1.22, ang + 1.22); ctx.closePath();
+      } else if (d.kind === "diamond") { // mortar impact diamond
+        ctx.beginPath(); ctx.moveTo(s.x, s.y - r * 0.6); ctx.lineTo(s.x + r * 0.6, s.y); ctx.lineTo(s.x, s.y + r * 0.6); ctx.lineTo(s.x - r * 0.6, s.y); ctx.closePath();
+      } else { // radial ring / surge charge ring
+        ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284);
+      }
+      ctx.fill(); ctx.stroke();
+      // fill sweep arc (the timing read)
+      if (!flash) { ctx.beginPath(); ctx.arc(s.x, s.y, r * 0.9, -1.5708, -1.5708 + prog * 6.284);
+        ctx.strokeStyle = `rgba(255,215,0,${(0.35 + 0.4 * prog).toFixed(2)})`; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.restore(); } }
+
+  /** Domino Timber telegraph shadows (tilting ellipse under the fall line). */
+  _dominoShadows(ctx, shake, now) {
+    for (const d of this.dominos) {
+      const age = (now - d.born) / 1000;
+      if (age > 1.2) continue; // fall phase takes over
+      const s = this.worldToScreen(d.x, d.y, shake);
+      const prog = age / 1.2;
+      ctx.save(); ctx.fillStyle = "rgba(0,0,0,0.18)";
+      ctx.beginPath(); ctx.ellipse(s.x + d.dirX * 32 * prog, s.y + 16, 20 + 44 * prog, 10, 0, 0, 6.284); ctx.fill();
+      ctx.restore(); } }
+
+  /** Domino Timber falling trunk + impact shockwave (top layer with decals). */
+  _dominoFalls(ctx, shake, now) {
+    for (const d of this.dominos) {
+      const age = (now - d.born) / 1000;
+      const s = this.worldToScreen(d.x, d.y, shake);
+      const ang = Math.atan2(d.dirY, d.dirX);
+      if (age <= 1.2) { // telegraph lean
+        const lean = 0.105 * (age / 1.2);
+        this._dominoTrunk(ctx, s, ang, lean, d.size);
+      } else { // fall: 0.3 s easeInQuad to 90°, then shockwave
+        const p = Math.min(1, (age - 1.2) / 0.3), rot = 0.105 + (Math.PI / 2 - 0.105) * p * p;
+        this._dominoTrunk(ctx, s, ang, rot, d.size);
+        if (p >= 1) { const q = Math.min(1, (age - 1.5) / 0.25);
+          ctx.save(); ctx.globalCompositeOperation = "lighter";
+          ctx.strokeStyle = `rgba(160,82,45,${(0.7 * (1 - q)).toFixed(2)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.ellipse(s.x + d.dirX * d.size * 0.5, s.y + 12, 8 + 88 * q, 6 + 20 * q, ang, 0, 6.284); ctx.stroke();
+          ctx.restore(); } } } }
+  _dominoTrunk(ctx, s, ang, lean, size) {
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(ang + lean);
+    ctx.fillStyle = "#7c521d"; ctx.strokeStyle = "#4a3728"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(-6, -size * 0.5, 12, size, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#2e8b57"; ctx.beginPath(); ctx.arc(0, -size * 0.45, 10, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+
+  /** Ley-Line energy arcs (02 §3.2): 3-segment jagged polylines with
+   *  hop-count alpha decay (0.5/0.75/1.0). */
+  _leyArcs(ctx, shake, now) {
+    for (const a of this.leyArcs) {
+      const sa = this.worldToScreen(a.ax, a.ay, shake), sb = this.worldToScreen(a.bx, a.by, shake);
+      if (Math.max(sa.x, sb.x) < -80 || Math.min(sa.x, sb.x) > this.w + 80) continue;
+      const alpha = Math.max(0.2, 0.6 - (now - a.born) / 1500) * (a.hops === 1 ? 0.5 : a.hops === 2 ? 0.75 : 1.0);
+      const t = now * 0.004;
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(255,215,0,${alpha.toFixed(2)})`; ctx.lineWidth = 2; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(sa.x, sa.y);
+      for (let i = 1; i <= 2; i++) { const q = i / 3;
+        const mx = sa.x + (sb.x - sa.x) * q + Math.sin(t * 9 + i * 2.1) * 6;
+        const my = sa.y + (sb.y - sa.y) * q + Math.cos(t * 9 + i * 1.7) * 6;
+        ctx.lineTo(mx, my); }
+      ctx.lineTo(sb.x, sb.y); ctx.stroke();
+      for (const p of [sa, sb]) { ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, 6.284); ctx.fill(); }
+      ctx.restore(); } }
+
+  /** Shimmering Stealth Vine Snares (Erratum #2): faint disturbed-earth
+   *  shimmer ring; the 0.35 s snap telegraph flashes bright before the root. */
+  _snareDecals(ctx, shake, now) {
+    for (const sn of this.snareFx) {
+      const s = this.worldToScreen(sn.x, sn.y, shake);
+      if (s.x < -60 || s.x > this.w + 60 || s.y < -60 || s.y > this.h + 60) continue;
+      const age = (now - sn.born) / 1000;
+      ctx.save();
+      if (sn.snap) { // snap telegraph: pulsing gold-green burst
+        const q = Math.min(1, age / 0.35);
+        ctx.strokeStyle = `rgba(255,215,0,${(0.9 * (1 - q)).toFixed(2)})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 10 + 26 * q, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = "rgba(46,204,113,0.9)"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 8, 0, 6.284); ctx.stroke();
+      } else { // shimmer: breathing faint earth ripple
+        const shimmer = 0.10 + 0.08 * Math.sin(now * 0.003 + sn.x);
+        ctx.strokeStyle = `rgba(46,204,113,${shimmer.toFixed(2)})`; ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.ellipse(s.x, s.y + 8, 22, 9, 0, 0, 6.284); ctx.stroke();
+        ctx.setLineDash([]); }
+      ctx.restore(); } }
+
+  /** Parry connect (02 §2.2): 1-frame white flash + 4-point spark star. */
+  _parryFx(ctx, shake, now) {
+    for (const p of this.parryFx) {
+      const s = this.worldToScreen(p.x, p.y, shake);
+      const age = now - p.born, q = Math.min(1, age / 120);
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      if (age < 17) { ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.beginPath(); ctx.arc(s.x, s.y, 24, 0, 6.284); ctx.fill(); }
+      const sc = 1 + 0.8 * q, R = 6 * sc, r = 1.5 * sc;
+      ctx.fillStyle = `rgba(255,255,255,${(0.95 * (1 - q)).toFixed(2)})`;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.284, rr = i % 2 ? r : R;
+        ctx[i ? "lineTo" : "moveTo"](s.x + Math.cos(a) * rr, s.y + Math.sin(a) * rr); }
+      ctx.closePath(); ctx.fill();
+      ctx.restore(); } }
+
+  /** Flow-State wind ribbon (02 §1.9): the local player's last 10 positions
+   *  as a waving polyline — dimmed while combat is hot (Erratum #5). */
+  _flowRibbon(ctx, shake, now) {
+    if (this.flowTrail.length < 3) return;
+    const mute = 1 - 0.5 * this._combatHot;
+    ctx.save(); ctx.lineCap = "round"; ctx.globalCompositeOperation = "lighter";
+    for (let i = 1; i < this.flowTrail.length; i++) {
+      const p = this.flowTrail[i - 1], q = this.flowTrail[i];
+      const sp = this.worldToScreen(p.x, p.y, shake), sq = this.worldToScreen(q.x, q.y, shake);
+      const k = i / this.flowTrail.length;
+      ctx.lineWidth = 6 * k; ctx.strokeStyle = `rgba(46,204,113,${(0.35 * k * mute).toFixed(2)})`;
+      const wob = 4 * Math.sin(now * 0.025 + i * 0.6);
+      ctx.beginPath(); ctx.moveTo(sp.x, sp.y + wob); ctx.lineTo(sq.x, sq.y + wob); ctx.stroke(); }
+    ctx.restore(); }
+
+  /** Procedural cryptid renderer (03 §6.4): cached silhouette state via
+   *  closed-form animation per kind. Undiscovered (phase 0 / first sighting)
+   *  renders as the dark silhouette; phases: 0 spawning, 1 active, 2 fading. */
+  _cryptid(ctx, e, s, kind, now) {
+    const st = CRYPTID_STYLE[kind] || CRYPTID_STYLE.ZharPtitsa;
+    const t = now * 0.001;
+    const phase = e.cryptid_phase ?? 1;
+    ctx.save();
+    if (phase === 0) ctx.globalAlpha = 0.4 + 0.3 * Math.abs(Math.sin(t * 3));
+    if (phase === 2) ctx.globalAlpha = 0.4;
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + st.h * 0.4, st.w * 0.35, 6, 0, 0, 6.284); ctx.fill();
+    const main = st.main, acc = st.accent;
+    switch (kind) {
+      case "ZharPtitsa": { // plump golden bird + flapping wings + ember aura
+        this._queueAura(s.x, s.y, st.w * 0.55, `rgba(255,215,0,${(0.18 + 0.14 * Math.abs(Math.sin(t * 2))).toFixed(2)})`);
+        ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(s.x, s.y, 26, 16, 0, 0, 6.284); ctx.fill();
+        ctx.fillStyle = acc; ctx.beginPath(); ctx.arc(s.x + 20, s.y - 10, 8, 0, 6.284); ctx.fill();
+        const flap = Math.sin(t * 12.6) * 0.44;
+        ctx.strokeStyle = "#fff2b3"; ctx.lineWidth = 3;
+        for (const dir of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s.x, s.y - 6);
+          ctx.quadraticCurveTo(s.x + dir * 18, s.y - 18 - flap * 20, s.x + dir * 30, s.y - 6 + flap * 12); ctx.stroke(); }
+        ctx.strokeStyle = acc; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(s.x - 26, s.y); ctx.quadraticCurveTo(s.x - 42, s.y - 8, s.x - 50, s.y + 2); ctx.stroke(); }
+        break;
+      case "BabaYagaHut": { // chicken-leg walking hut with IK-ish legs
+        const bob = Math.sin(t * 3.9) * 2;
+        ctx.fillStyle = main; ctx.strokeStyle = acc; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(s.x - 30, s.y - 70 + bob, 60, 46, 4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(s.x - 34, s.y - 70 + bob); ctx.lineTo(s.x + 34, s.y - 70 + bob); ctx.lineTo(s.x, s.y - 92 + bob); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#ffb7c5"; ctx.beginPath(); ctx.arc(s.x, s.y - 58 + bob, 6, Math.PI, 0); ctx.fill(); // lit window
+        ctx.strokeStyle = "#d4a373"; ctx.lineWidth = 5;
+        for (const side of [-1, 1]) { const ph = t * 3.9 + (side > 0 ? 0 : Math.PI);
+          const fx = s.x + side * 16 + Math.sin(ph) * 10, fy = s.y + Math.max(0, -8 * Math.abs(Math.sin(ph)));
+          ctx.beginPath(); ctx.moveTo(s.x + side * 16, s.y - 24 + bob); ctx.lineTo(fx, fy); ctx.stroke(); } }
+        break;
+      case "Rusalka": { // emerging-from-water torso + weeping hair
+        ctx.fillStyle = "rgba(127,212,217,0.8)"; ctx.beginPath(); ctx.ellipse(s.x, s.y - 8, 12, 20, 0, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = acc; ctx.lineWidth = 2;
+        for (let i = 0; i < 7; i++) { const hx = s.x - 11 + (i / 6) * 22, sway = Math.sin(t * 5.2 + i) * 3;
+          ctx.strokeStyle = i % 2 ? "#7fd4d9" : "#3a5f4a";
+          ctx.beginPath(); ctx.moveTo(hx, s.y - 26); ctx.quadraticCurveTo(hx + 4, s.y - 8, hx + sway, s.y + 6); ctx.stroke(); }
+        ctx.strokeStyle = "rgba(127,212,217,0.7)"; ctx.lineWidth = 2; // water line
+        ctx.beginPath(); ctx.moveTo(s.x - 20, s.y + 8);
+        ctx.quadraticCurveTo(s.x, s.y + 8 + Math.sin(t * 5.2) * 4, s.x + 20, s.y + 8); ctx.stroke(); }
+        break;
+      case "KoscheiDuck": { // golden duck with flee streaks
+        ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(s.x, s.y, 16, 10, 0, 0, 6.284); ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x + 14, s.y - 8, 6, 0, 6.284); ctx.fill();
+        ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(s.x + 20, s.y - 8); ctx.lineTo(s.x + 28, s.y - 6); ctx.lineTo(s.x + 20, s.y - 4); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "rgba(218,165,32,0.4)"; ctx.lineWidth = 2;
+        for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.moveTo(s.x - 18 - i * 8, s.y - 4 + i * 3); ctx.lineTo(s.x - 6 - i * 8, s.y - 4 + i * 3); ctx.stroke(); } }
+        break;
+      case "Domovoi": { // glowing eyes in a shadow (full body in the Almanac)
+        ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.beginPath(); ctx.ellipse(s.x, s.y, 12, 9, 0, 0, 6.284); ctx.fill();
+        const blink = (t % 5) > 4.85 ? 0.2 : 1;
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = "#ffb347"; ctx.globalAlpha = blink;
+        ctx.beginPath(); ctx.arc(s.x - 4, s.y - 2, 2, 0, 6.284); ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x + 4, s.y - 2, 2, 0, 6.284); ctx.fill(); }
+        break;
+      case "AlbinoStag": { // white stag with branching antlers
+        ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(s.x, s.y - 4, 24, 13, 0, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = acc; ctx.lineWidth = 2;
+        for (let i = 0; i < 4; i++) { const lx = s.x - 18 + i * 12, gait = Math.sin(t * 7.85 + i * 1.57) * 0.32;
+          ctx.beginPath(); ctx.moveTo(lx, s.y + 6); ctx.lineTo(lx + Math.sin(gait) * 8, s.y + 22); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(s.x + 20, s.y - 8); ctx.lineTo(s.x + 28, s.y - 24); ctx.stroke(); // neck
+        ctx.fillStyle = main; ctx.beginPath(); ctx.arc(s.x + 30, s.y - 26, 6, 0, 6.284); ctx.fill(); // head
+        ctx.strokeStyle = "#e8e8e8"; ctx.lineWidth = 1.5; // antlers
+        for (const dir of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s.x + 30 + dir * 3, s.y - 30);
+          ctx.quadraticCurveTo(s.x + 30 + dir * 10, s.y - 44, s.x + 30 + dir * 16, s.y - 46);
+          ctx.moveTo(s.x + 30 + dir * 6, s.y - 36); ctx.lineTo(s.x + 30 + dir * 14, s.y - 40); ctx.stroke(); }
+        ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(s.x + 36, s.y - 25, 2, 0, 6.284); ctx.fill(); }
+        break;
+      case "BeetleSwarm": { // deterministic boid swarm (12 beetles)
+        ctx.save();
+        for (let i = 0; i < 12; i++) {
+          const rr = 8 + (i * 37) % 21, om = 1.5 + (i % 5) * 0.4, ph = (i * 2.39996);
+          const bx = s.x + Math.cos(t * om + ph) * rr, by = s.y + Math.sin(t * om * 1.3 + ph) * rr * 0.6;
+          ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 42 + i);
+          ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(bx, by, 4, 3, 0, 0, 6.284); ctx.fill();
+          ctx.strokeStyle = acc; ctx.lineWidth = 0.5; ctx.stroke(); }
+        ctx.restore(); }
+        break;
+      case "MeteorCrater": { // crater + pulsing seed
+        ctx.fillStyle = "rgba(58,42,26,0.8)"; ctx.beginPath(); ctx.arc(s.x, s.y, 40, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#3a2a1a"; ctx.lineWidth = 3;
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.284;
+          ctx.beginPath(); ctx.moveTo(s.x + Math.cos(a) * 34, s.y + Math.sin(a) * 34);
+          ctx.lineTo(s.x + Math.cos(a) * 52, s.y + Math.sin(a) * 52); ctx.stroke(); }
+        const pulse = 0.6 + 0.4 * Math.sin(t * 7.85);
+        this._queueAura(s.x, s.y, 16 * pulse, `rgba(255,215,0,${(0.3 * pulse).toFixed(2)})`);
+        ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(s.x, s.y, 6 * pulse + 3, 0, 6.284); ctx.fill(); }
+        break;
+      case "GhostSapling": { // translucent white sapling
+        ctx.globalAlpha = 0.5; ctx.fillStyle = main;
+        ctx.fillRect(s.x - 2, s.y - 6, 4, 18);
+        ctx.beginPath(); ctx.arc(s.x, s.y - 10, 9, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = acc; ctx.lineWidth = 1;
+        ctx.strokeRect(Math.floor(s.x / 64) * 64 - this.camera.x + this.w / 2 + 0.5, Math.floor(s.y / 64) * 64 - this.camera.y + this.h / 2 + 0.5, 63, 63); }
+        break;
+      case "LeshyShadow": { // the player's own dark silhouette
+        ctx.fillStyle = "#0e2418"; ctx.beginPath(); ctx.arc(s.x, s.y, 22, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#4a7c2f"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = "rgba(14,36,24,0.75)"; ctx.fillRect(s.x - 20, s.y, 40, 16); }
+        break;
+      case "Sirin": { // woman's head + bird body
+        this._queueAura(s.x, s.y, 34, "rgba(123,47,191,0.16)");
+        ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(s.x, s.y, 16, 12, 0, 0, 6.284); ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x, s.y - 16, 7, 0, 6.284); ctx.fill(); // head
+        ctx.strokeStyle = acc; ctx.lineWidth = 3; const flap2 = Math.sin(t * 5) * 8;
+        for (const dir of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s.x, s.y - 6);
+          ctx.quadraticCurveTo(s.x + dir * 16, s.y - 14 - flap2, s.x + dir * 26, s.y - 2 + flap2); ctx.stroke(); }
+        ctx.strokeStyle = acc; ctx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(s.x - 12 + i * 12, s.y + 10);
+          ctx.quadraticCurveTo(s.x - 8 + i * 12, s.y + 24, s.x - 14 + i * 12, s.y + 30); ctx.stroke(); } }
+        break;
+      case "Vodyanoy": { // squat frog-faced spirit + whirlpool spiral
+        ctx.strokeStyle = "rgba(168,216,234,0.4)"; ctx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) { const a0 = t * 4.2 + i * 2.1;
+          ctx.beginPath(); ctx.arc(s.x, s.y + 10, 14 + i * 10, a0, a0 + 2.4); ctx.stroke(); }
+        ctx.fillStyle = main; ctx.beginPath(); ctx.ellipse(s.x, s.y - 6, 16, 13, 0, 0, 6.284); ctx.fill();
+        ctx.fillStyle = acc; ctx.beginPath(); ctx.ellipse(s.x, s.y, 10, 7, 0, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#4a7c2f"; ctx.lineWidth = 2;
+        for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(s.x + i * 6, s.y - 18); ctx.lineTo(s.x + i * 6, s.y - 26); ctx.stroke(); } }
+        break;
+      default:
+        ctx.fillStyle = main; ctx.beginPath(); ctx.arc(s.x, s.y, 14, 0, 6.284); ctx.fill();
+        break;
+    }
+    // ??? nameplate until first sighting within 900px
+    if (e.label) { ctx.globalAlpha = 1; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(e.label, s.x, s.y - st.h * 0.55);
+      ctx.fillStyle = "#eaffea"; ctx.fillText(e.label, s.x, s.y - st.h * 0.55); }
+    ctx.restore(); }
+
   _projectiles(ctx, projectiles, shake) { // distinct visual per ProjectileKind
     for (const p of projectiles) {
       const s = this.worldToScreen(p.x, p.y, shake), dir = Math.atan2(p.vy, p.vx), r = p.radius || 3;
@@ -533,7 +1035,7 @@ export class Renderer {
     ctx.beginPath(); ctx.moveTo(pts[2][0], pts[2][1]); ctx.lineTo(pts[3][0], pts[3][1]); ctx.lineTo(s.x, s.y + 2); ctx.closePath(); ctx.fillStyle = "#5c5c5c"; ctx.fill(); // shadow facet
     ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 1.5; trace(); ctx.stroke(); ctx.restore(); }
   _overgrowth(ctx, e, s) { // wild berry/biomass bush + 🌿 +12 harvest tag
-    this._aura(ctx, s.x, s.y, 26, "rgba(46,204,113,0.22)"); for (const [x, y, r, c] of [[s.x - 7, s.y + 3, 18, "#1b7a43"], [s.x + 8, s.y + 2, 17, "#27ae60"], [s.x, s.y - 5, 16, "#2ecc71"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.fill(); }
+    this._queueAura(s.x, s.y, 26, "rgba(46,204,113,0.22)"); for (const [x, y, r, c] of [[s.x - 7, s.y + 3, 18, "#1b7a43"], [s.x + 8, s.y + 2, 17, "#27ae60"], [s.x, s.y - 5, 16, "#2ecc71"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.fill(); }
     ctx.save(); ctx.shadowColor = "rgba(0,245,212,0.8)"; ctx.shadowBlur = 6; for (const [x, y, c] of [[s.x - 10, s.y - 4, "#00f5d4"], [s.x + 11, s.y - 2, "#ffd700"], [s.x - 2, s.y + 8, "#00f5d4"], [s.x + 4, s.y - 12, "#ffd700"]]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 6.284); ctx.fill(); } ctx.restore();
     const bob = Math.sin(performance.now() * 0.005) * 3; // bobbing golden "?" — Leshy's Lucky Stump badge
     ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText("🌿 +12", s.x - 8, s.y - 24); ctx.fillStyle = "#7dffa8"; ctx.fillText("🌿 +12", s.x - 8, s.y - 24);
@@ -550,6 +1052,19 @@ export class Renderer {
     if (shield != null && shield > 0) { ctx.fillStyle = "#40E0D0"; ctx.fillRect(x, y - 4, w, 2); } }
   _dot(ctx, s, color, dx) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x + dx, s.y + 34, 3, 0, 6.284); ctx.fill(); }
   _aura(ctx, x, y, r, rgba) { ctx.save(); ctx.fillStyle = rgba; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.fill(); ctx.restore(); }
+  /** Erratum #5: entity auras enqueue into the post-entity additive pass so
+   *  boss telegraphs always render ABOVE every `lighter` aura. */
+  _queueAura(x, y, r, rgba) { if (this._auraQueue) this._auraQueue.push({ x, y, r, rgba }); else this._aura(this.ctx, x, y, r, rgba); }
+  _auraPass(ctx, now) {
+    if (!this._auraQueue || !this._auraQueue.length) return;
+    // Dim ally glow while combat is hot near the player (Erratum #5).
+    const mute = 1 - 0.45 * this._combatHot;
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const a of this._auraQueue) {
+      ctx.globalAlpha = 0.85 * mute;
+      ctx.fillStyle = a.rgba;
+      ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, 6.284); ctx.fill(); }
+    ctx.restore(); }
   _hexA(hex, a) { const n = hex.replace("#", ""); return `rgba(${parseInt(n.slice(0, 2), 16)},${parseInt(n.slice(2, 4), 16)},${parseInt(n.slice(4, 6), 16)},${a})`; }
   _ownerRing(ctx, s) { ctx.save(); ctx.strokeStyle = "rgba(80,250,123,0.55)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(s.x, s.y + 20, 26, 10, 0, 0, 6.284); ctx.stroke(); ctx.restore(); }
   _crown(ctx, x, y) { // 👑 supporter badge

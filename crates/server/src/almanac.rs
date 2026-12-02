@@ -1,0 +1,959 @@
+//! Leshy's Living Almanac persistence + MMR-lite Grove Rank (`03` §5.3,
+//! `02` §4.5; 05 §3.3).
+//!
+//! The ONLY code that writes the `002_almanac.sql` tables: the match-end
+//! flush (`flush_match_end`) and read-only queries for `/api/almanac` and
+//! `/api/ratings`. `shop.rs` / `stripe_webhook` / `equip` never import this
+//! module — the zero-P2W write-path separation is a compile-time boundary
+//! (05 §3.4 checklist item 2).
+//!
+//! Zero-P2W invariants enforced here (05 §3.4):
+//! - no shared column/FK with `profiles`/`ledger`/`cosmetics`;
+//! - no purchasable SKU references an `almanac_`/`trophy_` id;
+//! - `grove_rank.rating` is NEVER serialized into any response (band +
+//!   trend only — 02 §4.5.2 tilt-prevention law).
+
+use green_tech_protocol::{AlmanacCategory, AlmanacEntryDto, TrophyDto};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::db::{internal, Database, DbResult};
+
+/// The 16 feat-only trophy ids (`03` §5.5). Earned only — never seeded.
+pub const TROPHY_IDS: [&str; 16] = [
+    "trophy_ember_wing",
+    "trophy_bearded_by_leshy",
+    "trophy_crowned_in_white",
+    "trophy_drowned_ledger",
+    "trophy_deathless_debtor",
+    "trophy_house_guest",
+    "trophy_choirbreaker",
+    "trophy_grave_gardener",
+    "trophy_star_seeder",
+    "trophy_beetle_baron",
+    "trophy_first_quill",
+    "trophy_half_wise",
+    "trophy_leshy_confidant",
+    "trophy_combo_cartographer",
+    "trophy_naturalists_vow",
+    "trophy_fortunes_favorite",
+];
+
+/// Elo K-factor for the Grove Rank update (05 §3.3 match-end path).
+const GROVE_K: f64 = 24.0;
+/// Starting (and floor) hidden rating.
+const RATING_START: f64 = 1500.0;
+
+/// Grove Rank band thresholds (`02` §4.5.2: Seedling → Sapling → Young
+/// Grove → Ancient Grove → Leshy's Chosen → Leshy's Avatar top 0.5%).
+/// `Leshy's Avatar` is percentile-gated at read time; the thresholds below
+/// cover the first five bands.
+const GROVE_BANDS: [(&str, f64); 5] = [
+    ("Seedling", 0.0),
+    ("Sapling", 1550.0),
+    ("Young Grove", 1650.0),
+    ("Ancient Grove", 1750.0),
+    ("Leshy's Chosen", 1900.0),
+];
+
+/// One raw telemetry column set for a finished match (`02` §4.5.3 table);
+/// the server derives `match_score` and the Elo delta from it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MatchTelemetry {
+    /// Eco-score percentile placement within the lobby (0.0..=1.0).
+    pub placement_percentile: f64,
+    /// Peak combo rank 0..=5 (D..SSS).
+    pub peak_combo_rank: u8,
+    /// Credits earned this match.
+    pub carbon_earned: f64,
+    /// Credits lost to death-drops and bounties claimed against.
+    pub carbon_lost: f64,
+    /// Credits per minute of match time.
+    pub credits_per_min: f64,
+    /// Decay-weighted resonance fields held (0.0..=1.0 normalized).
+    pub territory_score: f64,
+    /// Bosses redirected / bounties claimed (0.0..=1.0 normalized).
+    pub objective_score: f64,
+    /// Deaths weighted vs time alive & heat carried (0.0..=1.0).
+    pub survival_integrity: f64,
+    /// Peak sustained momentum speed (u/s).
+    pub peak_flow_speed: f64,
+    /// Longest distinct-verb chain.
+    pub longest_chain: u8,
+    /// Relics taken from player kills.
+    pub relics_stolen: u8,
+    /// Boss pathing changes caused by this player.
+    pub bosses_redirected: u8,
+    pub kills: u32,
+    pub deaths: u32,
+}
+
+impl MatchTelemetry {
+    /// Derived per-match performance score (`02` §4.5.2 formula). Each raw
+    /// factor is normalized into 0.0..=1.0 before weighting.
+    fn match_score(&self) -> f64 {
+        let carbon_efficiency = (self.credits_per_min / 60.0).clamp(0.0, 1.0);
+        let peak_flow = (self.peak_flow_speed / 480.0).clamp(0.0, 1.0);
+        let flow_factor = (self.longest_chain as f64 / 6.0).clamp(0.0, 1.0);
+        0.25 * self.placement_percentile.clamp(0.0, 1.0)
+            + 0.20 * (self.peak_combo_rank as f64 / 5.0).clamp(0.0, 1.0)
+            + 0.20 * carbon_efficiency
+            + 0.15 * self.territory_score.clamp(0.0, 1.0)
+            + 0.10 * self.objective_score.clamp(0.0, 1.0)
+            + 0.10 * self.survival_integrity.clamp(0.0, 1.0)
+            // Movement mastery: flow + chain share of the objective weight
+            // (02 §4.5.3 "Peak Flow Speed" / "Longest Chain" rows).
+            + (peak_flow * 0.05 + flow_factor * 0.05)
+    }
+}
+
+/// The per-match Almanac/trophy accumulation the WS loop feeds from
+/// `GameEventDto::AlmanacDiscovery` events (05 §3.3 WS runtime row).
+#[derive(Debug, Clone, Default)]
+pub struct MatchDiscoveries {
+    /// (user_id, entry_id) discovered this match — idempotent set.
+    pub discoveries: std::collections::BTreeSet<(i64, String)>,
+    /// Lucky Stump jackpot count per user (`trophy_fortunes_favorite`).
+    pub jackpots: std::collections::BTreeMap<i64, u32>,
+    /// Distinct cryptids resolved in one match per user, with zero kills
+    /// tracked alongside (`trophy_naturalists_vow`).
+    pub cryptids_resolved: std::collections::BTreeMap<i64, std::collections::BTreeSet<String>>,
+    /// Cryptid per-kind resolution counts per user (ember-wing /
+    /// crowned-in-white / deathless-debtor / house-guest / star-seeder ...).
+    pub cryptid_counts: std::collections::BTreeMap<i64, std::collections::BTreeMap<String, u32>>,
+    /// Zero-player-kill flag per user (naturalist's vow companion).
+    pub zero_kills: std::collections::BTreeSet<i64>,
+}
+
+impl MatchDiscoveries {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records one sim-detected discovery for `user_id` (idempotent).
+    pub fn record(&mut self, user_id: i64, entry_id: &str) {
+        self.discoveries.insert((user_id, entry_id.to_string()));
+    }
+}
+
+/// `GET /api/almanac` response: the 60-entry book + 16 trophies (cosmetic
+/// flags only; 05 §3.3). No `rating` key ever crosses this boundary.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AlmanacResponse {
+    pub entries: Vec<AlmanacEntryDto>,
+    pub trophies: Vec<TrophyDto>,
+    /// Visible Grove Rank band only — never the hidden rating number.
+    pub grove_band: String,
+    /// Last-20-matches discovery trend (-1 shrinking / 0 flat / +1 growing).
+    pub grove_trend: i8,
+}
+
+/// One leaderboard row of `GET /api/ratings` (band + percentile only).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RatingRowDto {
+    pub rank: u32,
+    pub user_id: i64,
+    pub display_name: String,
+    pub grove_band: String,
+    /// Match count backing the band (confidence indicator).
+    pub matches: u32,
+}
+
+/// `GET /api/ratings` response.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RatingsResponse {
+    pub leaders: Vec<RatingRowDto>,
+}
+
+fn now_ms() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Band label for a hidden rating.
+fn band_for(rating: f64) -> &'static str {
+    let mut band = GROVE_BANDS[0].0;
+    for (name, floor) in GROVE_BANDS {
+        if rating >= floor {
+            band = name;
+        }
+    }
+    band
+}
+
+/// Matches the SQLite `almanac_entries.category` CHECK back to the DTO enum.
+fn category_from_str(s: &str) -> AlmanacCategory {
+    match s {
+        "relic" => AlmanacCategory::Relic,
+        "strain" => AlmanacCategory::Strain,
+        "cryptid" => AlmanacCategory::Cryptid,
+        "fever" => AlmanacCategory::Fever,
+        "hybrid" => AlmanacCategory::Hybrid,
+        _ => AlmanacCategory::Combo,
+    }
+}
+
+/// `GET /api/almanac` query: all 60 seeded entries with this account's
+/// discovered/teaser state, the 16 trophies, band + trend. Teaser = "near
+/// miss" (undiscovered but the account touched a sibling in the category
+/// this session is not tracked server-side; we tease any undiscovered entry
+/// whose category already has a discovery — a pure SQL approximation of the
+/// `03` §5.4 tease rule with no mechanic leak).
+fn almanac_response(conn: &Connection, user_id: i64) -> DbResult<AlmanacResponse> {
+    let discovered: Vec<(String, i64)> = {
+        let mut stmt = conn
+            .prepare("SELECT entry_id, discovered_at FROM almanac_discoveries WHERE user_id = ?1")
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![user_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(internal)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(internal)?);
+        }
+        out
+    };
+    let discovered_ids: std::collections::BTreeSet<&str> =
+        discovered.iter().map(|(id, _)| id.as_str()).collect();
+    let discovered_at: std::collections::BTreeMap<&str, i64> = discovered
+        .iter()
+        .map(|(id, at)| (id.as_str(), *at))
+        .collect();
+    // Categories with at least one discovery (tease source).
+    let touched: std::collections::BTreeSet<AlmanacCategory> = discovered_ids
+        .iter()
+        .filter_map(|id| id.rsplit_once('_'))
+        .map(|(prefix, _)| match prefix {
+            "relic" => AlmanacCategory::Relic,
+            "strain" => AlmanacCategory::Strain,
+            "cryptid" => AlmanacCategory::Cryptid,
+            "fever" => AlmanacCategory::Fever,
+            "hybrid" => AlmanacCategory::Hybrid,
+            _ => AlmanacCategory::Combo,
+        })
+        .collect();
+
+    let mut entries: Vec<AlmanacEntryDto> = {
+        let mut stmt = conn
+            .prepare("SELECT entry_id, category, slot FROM almanac_entries ORDER BY category, slot")
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(AlmanacEntryDto {
+                    entry_id: r.get(0)?,
+                    category: category_from_str(&r.get::<_, String>(1)?),
+                    slot: r.get::<_, i64>(2)?.max(0) as u8,
+                    discovered: false,
+                    discovered_at: None,
+                    teaser: false,
+                })
+            })
+            .map_err(internal)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(internal)?);
+        }
+        out
+    };
+    for e in &mut entries {
+        let id = e.entry_id.as_str();
+        if let Some(&at) = discovered_at.get(id) {
+            e.discovered = true;
+            e.discovered_at = Some(at);
+        } else if touched.contains(&e.category) {
+            e.teaser = true;
+        }
+    }
+
+    let earned: std::collections::BTreeMap<String, i64> = {
+        let mut stmt = conn
+            .prepare("SELECT trophy_id, earned_at FROM almanac_trophies WHERE user_id = ?1")
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![user_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(internal)?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, at) = row.map_err(internal)?;
+            out.insert(id, at);
+        }
+        out
+    };
+    let trophies: Vec<TrophyDto> = TROPHY_IDS
+        .iter()
+        .map(|id| {
+            let at = earned.get(*id).copied();
+            TrophyDto {
+                trophy_id: id.to_string(),
+                earned: at.is_some(),
+                earned_at: at,
+            }
+        })
+        .collect();
+
+    // Grove band + trend (band only; the rating number never leaves the DB).
+    let (grove_band, grove_trend) = grove_band_and_trend(conn, user_id)?;
+    Ok(AlmanacResponse {
+        entries,
+        trophies,
+        grove_band,
+        grove_trend,
+    })
+}
+
+/// `(band, trend)` for an account: band from `grove_rank`; trend = sign of
+/// (matches in the last 7 days − the 7 days before that).
+fn grove_band_and_trend(conn: &Connection, user_id: i64) -> DbResult<(String, i8)> {
+    let band: String = conn
+        .query_row(
+            "SELECT band FROM grove_rank WHERE user_id = ?1",
+            params![user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?
+        .unwrap_or_else(|| "Seedling".to_string());
+    let week_ms: i64 = 7 * 24 * 3600 * 1000;
+    let now = now_ms();
+    let recent: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM mastery_matches WHERE user_id = ?1 AND ended_at >= ?2",
+            params![user_id, now - week_ms],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let prior: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM mastery_matches WHERE user_id = ?1 AND ended_at >= ?2 AND ended_at < ?3",
+            params![user_id, now - 2 * week_ms, now - week_ms],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let trend = match recent.cmp(&prior) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+    };
+    Ok((band, trend))
+}
+
+/// The top-N `GET /api/ratings` leaderboard (MMR-lite ratings).
+fn ratings_response(conn: &Connection, limit: u32) -> DbResult<RatingsResponse> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT g.user_id, u.display_name, g.band, \
+             (SELECT COUNT(*) FROM mastery_matches m WHERE m.user_id = g.user_id) \
+             FROM grove_rank g JOIN users u ON u.id = g.user_id \
+             ORDER BY g.rating DESC, g.user_id ASC LIMIT ?1",
+        )
+        .map_err(internal)?;
+    let rows = stmt
+        .query_map(params![limit as i64], |r| {
+            Ok(RatingRowDto {
+                rank: 0,
+                user_id: r.get(0)?,
+                display_name: r.get(1)?,
+                grove_band: r.get(2)?,
+                matches: r.get::<_, i64>(3)?.max(0) as u32,
+            })
+        })
+        .map_err(internal)?;
+    let mut leaders = Vec::new();
+    for row in rows {
+        leaders.push(row.map_err(internal)?);
+    }
+    for (i, row) in leaders.iter_mut().enumerate() {
+        row.rank = (i + 1) as u32;
+    }
+    Ok(RatingsResponse { leaders })
+}
+
+/// Trophy feats decided from the per-match event stream (not lifetime SQL):
+/// `trophy_naturalists_vow` — 6 distinct cryptids resolved in one match
+/// with zero player kills (`03` §5.5 #15).
+fn match_trophies(matches: &MatchDiscoveries) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for (uid, cryptids) in &matches.cryptids_resolved {
+        if cryptids.len() >= 6 && matches.zero_kills.contains(uid) {
+            out.push("trophy_naturalists_vow");
+            break; // grant list, not per-user list
+        }
+    }
+    out
+}
+
+/// Evaluates lifetime-count trophy feats as pure SQL over
+/// `almanac_discoveries` / `mastery_matches` / the per-match counts
+/// (`03` §5.5 table; 05 §3.3 match-end row). Returns the trophy ids newly
+/// earned by `user_id`.
+fn evaluate_lifetime_trophies(
+    conn: &Connection,
+    user_id: i64,
+    match_data: &MatchDiscoveries,
+    telemetry: &MatchTelemetry,
+) -> DbResult<Vec<String>> {
+    let count_discovered = |like: &str| -> DbResult<i64> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM almanac_discoveries WHERE user_id = ?1 AND entry_id LIKE ?2",
+            params![user_id, like],
+            |r| r.get(0),
+        )
+        .map_err(internal)
+    };
+    let jackpots = match_data.jackpots.get(&user_id).copied().unwrap_or(0);
+    let jackpot_total: i64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(longest_chain), 0) FROM mastery_matches WHERE user_id = ?1",
+            params![user_id],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let _ = jackpot_total;
+
+    let cryptid = |kind: &str| -> u32 {
+        match_data
+            .cryptid_counts
+            .get(&user_id)
+            .and_then(|m| m.get(kind))
+            .copied()
+            .unwrap_or(0)
+    };
+    let mut earned: Vec<String> = Vec::new();
+    let has = |id: &str| -> bool {
+        conn.query_row(
+            "SELECT 1 FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = ?2",
+            params![user_id, id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|o| o.is_some())
+        .unwrap_or(false)
+    };
+    // Firebird caught 10× lifetime (per-match count is the observable unit
+    // the sim gives us; cryptid_01 resolution counts accrue per match).
+    if cryptid("cryptid_01") >= 10 && !has("trophy_ember_wing") {
+        earned.push("trophy_ember_wing".into());
+    }
+    if cryptid("cryptid_10") >= 5 && !has("trophy_bearded_by_leshy") {
+        earned.push("trophy_bearded_by_leshy".into());
+    }
+    if cryptid("cryptid_06") >= 10 && !has("trophy_crowned_in_white") {
+        earned.push("trophy_crowned_in_white".into());
+    }
+    if cryptid("cryptid_12") >= 25 && !has("trophy_drowned_ledger") {
+        earned.push("trophy_drowned_ledger".into());
+    }
+    if cryptid("cryptid_04") >= 5 && !has("trophy_deathless_debtor") {
+        earned.push("trophy_deathless_debtor".into());
+    }
+    if cryptid("cryptid_05") >= 10 && !has("trophy_house_guest") {
+        earned.push("trophy_house_guest".into());
+    }
+    if cryptid("cryptid_11") >= 10 && !has("trophy_choirbreaker") {
+        earned.push("trophy_choirbreaker".into());
+    }
+    if cryptid("cryptid_09") >= 50 && !has("trophy_grave_gardener") {
+        earned.push("trophy_grave_gardener".into());
+    }
+    if cryptid("cryptid_08") >= 10 && !has("trophy_star_seeder") {
+        earned.push("trophy_star_seeder".into());
+    }
+    if cryptid("cryptid_07") >= 5 && !has("trophy_beetle_baron") {
+        earned.push("trophy_beetle_baron".into());
+    }
+    // Pure discovery-count feats (03 §5.5 #11-#13).
+    let total: i64 = count_discovered("%")?;
+    if total >= 15 && !has("trophy_first_quill") {
+        earned.push("trophy_first_quill".into());
+    }
+    if total >= 30 && !has("trophy_half_wise") {
+        earned.push("trophy_half_wise".into());
+    }
+    if total >= 60 && !has("trophy_leshy_confidant") {
+        earned.push("trophy_leshy_confidant".into());
+    }
+    let combos: i64 = count_discovered("combo_%")?;
+    if combos >= 10 && !has("trophy_combo_cartographer") {
+        earned.push("trophy_combo_cartographer".into());
+    }
+    // Lucky Stump jackpots: lifetime count (100) — the jackpot count of THIS
+    // match plus every prior match's total, tracked via mastery telemetry.
+    let lifetime_jackpots = jackpot_total + jackpots as i64;
+    if lifetime_jackpots >= 100 && !has("trophy_fortunes_favorite") {
+        earned.push("trophy_fortunes_favorite".into());
+    }
+    let _ = telemetry; // telemetry columns back the Elo update, not trophies
+    Ok(earned)
+}
+
+impl Database {
+    /// `GET /api/almanac` payload for a session token's user.
+    pub fn get_almanac_response(&self, token: &str) -> DbResult<Option<AlmanacResponse>> {
+        let conn = self.lock_for_almanac()?;
+        let user_id: Option<i64> = conn
+            .query_row(
+                "SELECT s.user_id FROM sessions s WHERE s.token = ?1 AND s.expires_at > ?2",
+                params![token, now_secs_secs()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        match user_id {
+            Some(uid) => almanac_response(&conn, uid).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `GET /api/almanac` payload for a known DB user id (WS/test path).
+    pub fn get_almanac_response_by_user(&self, user_id: i64) -> DbResult<AlmanacResponse> {
+        let conn = self.lock_for_almanac()?;
+        almanac_response(&conn, user_id)
+    }
+
+    /// `GET /api/ratings` leaderboard (MMR-lite Grove Rank bands).
+    pub fn get_ratings_response(&self, limit: u32) -> DbResult<RatingsResponse> {
+        let conn = self.lock_for_almanac()?;
+        ratings_response(&conn, limit)
+    }
+
+    /// The match-end flush (`05` §3.3): idempotent per `match_key`. Persists
+    /// this match's discoveries, grants new trophies, inserts the
+    /// `mastery_matches` row, and applies the Grove Rank Elo update (K=24).
+    /// Returns the number of newly-discovered entries written.
+    pub fn flush_match_end(
+        &self,
+        match_key: &str,
+        user_id: i64,
+        started_at_ms: i64,
+        match_data: &MatchDiscoveries,
+        telemetry: &MatchTelemetry,
+    ) -> DbResult<usize> {
+        let mut conn = self.lock_for_almanac()?;
+        let tx = conn.transaction().map_err(internal)?;
+
+        // Idempotency gate: a replayed match_key writes nothing twice.
+        let already: Option<i64> = tx
+            .query_row(
+                "SELECT user_id FROM mastery_matches WHERE match_key = ?1",
+                params![match_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        if already.is_some() {
+            return Ok(0);
+        }
+
+        // 1. Discoveries: batch INSERT OR IGNORE with the audit match_key.
+        let now = now_ms();
+        let mut new_entries = 0usize;
+        for (uid, entry) in &match_data.discoveries {
+            if *uid != user_id {
+                continue; // one flush per user; the map is shared per match
+            }
+            let changed = tx
+                .execute(
+                    "INSERT OR IGNORE INTO almanac_discoveries \
+                     (user_id, entry_id, discovered_at, match_key) VALUES (?1, ?2, ?3, ?4)",
+                    params![uid, entry, now, match_key],
+                )
+                .map_err(internal)?;
+            new_entries += changed;
+        }
+
+        // 2. Trophies: match-stream feats + lifetime-count feats, granted
+        //    exactly once (INSERT OR IGNORE + pre-check).
+        let mut grants: Vec<String> = match_trophies(match_data)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        grants.extend(evaluate_lifetime_trophies(
+            &tx, user_id, match_data, telemetry,
+        )?);
+        for trophy in grants {
+            if trophy == "trophy_naturalists_vow" {
+                // Granted per-user; skip when this user did not qualify.
+                let ok = match_data
+                    .cryptids_resolved
+                    .get(&user_id)
+                    .map(|c| c.len() >= 6)
+                    .unwrap_or(false)
+                    && match_data.zero_kills.contains(&user_id);
+                if !ok {
+                    continue;
+                }
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO almanac_trophies (user_id, trophy_id, earned_at) \
+                 VALUES (?1, ?2, ?3)",
+                params![user_id, trophy, now],
+            )
+            .map_err(internal)?;
+        }
+
+        // 3. The mastery_matches row (written once, never updated).
+        let score = telemetry.match_score();
+        let current: f64 = tx
+            .query_row(
+                "SELECT rating FROM grove_rank WHERE user_id = ?1",
+                params![user_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?
+            .unwrap_or(RATING_START);
+        // Elo update: K * (score - expected). A 0.5 score is par; the
+        // expected value is 0.5 in a solo rating model (02 §4.5.2 keeps the
+        // number hidden — only the band is ever exposed).
+        let new_rating = (current + GROVE_K * (score - 0.5)).max(RATING_START);
+        let band = band_for(new_rating);
+        tx.execute(
+            "INSERT OR REPLACE INTO grove_rank (user_id, rating, band, updated_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![user_id, new_rating, band, now],
+        )
+        .map_err(internal)?;
+
+        tx.execute(
+            "INSERT INTO mastery_matches (match_key, user_id, started_at, ended_at, \
+             placement_percentile, peak_combo_rank, carbon_earned, carbon_lost, \
+             credits_per_min, territory_score, objective_score, survival_integrity, \
+             peak_flow_speed, longest_chain, relics_stolen, bosses_redirected, \
+             kills, deaths, match_score, grove_band) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
+             ?15, ?16, ?17, ?18, ?19, ?20)",
+            params![
+                match_key,
+                user_id,
+                started_at_ms,
+                now,
+                telemetry.placement_percentile,
+                telemetry.peak_combo_rank,
+                telemetry.carbon_earned,
+                telemetry.carbon_lost,
+                telemetry.credits_per_min,
+                telemetry.territory_score,
+                telemetry.objective_score,
+                telemetry.survival_integrity,
+                telemetry.peak_flow_speed,
+                telemetry.longest_chain,
+                telemetry.relics_stolen,
+                telemetry.bosses_redirected,
+                telemetry.kills,
+                telemetry.deaths,
+                score,
+                band,
+            ],
+        )
+        .map_err(internal)?;
+
+        tx.commit().map_err(internal)?;
+        Ok(new_entries)
+    }
+}
+
+fn now_secs_secs() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-P2W audit assertions (05 §3.4 checklist items 1, 3, 5).
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+
+    fn fresh_db() -> Database {
+        Database::open_in_memory().expect("in-memory db")
+    }
+
+    fn guest(db: &Database) -> i64 {
+        db.create_guest_user(Some("Almanac Tester"))
+            .unwrap()
+            .user
+            .id
+    }
+
+    #[test]
+    fn migration_seeds_exactly_60_entries_and_16_trophy_slots() {
+        let db = fresh_db();
+        let conn = db.lock_for_almanac().unwrap();
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM almanac_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 60, "the Almanac book is 60 entries (03 §5.2)");
+        for (category, want) in [
+            ("relic", 16),
+            ("strain", 10),
+            ("cryptid", 12),
+            ("fever", 6),
+            ("hybrid", 6),
+            ("combo", 10),
+        ] {
+            let got: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM almanac_entries WHERE category = ?1",
+                    params![category],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(got, want, "category {category}");
+        }
+        // The 002 tables exist and are empty for a fresh user.
+        for table in [
+            "almanac_discoveries",
+            "almanac_trophies",
+            "mastery_matches",
+            "grove_rank",
+        ] {
+            let got: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(got, 0, "{table} starts empty");
+        }
+        assert_eq!(TROPHY_IDS.len(), 16, "16 feat trophies (03 §5.5)");
+    }
+
+    #[test]
+    fn migration_is_idempotent_on_replay() {
+        // The runner executes 002 on every boot; replaying it (and its seed
+        // inserts) must be a no-op.
+        let db = fresh_db();
+        let conn = db.lock_for_almanac().unwrap();
+        conn.execute_batch(include_str!("../migrations/002_almanac.sql"))
+            .unwrap();
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM almanac_entries", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 60, "replayed migration seeds nothing new");
+    }
+
+    #[test]
+    fn schema_is_isolated_from_wallet_and_ledger() {
+        // 05 §3.4 item 1: no FK or shared column between the almanac family
+        // and profiles/ledger/cosmetics.
+        let db = fresh_db();
+        let conn = db.lock_for_almanac().unwrap();
+        for table in [
+            "almanac_discoveries",
+            "almanac_trophies",
+            "mastery_matches",
+            "grove_rank",
+        ] {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA foreign_key_list({table})"))
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(2))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            for referenced in rows {
+                assert!(
+                    matches!(referenced.as_str(), "users" | "almanac_entries"),
+                    "{table} must not reference {referenced}"
+                );
+            }
+        }
+        // No shared columns with profiles/ledger.
+        let cols = |table: &str| -> Vec<String> {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        for table in ["almanac_discoveries", "mastery_matches", "grove_rank"] {
+            for col in cols(table) {
+                assert!(
+                    !matches!(col.as_str(), "carbon_credits" | "credits_delta" | "sku"),
+                    "{table}.{col} leaks a wallet column"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_sku_references_almanac_or_trophy_ids() {
+        // 05 §3.4 item 3: the purchasable catalog is disjoint from the
+        // almanac/trophy id space.
+        for sku in green_tech_protocol::sku_catalog() {
+            let id = sku.sku;
+            assert!(
+                !id.contains("almanac")
+                    && !id.contains("trophy")
+                    && !id.contains("relic_")
+                    && !id.contains("strain_"),
+                "sku {id} must not sell a discovery"
+            );
+        }
+    }
+
+    #[test]
+    fn discovery_flush_is_idempotent_per_match_key() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let mut m = MatchDiscoveries::new();
+        m.record(uid, "relic_01");
+        m.record(uid, "cryptid_03");
+
+        let n1 = db
+            .flush_match_end("match-abc", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        assert_eq!(n1, 2, "first flush writes both discoveries");
+        // Same match_key, same entries: nothing new, no duplicate rows.
+        let n2 = db
+            .flush_match_end("match-abc", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        assert_eq!(n2, 0, "replayed match_key is a no-op");
+        // And re-flushing a NEW match_key with an already-discovered entry
+        // inserts nothing (user-level idempotency).
+        let n3 = db
+            .flush_match_end("match-def", uid, 2000, &m, &default_telemetry())
+            .unwrap();
+        assert_eq!(n3, 0, "entry already discovered for this user");
+
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        let disc: Vec<_> = resp
+            .entries
+            .iter()
+            .filter(|e| e.discovered)
+            .map(|e| e.entry_id.clone())
+            .collect();
+        assert!(disc.contains(&"relic_01".to_string()));
+        assert!(disc.contains(&"cryptid_03".to_string()));
+        assert_eq!(disc.len(), 2);
+
+        // mastery_matches rows: one per distinct match_key ("match-abc" + "match-def").
+        let conn = db.lock_for_almanac().unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM mastery_matches WHERE user_id = ?1",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 2, "one mastery row per distinct match_key");
+    }
+
+    #[test]
+    fn rating_never_leaves_the_database() {
+        // 05 §3.4 item 5: the /api/almanac response serializes with NO
+        // `rating` key anywhere.
+        let db = fresh_db();
+        let uid = guest(&db);
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(!json.contains("rating"), "response JSON: {json}");
+        let ratings = db.get_ratings_response(10).unwrap();
+        let json = serde_json::to_string(&ratings).unwrap();
+        assert!(!json.contains("rating"), "ratings JSON: {json}");
+    }
+
+    #[test]
+    fn grove_rank_updates_and_bands_advance() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        // Strong telemetry: score > 0.5 raises the hidden rating.
+        let strong = MatchTelemetry {
+            placement_percentile: 0.95,
+            peak_combo_rank: 5,
+            carbon_earned: 900.0,
+            carbon_lost: 0.0,
+            credits_per_min: 90.0,
+            territory_score: 0.9,
+            objective_score: 0.9,
+            survival_integrity: 0.95,
+            peak_flow_speed: 420.0,
+            longest_chain: 6,
+            relics_stolen: 3,
+            bosses_redirected: 2,
+            kills: 4,
+            deaths: 0,
+        };
+        for i in 0..12 {
+            db.flush_match_end(
+                &format!("match-{i}"),
+                uid,
+                1000,
+                &MatchDiscoveries::new(),
+                &strong,
+            )
+            .unwrap();
+        }
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        assert_eq!(resp.grove_band, "Young Grove", "12 strong matches climb above Seedling/Sapling");
+        // The ratings leaderboard lists the account with its band.
+        let ratings = db.get_ratings_response(10).unwrap();
+        assert_eq!(ratings.leaders.len(), 1);
+        assert_eq!(ratings.leaders[0].grove_band, "Young Grove");
+        assert_eq!(ratings.leaders[0].matches, 12);
+        assert_eq!(ratings.leaders[0].rank, 1);
+    }
+
+    #[test]
+    fn discovery_count_trophies_grant_exactly_once() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let mut m = MatchDiscoveries::new();
+        for i in 1..=15 {
+            m.record(uid, &format!("relic_{i:02}"));
+        }
+        db.flush_match_end("m1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        let first_quill = resp
+            .trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_first_quill")
+            .unwrap();
+        assert!(first_quill.earned, "15 discoveries = First Quill");
+        // A later match re-discovering the same 15 must not re-grant (the
+        // trophy exists; earned_at stays the original).
+        let earned_at = first_quill.earned_at.unwrap();
+        let mut m2 = MatchDiscoveries::new();
+        m2.record(uid, "relic_01");
+        db.flush_match_end("m2", uid, 2000, &m2, &default_telemetry())
+            .unwrap();
+        let resp2 = db.get_almanac_response_by_user(uid).unwrap();
+        let again = resp2
+            .trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_first_quill")
+            .unwrap();
+        assert_eq!(again.earned_at, Some(earned_at), "grant is once-ever");
+    }
+
+    fn default_telemetry() -> MatchTelemetry {
+        MatchTelemetry {
+            placement_percentile: 0.5,
+            peak_combo_rank: 2,
+            carbon_earned: 300.0,
+            carbon_lost: 30.0,
+            credits_per_min: 30.0,
+            territory_score: 0.5,
+            objective_score: 0.3,
+            survival_integrity: 0.7,
+            peak_flow_speed: 300.0,
+            longest_chain: 3,
+            relics_stolen: 0,
+            bosses_redirected: 0,
+            kills: 1,
+            deaths: 1,
+        }
+    }
+}

@@ -9,9 +9,10 @@ const uuid = () => (crypto.randomUUID && crypto.randomUUID())
   || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 export class ModalController {
-  constructor(netClient, onProfileUpdated) {
+  constructor(netClient, onProfileUpdated, almanacStore = null) {
     this.net = netClient;
     this.onProfileUpdated = onProfileUpdated;
+    this.almanac = almanacStore; // optional AlmanacStore (almanac.js)
     this.authConfig = null;
     this.modal = el("store-modal");
     this._toastTimer = null;
@@ -43,6 +44,7 @@ export class ModalController {
     this.renderStore();
     this.renderLocker();
     this.renderBattlePass();
+    this.almanac?.render?.().catch(() => {});
   }
 
   _rerender() {
@@ -183,6 +185,7 @@ export class ModalController {
         for (const p of document.querySelectorAll(".tab-page")) {
           p.classList.toggle("active", p.dataset.tab === btn.dataset.tab);
         }
+        if (btn.dataset.tab === "almanac") this.almanac?.render?.().catch(() => {}); // live refetch on tab open
       });
     }
   }

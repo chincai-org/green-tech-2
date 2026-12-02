@@ -10,6 +10,8 @@ import { HudController } from "./hud.js?v=5";
 import { Minimap } from "./minimap.js?v=5";
 import { ModalController } from "./modals.js?v=5";
 import { IntroOverlay } from "./intro.js?v=5";
+import { ComboBadge, RelicSlot, DiscoveryToast, HybridOfferBanner, comboRankInfo } from "./combo.js?v=5";
+import { AlmanacStore } from "./almanac.js?v=5";
 import { T } from "./telemetry.js?v=5";
 
 const TICK_SEND_HZ = 30;
@@ -29,6 +31,26 @@ const DASH_SPEED_MULTIPLIER = 3.0; // DASH_SPEED_MULTIPLIER * WALK_SPEED dash im
 const SLOWED_SPEED_FACTOR = 0.6;   // client-side slow prediction when selfState.slowed
 const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const CHOP_FIRE_INTERVAL_MS = 260; // hold-to-chop auto-fire cadence
+// RelicId wire name -> roster index (relic_01..relic_16 display order).
+const RELIC_INDEX = { HollowNeedle: 0, FirebirdFeather: 1, LeshyCompass: 2, EchoingAcorn: 3, WitchToll: 4, HourglassBark: 5, BottledAcidCloud: 6, ChainsawTooth: 7, SingingBirchBark: 8, UpsideDownAcorn: 9, LightningJar: 10, VodyanoyMirror: 11, YagaStupa: 12, HearthDebt: 13, SilkRibbon: 14, MidnightFern: 15 };
+// B-series boss barks (04 §3.2): id -> feed line. Rate-capped to 1/1.5 s.
+const BOSS_BARKS = [
+  "🎩 \"Quarterly targets won't hit themselves.\"",
+  "🎩 \"Fine. We do this the hostile way.\"",
+  "🎩 \"Audit… this… later—\" 💥",
+  "🔥 \"THE GROVE BURNS WELL TONIGHT.\"",
+  "🔥 \"FURNACE. OVERDRIVE. MORE HEAT.\"",
+  "🔥 \"MY AXE! WHO TAUGHT YOU THAT?!\"",
+  "🔥 \"…the oak… remembers…\" 🌳💥",
+  "⚡ \"WORLD FEVER CRITICAL. 30 SECONDS.\"",
+  "🌲 \"The Grove breathes. You bought it time.\"",
+  "🌲 \"The fire came. Begin again, little ones.\"",
+];
+const HITSTOP_CAP_MS = 300, HITSTOP_MAX_FRAMES = 4; // 04 §4.5.2 budget
+// CryptidKind wire name -> roster index (cryptid_01..cryptid_12 order).
+const CRYPTID_INDEX = { ZharPtitsa: 0, BabaYagaHut: 1, Rusalka: 2, KoscheiDuck: 3, Domovoi: 4, AlbinoStag: 5, BeetleSwarm: 6, MeteorCrater: 7, GhostSapling: 8, LeshyShadow: 9, Sirin: 10, Vodyanoy: 11 };
+// Cursed relics (03 §1.3): G hold = Break the Bargain channel.
+const RELIC_CURSED = new Set(["HollowNeedle", "FirebirdFeather", "WitchToll", "ChainsawTooth", "VodyanoyMirror", "HearthDebt", "SilkRibbon", "MidnightFern"]);
 
 class Game {
   constructor() {
@@ -44,8 +66,22 @@ class Game {
     });
     this.minimap = new Minimap("minimap-canvas");
     this.modals = new ModalController(this.net, () => this.onProfileUpdated());
-    this.intro = new IntroOverlay();
+    this.almanac = new AlmanacStore(this.net);
+    this.modals = new ModalController(this.net, () => this.onProfileUpdated(), this.almanac);
+    this.comboBadge = new ComboBadge({ onCue: (c) => this.audio.playCue(c) });
+    this.relicSlot = new RelicSlot({
+      onDrop: () => this.net.sendDropRelic(),
+      onBreakBargain: () => { this.net.sendBreakBargain(); this.audio.playCue("parry"); },
+    });
+    this.toast = new DiscoveryToast({ onCue: (c) => this.audio.playCue(c) });
+    this.hybridOffer = new HybridOfferBanner({ onAccept: (a) => this.net.sendAcceptHybridEvo(a) });
+    // JuiceDirector state (04 §4.5): single hit-stop budget (<= 4 frames per
+    // 300 ms rolling window, visual-time only) + directional camera punch.
+    this.freezeFrames = 0; this._freezeWindow = [];
+    this.punch = null; // { dx, dy, life } decays over 180 ms
+    this._bossBarkAt = 0;
     this.keys = new Set();
+    this.intro = new IntroOverlay();
     this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 }; this.selectedSlot = null;
     this.mouseDown = false; this.lastPlacedTile = null; // { tx, ty, time } for continuous drag-to-build
     this.lastActionFire = 0; this.inputSeq = 0; this.lastInputSent = 0; this.lastPing = 0;
@@ -60,6 +96,7 @@ class Game {
   async start() {
     await this.net.ensureSession();
     await this.net.getCatalog().catch(() => {}); await this.modals.init().catch(() => {});
+    await this.almanac.load().catch(() => {}); // 60-entry book (degrades to static on old servers)
     this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; } });
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -73,6 +110,7 @@ class Game {
         this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
         break;
       case "evolution_available": this.hud.showEvolutionPrompt(msg.level, msg.options || []); break;
+      case "hybrid_offer": this.hybridOffer.update(msg.kind); break;
       case "notice": this.hud.pushEvent({ type: "notice", message: msg.message }); break;
       default: break;
     }
@@ -87,6 +125,10 @@ class Game {
     this.climate = snap.climate ?? this.climate;
     for (const ev of snap.events || []) this._gameEvent(ev);
     const s = this.selfState;
+    // Living-world HUD state (snapshot-direct, 60 FPS updates in frame()).
+    this.comboBadge.update(s);
+    this.relicSlot.update(s);
+    this.hybridOffer.update(s?.hybrid_offer ?? null);
     // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a false hurt cue.
     if (wasDead && !this.isDead()) this.lastSelfHp = s ? s.hp : null;
     if (s && this.lastSelfHp != null && s.hp < this.lastSelfHp) { this.particles.triggerShake(5, 0.2); this.audio.playCue("hurt"); }
@@ -122,14 +164,165 @@ class Game {
       case "emote_bubble":
         this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
         this.renderer.showEmote?.(ev.player_id, ev.emote_id); break;
+      // -- Loop 2: kinetic & mastery (02) --------------------------------------
+      case "combo_rank_up":
+        if (ev.player_id === this.selfState?.player_id) {
+          const info = comboRankInfo(ev.rank);
+          if (info) this.hud.pushEvent({ type: "notice", message: `✦ ${info.letter}-RANK — ×${(this.selfState.combo_multiplier ?? 1).toFixed(2)}` });
+          this.audio.playCue(info?.letter === "Sss" ? "sss" : "combo_rank"); }
+        break;
+      case "flow_state":
+        if (ev.active) { this.audio.playCue("ability"); this.particles.addFloatingText(this.camera.x, this.camera.y - 40, "FLOW", "#7cf7a5"); }
+        break;
+      case "parry_landed":
+        this.renderer.addParry(ev.x, ev.y);
+        this.audio.playCue("parry");
+        this.hitStop(3); // 50 ms — the crunch window
+        this.punchTo(ev.x, ev.y, 6);
+        this.particles.addBurst(ev.x, ev.y, "spark", 8, "#ffffff", 220);
+        break;
+      case "wall_slam":
+        this.audio.playCue("domino");
+        this.hitStop(4);
+        this.punchTo(ev.x, ev.y, 8);
+        this.particles.triggerShake(7, 0.25);
+        this.particles.addFloatingText(ev.x ?? this.camera.x, ev.y ?? this.camera.y, "SLAM!", "#ffd700");
+        break;
+      case "domino_telegraph":
+        this.renderer.addDomino(ev.x, ev.y, ev.dir_x, ev.dir_y, ev.stage);
+        this.audio.playCue("domino");
+        break;
+      case "domino_crush":
+        this.hitStop(2);
+        this.particles.triggerShake(4, 0.15);
+        this.particles.addBurst(ev.x, ev.y, "wood", 10, "#7c521d", 240);
+        this.particles.addBurst(ev.x, ev.y, "leaf", 6, "#2e8b57", 160);
+        break;
+      case "sss_broadcast":
+        this.hud.pushEvent({ type: "kill", killer: ev.name, victim: "became Leshy's Avatar", cause: "sss" });
+        this.audio.playCue("sss");
+        this.particles.addBurst(this.camera.x, this.camera.y, "spark", 16, "#ffd700", 260);
+        break;
+      // -- Loop 3: living world (03) --------------------------------------------
+      case "relic_picked_up":
+        if (ev.player_id === this.selfState?.player_id) {
+          this.audio.playCue("relic");
+          const t = this.almanac.discoveryToastText(`relic_${String(1 + (RELIC_INDEX[ev.relic] ?? 0)).padStart(2, "0")}`);
+          if (t) this.toast.push(t);
+        }
+        this.particles.addBurst(ev.x, ev.y, "spark", 6, "#ffd700", 160);
+        break;
+      case "relic_dropped":
+        this.audio.playCue("relic_drop");
+        this.particles.addBurst(ev.x, ev.y, "spark", 4, "#ffd700", 120);
+        break;
+      case "relic_proc":
+        this.particles.addFloatingText(ev.x, ev.y, ev.text, "#ffd700");
+        break;
+      case "bargain_broken":
+        this.audio.playCue("parry"); this.hitStop(2);
+        this.particles.addBurst(this.camera.x, this.camera.y, "spark", 6, "#ffffff", 200);
+        break;
+      case "strain_cross_bred":
+        this.audio.playCue("almanac");
+        this.particles.addBurst(ev.x, ev.y, "leaf", 8, "#9acd32", 140);
+        this.particles.addFloatingText(ev.x, ev.y, "MUTATION", "#9acd32");
+        break;
+      case "cryptid_event":
+        this._cryptidEvent(ev);
+        break;
+      case "almanac_discovery":
+        if (ev.player_id === this.selfState?.player_id) {
+          const t = this.almanac.discoveryToastText(ev.entry_id);
+          if (t) { this.toast.push(t); this.audio.playCue("almanac"); } }
+        break;
+      case "hybrid_transformed":
+        this.audio.playCue("hybrid");
+        this.hitStop(2);
+        if (ev.player_id === this.selfState?.player_id) this.particles.addBurst(this.camera.x, this.camera.y, "petal", 18, "#b57ce0", 220);
+        break;
+      // -- Loop 4: boss theatre & interactive events (04) ------------------------
+      case "boss_phase_change":
+        this.renderer.addBossPhase(ev.x, ev.y, ev.new_phase);
+        this.audio.playCue("boss"); this.hitStop(3);
+        this.particles.triggerShake(10, 0.5);
+        this.particles.addBurst(ev.x, ev.y, "spark", 12, "#ffd700", 240);
+        break;
+      case "boss_bark":
+        this._bossBark(ev.id);
+        break;
+      case "telegraph_painted":
+        this.renderer.paintTelegraph(ev.kind, ev.x, ev.y, ev.radius, ev.fill_secs);
+        break;
+      case "ley_node_captured": case "ley_spring_planted":
+        this.audio.playCue("upgrade");
+        this.particles.addBurst(ev.x, ev.y, "spark", 10, "#7fd4d9", 200);
+        break;
+      case "era_averted":
+        this.hud.pushEvent({ type: "climate", message: "🌲 The Grove breathes. You bought it time.", event: "GaiaBloom" });
+        this.audio.playCue("evolve");
+        break;
       default: break;
     }
+  }
+
+  /** Boss bark (04 §3.2 B-series): feed line, 1.5 s rate cap, boss_bark cue. */
+  _bossBark(id) {
+    const now = performance.now();
+    if (now - this._bossBarkAt < 1500) return;
+    this._bossBarkAt = now;
+    this.hud.pushEvent({ type: "notice", message: BOSS_BARKS[id] ?? "⚠ The forest stirs..." });
+    this.audio.playCue("boss_bark");
+  }
+
+  /** Cryptid lifecycle event (03 §3.2): phase 0 spawn / 1 active / 2 fading /
+   *  contact/flee/despawn; cue + toast on first sighting. */
+  _cryptidEvent(ev) {
+    if (ev.phase === 0) {
+      this.audio.playCue("cryptid");
+      const idx = CRYPTID_INDEX[ev.kind];
+      if (idx != null) { const t = this.almanac.discoveryToastText(`cryptid_${String(idx + 1).padStart(2, "0")}`); if (t) this.toast.push(t); }
+      this.particles.addBurst(ev.x, ev.y, "spore", 6, "#40e0d0", 100);
+    } else if (ev.phase === 2) {
+      this.particles.addBurst(ev.x, ev.y, "spore", 4, "#40e0d0", 80);
+    }
+  }
+
+  /** JuiceDirector hit-stop (04 §4.5): freeze VISUAL time only — the
+   *  snapshot buffer keeps filling; hard cap 4 frames / 300 ms window.
+   *  A new event during a freeze adds at most +1 frame. */
+  hitStop(frames) {
+    const now = performance.now();
+    this._freezeWindow = this._freezeWindow.filter((e) => now - e.t < HITSTOP_CAP_MS);
+    const budget = HITSTOP_MAX_FRAMES - this._freezeWindow.reduce((a, t) => a + t.frames, 0);
+    if (budget <= 0) return;
+    const grant = Math.min(frames, this.freezeFrames > 0 ? 1 : budget, HITSTOP_MAX_FRAMES);
+    if (grant <= 0) return;
+    this.freezeFrames = Math.max(this.freezeFrames, grant);
+    this._freezeWindow.push({ t: now, frames: grant });
+  }
+
+  /** Directional camera punch (04 §4.5.3): fixed offset decaying over 180 ms
+   *  toward the event — additive to the symmetric shake, render-space only. */
+  punchTo(x, y, px = 6) {
+    const dx = x - this.camera.x, dy = y - this.camera.y;
+    const mag = Math.hypot(dx, dy) || 1;
+    this.punch = { dx: (dx / mag) * px, dy: (dy / mag) * px, life: 0.18 };
+  }
+
+  /** Applied camera punch offset (easeOutCubic decay), additive to shake. */
+  _punchOffset(dt) {
+    if (!this.punch) return { x: 0, y: 0 };
+    this.punch.life -= dt;
+    if (this.punch.life <= 0) { this.punch = null; return { x: 0, y: 0 }; }
+    const k = this.punch.life / 0.18, ease = k * k * k;
+    return { x: this.punch.dx * ease, y: this.punch.dy * ease };
   }
 
   onProfileUpdated() { this.net.getProfile().catch(() => {}); } // cosmetics changed: refresh REST profile
   _bindInput() {
     addEventListener("keydown", (e) => this._keyDown(e));
-    addEventListener("keyup", (e) => this.keys.delete(e.code));
+    addEventListener("keyup", (e) => { this.keys.delete(e.code); this._keyUp(e); });
     addEventListener("blur", () => this.keys.clear()); // modal inputs must not trigger hotkeys
     addEventListener("mousemove", (e) => this._mouseMove(e));
     // Window-level mousedown (canvas-target only) so no overlay can block clicks.
@@ -149,6 +342,10 @@ class Game {
     if (this.hud.isEvolutionModalOpen?.()) {
       const evoIdx = { Digit1: 0, Digit2: 1, Digit3: 2 }[e.code];
       if (evoIdx !== undefined) { e.preventDefault(); this.hud.selectEvolutionIndex(evoIdx); return; } }
+    // Pending hybrid offer owns Space/E while the whisper banner is up.
+    if (this.hybridOffer?.isActive()) {
+      if (e.code === "Space") { e.preventDefault(); this.hybridOffer.answer(true); return; }
+      if (e.code === "KeyE" && !e.repeat) { this.hybridOffer.answer(false); return; } }
     if (e.code === "Space") { e.preventDefault(); this.useAbility(); return; }
     if (e.code === "Escape") { // cancel build mode first, else toggle menu
       if (this.selectedSlot != null && this.modals.modal?.classList.contains("hidden")) this.selectSlot(null);
@@ -160,6 +357,8 @@ class Game {
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
       return; }
+    if (e.code === "KeyG") { // Relic: tap = drop, hold 2.0 s = Break the Bargain (03 §1.0).
+      if (!e.repeat) { this._gDownAt = performance.now(); this.net.sendDropRelic(); } }
     if (e.code === "KeyC") { // random emote; show own bubble immediately
       const emote = EMOTES[(Math.random() * EMOTES.length) | 0];
       this.net.sendEmote(emote);
@@ -179,6 +378,17 @@ class Game {
   }
 
   _mouseUp(e) { if (e.button === 0) this.mouseDown = false; }
+
+  /** G keyup: a hold >= 2.0 s on a cursed relic arms Break-Bargain (the
+   *  RelicSlot click path mirrors this). */
+  _keyUp(e) {
+    if (e.code === "KeyG" && this._gDownAt != null) {
+      const held = performance.now() - this._gDownAt;
+      this._gDownAt = null;
+      const relic = this.selfState?.relic;
+      if (held >= 2000 && relic && RELIC_CURSED.has(relic)) this.net.sendBreakBargain();
+    }
+  }
 
   /** Aim angle from the camera to a world point (mouse cursor). */
   _aimAt(p) { return Math.atan2(p.worldY - this.camera.y, p.worldX - this.camera.x); }
@@ -266,6 +476,10 @@ class Game {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     T.recordFrame(dt * 1000);
+    // Hit-stop (04 §4.5): freeze VISUAL time only. Snapshots keep buffering;
+    // prediction and input sending continue on real dt (rubber-band gate safe).
+    let juiceDt = dt;
+    if (this.freezeFrames > 0) { juiceDt = 0; this.freezeFrames -= dt / (1 / 60); if (this.freezeFrames <= 0) this.freezeFrames = 0; }
 
     const { mx, my } = this._moveVec();
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
@@ -316,14 +530,33 @@ class Game {
       this.renderer.setAim?.(this._aimAt(this.mouse));
       this.hud.update(this.selfState, this.climate, this.selectedSlot, state.entities || []);
       this._climateAmbient();
+      // Flow-State wind ribbon sampling (02 §1.9): 50 ms cadence ring buffer.
+      this.renderer.sampleFlow(this.camera.x, this.camera.y, !!(state.self_state?.combo_rank && state.self_state.momentum?.flow), now);
     }
 
-    this.audio.updateFootsteps(MOVE_KEYS.some((k) => this.keys.has(k)), this.keys.has("ShiftLeft"), dt);
-    this.particles.update(dt);
+    this.audio.updateFootsteps(MOVE_KEYS.some((k) => this.keys.has(k)), this.keys.has("ShiftLeft"), juiceDt);
+    this.particles.update(juiceDt);
+    const shake = this.particles.shakeOffset();
+    const punch = this._punchOffset(dt);
+    const shakeOut = { x: shake.x + punch.x, y: shake.y + punch.y };
     const ghost = this.selectedSlot != null
       ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot } : null;
-    this.renderer.draw(state, this.particles, this.particles.shakeOffset(), { ghost });
+    this.renderer.draw(state, this.particles, shakeOut, { ghost, combatHot: this._combatHot() });
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** Combat proximity (Erratum #5): any Lumberjack/boss within THREAT range
+   *  of the local player mutes ally Ley-Line/Flow trails. */
+  _combatHot() {
+    const state = this.snapshots.latestSnapshot();
+    if (!state?.entities || this.selfState?.entity_id == null) return false;
+    const self = state.entities.find((e) => e.id === this.selfState.entity_id);
+    if (!self) return false;
+    for (const e of state.entities) {
+      if (!String(e.kind).includes("Lumberjack")) continue;
+      if (Math.hypot(e.x - self.x, e.y - self.y) < 640) return true;
+    }
+    return false;
   }
 
   _climateAmbient() {
