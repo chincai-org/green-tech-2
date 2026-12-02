@@ -15,6 +15,7 @@ export class AudioEngine {
     this.footstepTimer = 0;
     this.ambient = null;
     this.ambientNodes = null;
+    this._noiseBuf = null;
     this._step = 0;
     this._unlock();
   }
@@ -37,9 +38,25 @@ export class AudioEngine {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    // Master compressor: overlapping turret/boss/chop cues never clip.
+    this.compressor = this.ctx.createDynamicsCompressor();
+    this.compressor.threshold.value = -14;
+    this.compressor.ratio.value = 6;
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.35;
-    this.master.connect(this.ctx.destination);
+    this.master.connect(this.compressor);
+    this.compressor.connect(this.ctx.destination);
+  }
+
+  /** Lazily pre-baked 0.5s white-noise buffer, reused by every noise cue. */
+  _noiseBuffer() {
+    if (this._noiseBuf) return this._noiseBuf;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * 0.5));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this._noiseBuf = buf;
+    return buf;
   }
 
   _now() {
@@ -62,22 +79,22 @@ export class AudioEngine {
 
   _noise(start, dur, gain, filterFreq = 2000) {
     if (!this.ctx || !this.enabled) return;
-    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
     const src = this.ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this._noiseBuffer();
     const f = this.ctx.createBiquadFilter();
     f.type = "lowpass";
     f.frequency.value = filterFreq;
     const g = this.ctx.createGain();
-    g.gain.value = gain;
+    g.gain.setValueAtTime(gain, start);
+    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
     src.connect(f).connect(g).connect(this.master);
-    src.start(start);
+    // Random offset into the shared 0.5s buffer keeps each cue varied.
+    const offset = Math.random() * Math.max(0, 0.5 - dur);
+    src.start(start, offset, dur);
+    src.stop(start + dur);
   }
 
-  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve. */
+  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve, boss, turret. */
   playCue(cue) {
     T.recordAudioCue(cue);
     if (!this.ctx || !this.enabled || this.ctx.state !== "running") { T.recordAudioDropped(); return; }
@@ -120,11 +137,23 @@ export class AudioEngine {
       case "frenzy":
         [1046.5, 1318.5, 1568.0].forEach((f, i) => this._osc("sine", f, t + i * 0.07, 0.3, 0.22)); // C6 -> E6 -> G6
         break;
-      case "evolve": // rising major arpeggio: C5 -> E5 -> G5 -> C6 shimmer
-        this._osc("sine", 523.25, t, 0.5, 0.26, 1046.5);
-        [659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
-          this._osc("triangle", f, t + 0.09 + i * 0.09, 0.35, 0.2));
+      case "evolve": // rising major-9th arpeggio: C5 -> E5 -> G5 -> B5 -> D6 shimmer
+        [523.25, 659.25, 783.99, 987.77, 1174.66].forEach((f, i) =>
+          this._osc("triangle", f, t + i * 0.08, 0.35, 0.2));
+        this._osc("sine", 523.25, t, 0.5, 0.24, 1046.5);
         this._osc("sine", 2093.0, t + 0.45, 0.4, 0.1);
+        break;
+      case "boss": // low pulsing warning horn
+        for (let i = 0; i < 3; i++) {
+          const p = t + i * 0.42;
+          this._osc("sawtooth", 82, p, 0.3, 0.34, 74);
+          this._osc("sine", 41, p, 0.32, 0.3, 37);
+        }
+        break;
+      case "turret": // short crisp plasma zap
+        this._osc("sawtooth", 2600, t, 0.06, 0.2, 400);
+        this._osc("square", 1600, t, 0.05, 0.1, 600);
+        this._noise(t, 0.03, 0.12, 4000);
         break;
       default:
         break;

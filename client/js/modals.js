@@ -68,10 +68,13 @@ export class ModalController {
       info.innerHTML = "<em>Not signed in. Play as Guest to start instantly.</em>";
       return;
     }
+    const esc = (s) => String(s ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const type = user.is_guest ? "🌱 Guest session" : "🔵 Google account";
     info.innerHTML = `
-      <div><strong>${user.display_name}</strong> — ${type}</div>
-      <div>${user.email ? `📧 ${user.email}` : ""}</div>
+      <div><strong>${esc(user.display_name)}</strong> — ${type}</div>
+      <div>${user.email ? `📧 ${esc(user.email)}` : ""}</div>
       <div>⚗ Carbon Credits: <strong>${profile.carbon_credits}</strong>
         · XP (lifetime): ${profile.lifetime_xp}</div>
       <div>Matches: ${profile.matches_played} · Best Eco Score: ${profile.high_eco_score}</div>
@@ -210,6 +213,10 @@ export class ModalController {
       payment_method: "sandbox_card", card_number: card,
     }).catch(() => null);
     if (res?.ok) {
+      if (res.data?.status === "checkout_url" && res.data?.checkout_url) {
+        window.location.href = res.data.checkout_url;
+        return;
+      }
       this._toast(`Purchased ${sku.display_name}! +${res.data?.credits_granted ?? 0} ⚗`);
     } else {
       this._toast(`Purchase failed: ${res?.data?.message ?? "Card declined (4000...0002)."}`);

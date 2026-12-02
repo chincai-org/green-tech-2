@@ -11,7 +11,40 @@ use green_tech_protocol::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
-type DbResult<T> = Result<T, String>;
+type DbResult<T> = Result<T, DbError>;
+
+/// Persistence-layer error mapped to HTTP statuses by the REST handlers:
+/// `BadRequest` is a client rejection (400), everything else is internal
+/// (500).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbError {
+    BadRequest(String),
+    Internal(String),
+}
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DbError::BadRequest(msg) | DbError::Internal(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::Internal(e.to_string())
+    }
+}
+
+/// Wraps a raw string error as an internal error.
+fn internal(e: impl std::fmt::Display) -> DbError {
+    DbError::Internal(e.to_string())
+}
+
+/// Wraps a raw string error as a client bad request.
+fn bad_request(msg: impl std::fmt::Display) -> DbError {
+    DbError::BadRequest(msg.to_string())
+}
 
 /// Single-writer handle around a WAL-mode SQLite connection.
 #[derive(Clone)]
@@ -95,7 +128,7 @@ const LEDGER_SQL: &str =
 
 fn load_user(conn: &Connection, id: i64) -> DbResult<UserDto> {
     conn.query_row(&format!("{USER_SQL} WHERE id = ?1"), params![id], user_row)
-        .map_err(|e| e.to_string())
+        .map_err(internal)
 }
 
 fn load_profile(conn: &Connection, id: i64) -> DbResult<ProfileDto> {
@@ -104,7 +137,7 @@ fn load_profile(conn: &Connection, id: i64) -> DbResult<ProfileDto> {
         params![id],
         profile_row,
     )
-    .map_err(|e| e.to_string())
+    .map_err(internal)
 }
 
 fn session_user_id(conn: &Connection, token: &str) -> DbResult<Option<i64>> {
@@ -114,7 +147,7 @@ fn session_user_id(conn: &Connection, token: &str) -> DbResult<Option<i64>> {
         |r| r.get(0),
     )
     .optional()
-    .map_err(|e| e.to_string())
+    .map_err(internal)
 }
 
 fn create_session(conn: &Connection, user_id: i64) -> DbResult<String> {
@@ -123,7 +156,7 @@ fn create_session(conn: &Connection, user_id: i64) -> DbResult<String> {
         "INSERT INTO sessions (token, user_id, expires_at) VALUES (?1, ?2, ?3)",
         params![token, user_id, now_secs() + 30 * 24 * 3600],
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(internal)?;
     Ok(token)
 }
 
@@ -142,13 +175,13 @@ fn insert_ledger(
          created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![user_id, idem_key, tx_type, sku, amount_cents, credits_delta, status, now_secs()],
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(internal)?;
     conn.query_row(
         &format!("{LEDGER_SQL} WHERE idem_key = ?1"),
         params![idem_key],
         ledger_row,
     )
-    .map_err(|e| e.to_string())
+    .map_err(internal)
 }
 
 /// Rewrites an existing (previously declined) ledger row in place so a retry
@@ -179,13 +212,13 @@ fn update_ledger(
             now_secs()
         ],
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(internal)?;
     conn.query_row(
         &format!("{LEDGER_SQL} WHERE id = ?1"),
         params![row_id],
         ledger_row,
     )
-    .map_err(|e| e.to_string())
+    .map_err(internal)
 }
 
 fn save_profile_core(conn: &Connection, id: i64, p: &ProfileDto) -> DbResult<()> {
@@ -205,7 +238,7 @@ fn save_profile_core(conn: &Connection, id: i64, p: &ProfileDto) -> DbResult<()>
             p.battle_pass_premium as i64,
         ],
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(internal)?;
     Ok(())
 }
 
@@ -238,7 +271,7 @@ impl Database {
     fn lock(&self) -> DbResult<MutexGuard<'_, Connection>> {
         self.conn
             .lock()
-            .map_err(|_| "db mutex poisoned".to_string())
+            .map_err(|_| internal("db mutex poisoned"))
     }
 
     /// Creates a guest user + profile (150 starting Carbon Credits) + session.
@@ -254,13 +287,13 @@ impl Database {
              VALUES (NULL, 1, NULL, ?1, NULL, ?2)",
             params![name, now_secs()],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         let user_id = conn.last_insert_rowid();
         conn.execute(
             "INSERT INTO profiles (user_id) VALUES (?1)",
             params![user_id],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         let token = create_session(&conn, user_id)?;
         Ok(AuthSessionDto {
             session_token: token,
@@ -278,6 +311,12 @@ impl Database {
         }
     }
 
+    /// Loads one account's profile by DB user id (webhook wallet sync).
+    pub fn get_profile(&self, user_id: i64) -> DbResult<ProfileDto> {
+        let conn = self.lock()?;
+        load_profile(&conn, user_id)
+    }
+
     /// `GET /api/profile` payload: user + profile + last 20 ledger rows.
     pub fn get_profile_response(&self, token: &str) -> DbResult<Option<ProfileResponseDto>> {
         let conn = self.lock()?;
@@ -288,12 +327,12 @@ impl Database {
             .prepare(&format!(
                 "{LEDGER_SQL} WHERE user_id = ?1 ORDER BY id DESC LIMIT 20"
             ))
-            .map_err(|e| e.to_string())?;
+            .map_err(internal)?;
         let recent = stmt
             .query_map(params![user_id], ledger_row)
-            .map_err(|e| e.to_string())?
+            .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
+            .map_err(internal)?;
         Ok(Some(ProfileResponseDto {
             user: load_user(&conn, user_id)?,
             profile: load_profile(&conn, user_id)?,
@@ -305,7 +344,7 @@ impl Database {
     pub fn logout_session(&self, token: &str) -> DbResult<()> {
         let conn = self.lock()?;
         conn.execute("DELETE FROM sessions WHERE token = ?1", params![token])
-            .map_err(|e| e.to_string())?;
+            .map_err(internal)?;
         Ok(())
     }
 
@@ -322,7 +361,7 @@ impl Database {
         link_session_token: Option<&str>,
     ) -> DbResult<AuthSessionDto> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(internal)?;
         let existing_google: Option<i64> = tx
             .query_row(
                 "SELECT id FROM users WHERE google_sub = ?1",
@@ -330,7 +369,7 @@ impl Database {
                 |r| r.get(0),
             )
             .optional()
-            .map_err(|e| e.to_string())?;
+            .map_err(internal)?;
         let linked_guest: Option<i64> = match link_session_token {
             Some(token) => tx
                 .query_row(
@@ -340,7 +379,7 @@ impl Database {
                     |r| r.get(0),
                 )
                 .optional()
-                .map_err(|e| e.to_string())?,
+                .map_err(internal)?,
             None => None,
         };
 
@@ -352,7 +391,7 @@ impl Database {
                      avatar_url = ?4 WHERE id = ?5",
                     params![google_sub, email, display_name, avatar_url, guest_id],
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(internal)?;
                 guest_id
             }
             // Merge: fold guest progress into the Google account, drop the guest.
@@ -374,7 +413,7 @@ impl Database {
                 }
                 save_profile_core(&tx, google_id, &target)?;
                 tx.execute("DELETE FROM users WHERE id = ?1", params![guest_id])
-                    .map_err(|e| e.to_string())?;
+                    .map_err(internal)?;
                 google_id
             }
             (_, Some(google_id)) => google_id,
@@ -384,10 +423,10 @@ impl Database {
                      created_at) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
                     params![google_sub, email, display_name, avatar_url, now_secs()],
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(internal)?;
                 let id = tx.last_insert_rowid();
                 tx.execute("INSERT INTO profiles (user_id) VALUES (?1)", params![id])
-                    .map_err(|e| e.to_string())?;
+                    .map_err(internal)?;
                 id
             }
         };
@@ -398,7 +437,7 @@ impl Database {
             user: load_user(&tx, user_id)?,
             profile: load_profile(&tx, user_id)?,
         };
-        tx.commit().map_err(|e| e.to_string())?;
+        tx.commit().map_err(internal)?;
         Ok(session)
     }
 
@@ -412,14 +451,14 @@ impl Database {
                 |r| r.get(0),
             )
             .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("no profile for user {user_id}"))?;
+            .map_err(internal)?
+            .ok_or_else(|| bad_request(format!("no profile for user {user_id}")))?;
         let new_balance = (current + delta).max(0) as u32;
         conn.execute(
             "UPDATE profiles SET carbon_credits = ?2 WHERE user_id = ?1",
             params![user_id, new_balance],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         Ok(new_balance)
     }
 
@@ -437,7 +476,7 @@ impl Database {
              high_eco_score = MAX(high_eco_score, ?4) WHERE user_id = ?1",
             params![user_id, credits, add_xp, eco_score],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         Ok(())
     }
 
@@ -457,11 +496,13 @@ impl Database {
                 serde_json::to_string(pips).unwrap_or_default()
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         Ok(())
     }
 
     /// Persists wallet + unlocked tech pips + XP/eco-score (on disconnect).
+    /// Earned XP also accumulates into `battle_pass_xp`, which gates Season 1
+    /// tier claims (`claim_battle_pass_tier`).
     pub fn set_user_credits_pips_and_xp(
         &self,
         user_id: i64,
@@ -473,7 +514,8 @@ impl Database {
         let conn = self.lock()?;
         conn.execute(
             "UPDATE profiles SET carbon_credits = ?2, unlocked_pips_json = ?3, \
-             lifetime_xp = lifetime_xp + ?4, high_eco_score = MAX(high_eco_score, ?5) \
+             lifetime_xp = lifetime_xp + ?4, battle_pass_xp = battle_pass_xp + ?4, \
+             high_eco_score = MAX(high_eco_score, ?5) \
              WHERE user_id = ?1",
             params![
                 user_id,
@@ -483,7 +525,7 @@ impl Database {
                 eco_score
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         Ok(())
     }
 
@@ -507,7 +549,7 @@ impl Database {
                 ledger_row,
             )
             .optional()
-            .map_err(|e| e.to_string())?;
+            .map_err(internal)?;
         if let Some(receipt) = existing.clone().filter(|r| r.status == "completed") {
             return Ok(Ok(CheckoutResponse::Completed {
                 sku: receipt.sku.clone().unwrap_or_else(|| sku_id.to_string()),
@@ -520,8 +562,8 @@ impl Database {
             .map(|r| r.status == "declined")
             .unwrap_or(false);
 
-        let sku = get_sku(sku_id).ok_or_else(|| format!("unknown sku: {sku_id}"))?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let sku = get_sku(sku_id).ok_or_else(|| bad_request(format!("unknown sku: {sku_id}")))?;
+        let tx = conn.transaction().map_err(internal)?;
         let mut profile = load_profile(&tx, user_id)?;
 
         if card_declined {
@@ -554,7 +596,7 @@ impl Database {
                     )?;
                 }
             }
-            tx.commit().map_err(|e| e.to_string())?;
+            tx.commit().map_err(internal)?;
             return Ok(Err(DeclineErrorDto {
                 error: "card_declined".into(),
                 message: "Your card was declined.".into(),
@@ -565,7 +607,7 @@ impl Database {
         if tx_type == "credit_purchase" {
             let price = sku
                 .price_credits
-                .ok_or_else(|| format!("sku {sku_id} is not purchasable with credits"))?
+                .ok_or_else(|| bad_request(format!("sku {sku_id} is not purchasable with credits")))?
                 as i64;
             if (profile.carbon_credits as i64) < price {
                 return Ok(Err(DeclineErrorDto {
@@ -598,7 +640,7 @@ impl Database {
                     profile.owned_cosmetics.push(sku_id.to_string());
                 }
             }
-            _ => return Err(format!("unsupported sku: {sku_id}")),
+            _ => return Err(internal(format!("unsupported sku: {sku_id}"))),
         }
         if credits_delta > 0 {
             profile.carbon_credits += credits_delta as u32;
@@ -631,7 +673,7 @@ impl Database {
                 "completed",
             )?
         };
-        tx.commit().map_err(|e| e.to_string())?;
+        tx.commit().map_err(internal)?;
         Ok(Ok(CheckoutResponse::Completed {
             sku: sku_id.to_string(),
             credits_granted: credits_delta.max(0) as u32,
@@ -640,12 +682,31 @@ impl Database {
     }
 
     /// Equips an owned (or default/emote) cosmetic into its slot.
+    ///
+    /// Bad-request rejections (surfaced as HTTP 400 by the REST equip
+    /// handler): the `item_id` must match the requested `category` — bare
+    /// `"default"` fits any slot, otherwise the item prefix must match
+    /// (`Skin` -> `skin_`, `Tree` -> `tree_`, `Drone` -> `drone_`,
+    /// `Kill` -> `kill_`, `Emote` -> `emote_`).
     pub fn equip_cosmetic(
         &self,
         user_id: i64,
         category: CosmeticCategory,
         item_id: &str,
     ) -> DbResult<ProfileDto> {
+        let expected_prefix = match category {
+            CosmeticCategory::Skin => "skin_",
+            CosmeticCategory::Tree => "tree_",
+            CosmeticCategory::Drone => "drone_",
+            CosmeticCategory::Kill => "kill_",
+            CosmeticCategory::Emote => "emote_",
+            _ => return Err(bad_request("category is not equippable")),
+        };
+        if item_id != "default" && !item_id.starts_with(expected_prefix) {
+            return Err(bad_request(format!(
+                "item '{item_id}' does not match the {expected_prefix} category slot"
+            )));
+        }
         let owned = {
             let conn = self.lock()?;
             load_profile(&conn, user_id)?
@@ -653,8 +714,12 @@ impl Database {
                 .iter()
                 .any(|c| c == item_id)
         };
-        if !(item_id.ends_with("_default") || item_id.starts_with("emote_") || owned) {
-            return Err(format!("cosmetic not owned: {item_id}"));
+        if !(item_id == "default"
+            || item_id.ends_with("_default")
+            || item_id.starts_with("emote_")
+            || owned)
+        {
+            return Err(bad_request(format!("cosmetic not owned: {item_id}")));
         }
         let conn = self.lock()?;
         let mut profile = load_profile(&conn, user_id)?;
@@ -664,7 +729,7 @@ impl Database {
             CosmeticCategory::Drone => profile.equipped_cosmetics.drone = item_id.to_string(),
             CosmeticCategory::Kill => profile.equipped_cosmetics.kill = item_id.to_string(),
             CosmeticCategory::Emote => profile.equipped_cosmetics.emote = item_id.to_string(),
-            _ => return Err("category is not equippable".to_string()),
+            _ => return Err(bad_request("category is not equippable")),
         }
         conn.execute(
             "UPDATE profiles SET equipped_cosmetics_json = ?2 WHERE user_id = ?1",
@@ -673,19 +738,24 @@ impl Database {
                 serde_json::to_string(&profile.equipped_cosmetics).unwrap_or_default()
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(internal)?;
         Ok(profile)
     }
 
     /// Claims a Season 1 battle pass tier reward (idempotent per tier).
+    /// Claiming tier N (1..=10) is gated on `battle_pass_xp >= N * 500`
+    /// (bad request below the threshold).
     pub fn claim_battle_pass_tier(&self, user_id: i64, tier: u8) -> DbResult<ProfileDto> {
         if !battle_pass_s1_tiers().iter().any(|t| t.tier == tier) {
-            return Err(format!("invalid battle pass tier: {tier}"));
+            return Err(bad_request(format!("invalid battle pass tier: {tier}")))
         }
         let conn = self.lock()?;
         let mut profile = load_profile(&conn, user_id)?;
         if !profile.battle_pass_premium {
-            return Err("battle pass premium required".to_string());
+            return Err(bad_request("battle pass premium required"));
+        }
+        if profile.battle_pass_xp < tier as u32 * 500 {
+            return Err(bad_request("insufficient battle pass XP"));
         }
         let marker = format!("bp_s1_tier_{tier}");
         if profile.owned_cosmetics.contains(&marker) {
@@ -702,7 +772,7 @@ impl Database {
             8 => (0, Some("drone_bumblebee")),
             9 => (1000, None),
             10 => (0, Some("skin_gaia_avatar")),
-            _ => return Err(format!("invalid battle pass tier: {tier}")),
+            _ => return Err(internal(format!("invalid battle pass tier: {tier}"))),
         };
         profile.carbon_credits += credits;
         profile.owned_cosmetics.push(marker);
@@ -858,5 +928,104 @@ mod tests {
             .equip_cosmetic(uid, CosmeticCategory::Skin, "skin_daisy")
             .unwrap();
         assert_eq!(equipped.equipped_cosmetics.skin, "skin_daisy");
+    }
+
+    #[test]
+    fn equip_cosmetic_rejects_category_item_mismatch() {
+        let db = Database::open_in_memory().unwrap();
+        let guest = db.create_guest_user(Some("Mismatcher")).unwrap();
+        let uid = guest.user.id;
+        // Own a skin + a tree variant so ownership cannot mask the mismatch.
+        db.process_checkout(uid, "skin_daisy", "idem-mm-1", "sandbox_checkout", 99, false)
+            .unwrap()
+            .unwrap();
+        db.process_checkout(
+            uid,
+            "tree_cherry_blossom",
+            "idem-mm-2",
+            "sandbox_checkout",
+            199,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+
+        // Cross-category equips are rejected as bad requests: a skin id
+        // cannot ride the tree slot, a tree id cannot ride the skin slot,
+        // and a fully unrelated id is rejected too.
+        for (category, item_id) in [
+            (CosmeticCategory::Tree, "skin_daisy"),
+            (CosmeticCategory::Skin, "tree_cherry_blossom"),
+            (CosmeticCategory::Drone, "emote_nature_salute"),
+            (CosmeticCategory::Kill, "credits_pack_1000"),
+        ] {
+            match db.equip_cosmetic(uid, category, item_id) {
+                Err(DbError::BadRequest(msg)) => assert!(
+                    msg.contains("does not match"),
+                    "expected mismatch error for {item_id}, got: {msg}"
+                ),
+                other => panic!(
+                    "expected BadRequest for {item_id} in category {category:?}, got {other:?}"
+                ),
+            }
+        }
+
+        // Matching slots still equip fine, including the bare "default".
+        let equipped = db
+            .equip_cosmetic(uid, CosmeticCategory::Tree, "tree_cherry_blossom")
+            .unwrap();
+        assert_eq!(equipped.equipped_cosmetics.tree, "tree_cherry_blossom");
+        let reset = db
+            .equip_cosmetic(uid, CosmeticCategory::Skin, "default")
+            .unwrap();
+        assert_eq!(reset.equipped_cosmetics.skin, "default");
+    }
+
+    #[test]
+    fn claim_battle_pass_tier_requires_sufficient_battle_pass_xp() {
+        let db = Database::open_in_memory().unwrap();
+        let guest = db.create_guest_user(Some("Grinder")).unwrap();
+        let uid = guest.user.id;
+
+        // Premium track unlocked, but zero battle pass XP: every tier is
+        // gated (tier N requires battle_pass_xp >= N * 500).
+        db.process_checkout(
+            uid,
+            "battle_pass_s1",
+            "idem-bp-1",
+            "sandbox_checkout",
+            499,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+
+        let err = db.claim_battle_pass_tier(uid, 1).unwrap_err();
+        assert_eq!(
+            err,
+            DbError::BadRequest("insufficient battle pass XP".to_string()),
+            "tier 1 must require >= 500 battle pass XP"
+        );
+        assert_eq!(db.claim_battle_pass_tier(uid, 10).unwrap_err(), DbError::BadRequest("insufficient battle pass XP".to_string()));
+
+        // Simulate earned match XP: `set_user_credits_pips_and_xp` must
+        // accumulate `battle_pass_xp` alongside `lifetime_xp`.
+        db.set_user_credits_pips_and_xp(uid, 150, &UnlockedPipsDto::default(), 2_600, 0)
+            .unwrap();
+        let profile = db.get_profile(uid).unwrap();
+        assert_eq!(profile.battle_pass_xp, 2_600, "disconnect XP must feed battle_pass_xp");
+
+        // Tier 1 (>= 500 XP) and tier 5 (>= 2_500 XP) now claim; tier 6
+        // (>= 3_000 XP) is still rejected.
+        let claimed_1 = db.claim_battle_pass_tier(uid, 1).unwrap();
+        assert!(claimed_1.owned_cosmetics.contains(&"bp_s1_tier_1".to_string()));
+        assert_eq!(claimed_1.carbon_credits, 150 + 100);
+        let claimed_5 = db.claim_battle_pass_tier(uid, 5).unwrap();
+        assert!(claimed_5.owned_cosmetics.contains(&"bp_s1_tier_5".to_string()));
+        assert_eq!(db.claim_battle_pass_tier(uid, 6).unwrap_err(), DbError::BadRequest("insufficient battle pass XP".to_string()));
+
+        // Claiming is idempotent per tier: the reward is granted once.
+        let replay = db.claim_battle_pass_tier(uid, 1).unwrap();
+        assert_eq!(replay.carbon_credits, 150 + 100 + 500); // no double grant
     }
 }

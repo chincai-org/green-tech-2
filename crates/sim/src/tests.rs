@@ -1673,4 +1673,36 @@ fn test_remove_human_cleans_up_structures_and_unowns_trees() {
     }
 }
 
+#[test]
+fn test_deferred_evolution_rearms_next_gate() {
+    use green_tech_protocol::{xp_for_level, SproutClass};
+
+    let mut w = World::new(0xDEF0);
+    let (pid, _eid) = w.add_human_player(
+        "Deferrer".into(),
+        100,
+        Default::default(),
+        Default::default(),
+        false,
+    );
+    // Cross level 5 first, then keep earning XP past level 10 without picking.
+    let xp_to_5 = xp_for_level(5).unwrap();
+    w.grant_xp_to(pid, xp_to_5);
+    assert_eq!(w.player(pid).unwrap().pending_evolution, Some(5));
+
+    let xp_5_to_10 = xp_for_level(10).unwrap() - xp_to_5;
+    w.grant_xp_to(pid, xp_5_to_10);
+    assert!(w.player(pid).unwrap().level >= 10);
+
+    // Picking tier-1 evolution must immediately re-arm the level-10 gate.
+    w.evolve_player(pid, SproutClass::Warden);
+    assert_eq!(w.player(pid).unwrap().sprout_class, SproutClass::Warden);
+    assert_eq!(
+        w.player(pid).unwrap().pending_evolution,
+        Some(10),
+        "level-10 gate should re-arm immediately after deferred tier-1 pick"
+    );
+}
+
+
 

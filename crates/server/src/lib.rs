@@ -550,6 +550,69 @@ mod tests {
         assert_eq!(status, 401, "invalid credential rejected: {body}");
     }
 
+    /// Hardening rejections surface as HTTP 400: equipping a cosmetic into
+    /// the wrong category slot and claiming a battle pass tier without
+    /// enough battle pass XP are client errors, not server faults.
+    #[tokio::test]
+    async fn test_bad_request_rejections_for_equip_mismatch_and_battle_pass_xp() {
+        let (router, _state) = test_setup().await;
+
+        let (_, guest) = post_json(&router, "/api/auth/guest", json!({})).await;
+        let token = guest["session_token"].as_str().unwrap().to_string();
+
+        // Buy the battle pass (premium unlocked) and a skin.
+        for (sku, idem) in [
+            ("battle_pass_s1", "idem-bp-hardening-1"),
+            ("skin_daisy", "idem-skin-hardening-1"),
+        ] {
+            let (status, body) = post_json_auth(
+                &router,
+                "/api/shop/checkout",
+                json!({
+                    "sku": sku,
+                    "idem_key": idem,
+                    "payment_method": "sandbox_card",
+                    "card_number": "4242424242424242"
+                }),
+                Some(&token),
+            )
+            .await;
+            assert_eq!(status, 200, "purchase {sku}: {body}");
+        }
+
+        // Owned skin, but the wrong slot: 400 with a mismatch error.
+        let (status, body) = post_json_auth(
+            &router,
+            "/api/shop/equip",
+            json!({ "category": "tree", "item_id": "skin_daisy" }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 400, "equip mismatch must be 400: {body}");
+        assert!(body["error"].as_str().unwrap().contains("does not match"));
+
+        // Matching slot still works.
+        let (status, _) = post_json_auth(
+            &router,
+            "/api/shop/equip",
+            json!({ "category": "skin", "item_id": "skin_daisy" }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 200);
+
+        // Battle pass premium held but zero battle pass XP: claim is 400.
+        let (status, body) = post_json_auth(
+            &router,
+            "/api/shop/battle-pass/claim",
+            json!({ "tier": 1 }),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(status, 400, "tier claim without XP must be 400: {body}");
+        assert_eq!(body["error"].as_str().unwrap(), "insufficient battle pass XP");
+    }
+
     /// JSON-text helpers building raw `ClientMsg` wire payloads.
     struct ClientMsgJson;
     impl ClientMsgJson {

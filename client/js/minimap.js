@@ -19,9 +19,26 @@ export class Minimap {
    * @param {object} selfState     SelfHudState (unused marker source; kept for API)
    * @param {object} climateState  ClimateStateDto for heat overlay
    */
+  _diamond(ctx, x, y, r) { // rotated square centered on tile (x, y)
+    ctx.beginPath();
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y);
+    ctx.closePath(); ctx.fill(); }
+
+  _playerPulseRing(ctx, x, y, now) { // pulsing gold/white ring around the local player dot
+    const t = (now % 1200) / 1200; // one 1.2s breath cycle
+    const r = 3 + t * 5;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,215,0,0.9)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,255,255,${(0.7 * (1 - t)).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(x, y, r + 1, 0, 6.284); ctx.stroke();
+    ctx.restore(); }
+
   update(minimapPoints, selfState, climateState) {
     if (!this.ctx) return;
     const ctx = this.ctx;
+    const now = performance.now();
 
     // Base terrain.
     ctx.fillStyle = "#1c6340";
@@ -46,21 +63,31 @@ export class Minimap {
         ctx.fillStyle = "#2ecc71";
         ctx.fillRect(x, y, 1, 1);
       } else if (kind === "Sprout" || (selfId !== null && p.player_id === selfId)) {
-        // Local player: white/gold 3×3 indicator.
+        // Local player: white/gold 3×3 indicator + pulsing ring.
         if (selfId !== null && p.player_id === selfId) {
           ctx.fillStyle = "#ffd700";
           ctx.fillRect(x - 1, y - 1, 3, 3);
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(x, y, 1, 1);
+          this._playerPulseRing(ctx, x, y, now);
         } else {
           ctx.fillStyle = "#40E0D0";
           ctx.fillRect(x, y, 2, 2);
         }
       } else if (LUMBERJACK_KINDS.has(kind)) {
-        // Lumberjack / polluter dots.
-        const big = kind === "CeoPolluterBoss" || kind === "MegaLumberjack";
-        ctx.fillStyle = "#ff4757";
-        ctx.fillRect(x, y, big ? 3 : 2, big ? 3 : 2);
+        if (kind === "CeoPolluterBoss") { // purple diamond
+          ctx.fillStyle = "#b020f0";
+          this._diamond(ctx, x, y, 3);
+        } else if (kind === "MegaLumberjack") { // pulsing red diamond
+          const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.006));
+          ctx.fillStyle = `rgba(255,32,32,${pulse.toFixed(2)})`;
+          this._diamond(ctx, x, y, 3 + Math.round(pulse * 2));
+        } else {
+          // Lumberjack / polluter dots.
+          ctx.fillStyle = "#ff4757";
+          const big = kind === "BulldozerMech";
+          ctx.fillRect(x, y, big ? 3 : 2, big ? 3 : 2);
+        }
       } else if (p.team === 1) {
         // Player faction structures / units.
         ctx.fillStyle = "#40E0D0";
