@@ -72,6 +72,22 @@ export class HudController {
       sideBox.classList.toggle("open", willOpen);
       sideBox.classList.toggle("closed", !willOpen); });
     if (this.onToggleMenu) el("menu-button").addEventListener("click", this.onToggleMenu);
+    this._buildDeathBanner();
+  }
+
+  _buildDeathBanner() {
+    if (el("death-banner")) return;
+    const banner = document.createElement("div");
+    banner.id = "death-banner";
+    banner.className = "hidden";
+    const title = document.createElement("div");
+    title.className = "death-title";
+    title.textContent = "\uD83D\uDC80 YOU DIED";
+    const sub = document.createElement("div");
+    sub.className = "death-sub";
+    sub.textContent = "Respawning in a safe grove in a few seconds...";
+    banner.append(title, sub);
+    document.body.appendChild(banner);
   }
 
   _buildControlsGuide() {
@@ -105,6 +121,7 @@ export class HudController {
 
   update(selfState, climateState, selectedSlot, entities) {
     if (!selfState) return;
+    this._updateDeathBanner(selfState);
     this._setBar("resources", `${selfState.wood} 🪵`, `| ${selfState.biomass} 🌿 | ${selfState.carbon_credits ?? 0} ⚗`, Math.min(100, (selfState.wood / 500) * 100));
     this._setBar("carbon-emmision", `${Math.round(climateState?.carbon ?? 500)}/1000`,
       "Carbon emission", ((climateState?.carbon ?? 500) / 1000) * 100);
@@ -136,6 +153,23 @@ export class HudController {
     this._updateClassShowcase(selfState);
     this._updateBossBanner(entities);
     this.setSelectedSlot(selectedSlot === undefined ? this.selectedSlot : selectedSlot);
+  }
+
+  _updateDeathBanner(selfState) {
+    const banner = el("death-banner");
+    if (!banner) return;
+    const dead = selfState.hp <= 0 || selfState.entity_id === 0;
+    if (dead) {
+      banner.classList.remove("hidden");
+      // A death must never leave the evolution modal stuck half-open.
+      const evo = el("evolution-modal");
+      if (evo && !evo.classList.contains("hidden")) {
+        evo.classList.add("hidden");
+        this._shownEvoLevel = null;
+      }
+    } else {
+      banner.classList.add("hidden");
+    }
   }
 
   _className(selfState) {

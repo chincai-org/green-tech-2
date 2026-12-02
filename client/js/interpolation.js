@@ -59,7 +59,27 @@ export class SnapshotBuffer {
     if (this.snapshots.length >= MAX_SNAPSHOTS) this.snapshots.shift();
     this.snapshots.push({ recvMs: performance.now(), snap });
     this.lastAckSeq = snap.last_input_seq ?? this.lastAckSeq;
-    if (this.selfEntityId) {
+    // Re-bind self on EVERY snapshot: the server reassigns a brand-new
+    // entity_id on respawn, and reports entity_id 0 while the player is dead.
+    const nextSelfId = snap.self_state?.entity_id ?? 0;
+    if (nextSelfId === 0) {
+      // DEAD on the server: drop all prediction state and bail out so we
+      // never fabricate a ghost Sprout while waiting for respawn.
+      this.selfEntityId = 0;
+      this.localPos = null;
+      this.serverSelfPos = null;
+      this.dashImpulse = null;
+      return snap;
+    }
+    if (nextSelfId !== this.selfEntityId) {
+      // Initial spawn OR respawn with a brand-new entity_id: reset the
+      // prediction so localPos re-seeds to the new Sprout's exact spot below.
+      this.selfEntityId = nextSelfId;
+      this.localPos = null;
+      this.serverSelfPos = null;
+      this.dashImpulse = null;
+    }
+    {
       const self = (snap.entities || []).find((e) => e.id === this.selfEntityId);
       if (self) {
         this.serverSelfPos = { x: self.x, y: self.y };
@@ -210,7 +230,7 @@ export class SnapshotBuffer {
 
   /** Force the local player entity onto the predicted position. */
   _applyLocalPlayer(state) {
-    if (this.selfEntityId == null || !this.localPos) return state;
+    if (!this.selfEntityId || !this.localPos) return state; // dead: no ghost Sprout
     const idx = (state.entities || []).findIndex((e) => e.id === this.selfEntityId);
     if (idx >= 0) {
       state.entities[idx] = {

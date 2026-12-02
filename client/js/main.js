@@ -82,13 +82,24 @@ class Game {
   }
 
   _snapshot(snap) {
+    const wasDead = this.isDead();
     this.snapshots.pushSnapshot(snap);
     this.selfState = snap.self_state ?? this.selfState;
     this.climate = snap.climate ?? this.climate;
     for (const ev of snap.events || []) this._gameEvent(ev);
     const s = this.selfState;
+    if (wasDead && !this.isDead()) {
+      // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a
+      // false hurt sound / screen shake on the fresh Sprout.
+      this.lastSelfHp = s ? s.hp : null;
+    }
     if (s && this.lastSelfHp != null && s.hp < this.lastSelfHp) { this.particles.triggerShake(5, 0.2); this.audio.playCue("hurt"); }
     if (s) this.lastSelfHp = s.hp;
+  }
+
+  /** True while the local player is dead (no self state, 0 HP, or 0 entity_id). */
+  isDead() {
+    return !this.selfState || this.selfState.hp <= 0 || this.selfState.entity_id === 0;
   }
 
   _gameEvent(ev) {
@@ -181,6 +192,7 @@ class Game {
 
   /** Place the selected structure at world (x, y) with instant local feedback. */
   _placeAt(x, y, now) {
+    if (this.isDead()) return;
     const placedSlot = this.selectedSlot;
     const tx = Math.floor(x / 64), ty = Math.floor(y / 64);
     this.net.sendPlaceStructure(slotName(placedSlot), tx, ty);
@@ -196,6 +208,7 @@ class Game {
 
   /** Fire the class ability at the cursor (Space key or side-panel click). */
   useAbility() {
+    if (this.isDead()) return;
     const s = this.selfState;
     // Dash classes lunge toward the cursor locally before the server confirms.
     if (s && (s.ability_cooldown_remaining ?? 0) <= 0 && (s.energy ?? 0) >= 25 &&
@@ -209,6 +222,7 @@ class Game {
   }
   /** Primary action at world (x, y): chop/aim effects. */
   _primaryAction(x, y) {
+    if (this.isDead()) return;
     this.net.sendPrimaryAction(x, y);
     this.renderer.triggerSwing?.(this._aimAt({ worldX: x, worldY: y }));
     this.audio.playCue("chop");
@@ -233,8 +247,14 @@ class Game {
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
     const speed = sprint ? SPRINT_SPEED : WALK_SPEED;
 
+    // While dead: no input effects, no build mode, no prediction.
+    if (this.joined && this.isDead()) {
+      this.mouseDown = false;
+      if (this.selectedSlot != null) this.selectSlot(null);
+    }
+
     // Continuous local prediction every 60 FPS frame.
-    if (this.joined) this.snapshots.stepLocalPrediction(mx, my, speed, dt);
+    if (this.joined && !this.isDead()) this.snapshots.stepLocalPrediction(mx, my, speed, dt);
 
     if (this.joined && now - this.lastInputSent >= 1000 / TICK_SEND_HZ) {
       const aim = this._aimAt(this.mouse);
@@ -245,14 +265,14 @@ class Game {
 
     // Hold-to-chop: auto-fire the primary action while a mouse button or E
     // is held and no hotbar slot is selected for placement.
-    if (this.joined && this.selectedSlot == null &&
+    if (this.joined && !this.isDead() && this.selectedSlot == null &&
         (this.mouseDown || this.keys.has("KeyE")) &&
         now - this.lastActionFire >= CHOP_FIRE_INTERVAL_MS) {
       this.lastActionFire = now; this._primaryAction(this.mouse.worldX, this.mouse.worldY);
     }
 
     // Drag-to-build: keep placing on new tiles while a slot is selected & held.
-    if (this.joined && this.selectedSlot != null && this.mouseDown) {
+    if (this.joined && !this.isDead() && this.selectedSlot != null && this.mouseDown) {
       const tx = Math.floor(this.mouse.worldX / 64), ty = Math.floor(this.mouse.worldY / 64);
       const last = this.lastPlacedTile;
       if (last && (tx !== last.tx || ty !== last.ty) && now - last.time >= 150) {
@@ -268,8 +288,12 @@ class Game {
     const state = this.snapshots.getRenderState(now);
     if (state) {
       // Camera locked to the predicted local position: no relative jitter.
-      const localPos = this.snapshots.latestSelfPos();
-      this.camera.x = localPos.x; this.camera.y = localPos.y;
+      // While dead, latestSelfPos() falls back to world-center, so keep the
+      // camera parked at the last known death position instead of jumping.
+      if (!this.isDead()) {
+        const localPos = this.snapshots.latestSelfPos();
+        this.camera.x = localPos.x; this.camera.y = localPos.y;
+      }
       this.renderer.setCamera(this.camera.x, this.camera.y);
       const w = this.renderer.screenToWorld(this.mouse.x, this.mouse.y);
       this.mouse.worldX = w.x;

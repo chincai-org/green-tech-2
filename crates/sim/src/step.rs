@@ -73,6 +73,15 @@ impl World {
                 tile_x,
                 tile_y,
             } => {
+                // Dead players cannot build (and must not spend resources).
+                if self
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.entity_id.is_none())
+                    .unwrap_or(true)
+                {
+                    return;
+                }
                 let (target_x, target_y) = grid::tile_center(tile_x, tile_y);
                 let (player_x, player_y) = self
                     .players
@@ -128,6 +137,15 @@ impl World {
                 self.perform_use_ability(player_id, world_x, world_y);
             }
             ClientMsg::BuyTechPip { branch } => {
+                // Dead players cannot buy pips (no spending while dead).
+                if self
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.entity_id.is_none())
+                    .unwrap_or(true)
+                {
+                    return;
+                }
                 if let Some(p) = self.players.get_mut(&player_id) {
                     if economy::buy_pip(p, branch).is_some() {
                         self.metrics.tech_pips_bought += 1;
@@ -151,6 +169,15 @@ impl World {
                 }
             }
             ClientMsg::PlaceBounty { target_player_id } => {
+                // Dead players cannot place bounties (no spending while dead).
+                if self
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.entity_id.is_none())
+                    .unwrap_or(true)
+                {
+                    return;
+                }
                 let has_credits = self
                     .players
                     .get(&player_id)
@@ -173,6 +200,15 @@ impl World {
                 }
             }
             ClientMsg::SendEmote { emote_id } => {
+                // Dead players cannot emote.
+                if self
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.entity_id.is_none())
+                    .unwrap_or(true)
+                {
+                    return;
+                }
                 self.pending_events.push(GameEventDto::EmoteBubble {
                     player_id,
                     emote_id,
@@ -770,6 +806,29 @@ impl World {
             .map(|(pid, _)| pid)
     }
 
+    /// Removes a dead Police Officer and frees its spawn slot on the owning
+    /// station, so the station can keep producing replacement officers
+    /// instead of permanently leaking slots when officers die in combat.
+    fn remove_police_officer(&mut self, officer_id: EntityId) {
+        let station_id = match self.entity(officer_id).map(|e| &e.body) {
+            Some(EntityBody::PoliceOfficer { station_id, .. }) => *station_id,
+            _ => {
+                // Not an officer (or already gone): plain removal fallback.
+                self.remove_entity(officer_id);
+                return;
+            }
+        };
+        if let Some(e) = self.entity_mut(station_id) {
+            if let EntityBody::Structure {
+                spawned_officers, ..
+            } = &mut e.body
+            {
+                *spawned_officers = (*spawned_officers).saturating_sub(1);
+            }
+        }
+        self.remove_entity(officer_id);
+    }
+
     /// Resolves a dead Sprout: bounty payout, respawn timer, bot respawn.
     pub(crate) fn kill_sprout(
         &mut self,
@@ -829,6 +888,7 @@ impl World {
         self.respawn_timers
             .insert(victim_pid, RESPAWN_SECS + self.rng.next_f32() * 2.0);
         self.metrics.sprout_kills += 1;
+        self.last_death_pos.insert(victim_pid, (x, y));
         self.remove_entity(id);
 
         let killer_name = killer
@@ -1014,6 +1074,8 @@ impl World {
                             self.kill_lumberjack(tid, Some(p.owner));
                         } else if killed && kind == EntityKind::Sprout {
                             self.kill_sprout(tid, Some(p.owner), "projectile");
+                        } else if killed && kind == EntityKind::PoliceOfficer {
+                            self.remove_police_officer(tid);
                         }
                     }
                 }
@@ -1052,6 +1114,12 @@ impl World {
                     .unwrap_or(false)
                 {
                     self.kill_sprout(id, Some(p.owner), "projectile");
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind == EntityKind::PoliceOfficer)
+                    .unwrap_or(false)
+                {
+                    self.remove_police_officer(id);
                 } else {
                     self.remove_entity(id);
                 }
@@ -1115,7 +1183,26 @@ impl World {
         };
         for pid in respawn_ready {
             self.respawn_timers.remove(&pid);
-            self.spawn_sprout(pid);
+            if let Some(eid) = self.spawn_sprout(pid) {
+                // Respawn juice: leaf burst + banner at the new spawn point.
+                let (x, y) = self
+                    .entity(eid)
+                    .map(|e| (e.x, e.y))
+                    .unwrap_or((WORLD_SIZE * 0.5, WORLD_SIZE * 0.5));
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x,
+                    y,
+                    particle: "leaves".into(),
+                    count: 16,
+                    color: "#7dffa8".into(),
+                });
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x,
+                    y: y - 20.0,
+                    text: "\u{1f331} RESPAWNED!".into(),
+                    color: "#7dffa8".into(),
+                });
+            }
         }
 
         self.step_bots();
@@ -2032,7 +2119,7 @@ impl World {
                 lumberjack_attack(kind).1,
             );
 
-            // Target: nearest Tree > Structure > Sprout.
+            // Target: nearest Tree > Structure > Sprout > Police Officer.
             let target = self
                 .nearest_of_kinds(x, y, &[EntityKind::Tree], Self::LUMBERJACK_TARGET_RANGE)
                 .or_else(|| {
@@ -2040,6 +2127,14 @@ impl World {
                 })
                 .or_else(|| {
                     self.nearest_of_kinds(x, y, &[EntityKind::Sprout], Self::LUMBERJACK_TARGET_RANGE)
+                })
+                .or_else(|| {
+                    self.nearest_of_kinds(
+                        x,
+                        y,
+                        &[EntityKind::PoliceOfficer],
+                        Self::LUMBERJACK_TARGET_RANGE,
+                    )
                 });
 
             let mut new_attack_cd = self
@@ -2183,6 +2278,18 @@ impl World {
                             }
                             if killed {
                                 self.kill_sprout(tid, None, "lumberjack");
+                            }
+                        }
+                        Some(k) if k == EntityKind::PoliceOfficer => {
+                            // Lumberjacks fight back against Police Officers
+                            // hunting them; a killed officer frees its station
+                            // spawn slot via `remove_police_officer`.
+                            let killed = self
+                                .entity_mut(tid)
+                                .map(|e| e.take_damage(attack_dmg))
+                                .unwrap_or(false);
+                            if killed {
+                                self.remove_police_officer(tid);
                             }
                         }
                         _ => {
@@ -2412,8 +2519,10 @@ impl World {
             viewport_w.max(1600.0) * 0.75,
             viewport_h.max(1000.0) * 0.75,
         );
-        // Dead players (entity_id == None) still get a full snapshot centered
-        // on the world middle with hp 0, so the client never freezes on death.
+        // Dead players (entity_id == None) still get a full snapshot with hp 0,
+        // centered on the spot where they died (so the camera never jumps to
+        // the map center on death); the map middle is only a fresh-join
+        // fallback when no death position is known.
         let (eid, sx, sy, hp, max_hp, ability_cd) = match p
             .entity_id
             .and_then(|eid| self.entity(eid))
@@ -2442,14 +2551,14 @@ impl World {
                     ability_cd,
                 )
             }
-            None => (
-                0,
-                WORLD_SIZE * 0.5,
-                WORLD_SIZE * 0.5,
-                0,
-                100,
-                (0.0, 1.0, [0.0; 5]),
-            ),
+            None => {
+                let (dx, dy) = self
+                    .last_death_pos
+                    .get(&player_id)
+                    .copied()
+                    .unwrap_or((WORLD_SIZE * 0.5, WORLD_SIZE * 0.5));
+                (0, dx, dy, 0, 100, (0.0, 1.0, [0.0; 5]))
+            }
         };
 
         let mut entities: Vec<EntitySnapshotDto> = Vec::new();

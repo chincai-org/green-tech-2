@@ -90,6 +90,10 @@ pub struct World {
     climate_second_accum: f32,
     /// Respawn countdowns for players whose Sprout died.
     respawn_timers: BTreeMap<PlayerId, f32>,
+    /// Last death position per player: keeps the dead player's camera at the
+    /// spot where they died (instead of jumping to the map center) until the
+    /// respawn timer completes.
+    last_death_pos: BTreeMap<PlayerId, (f32, f32)>,
     /// Per-tick cache of Lumberjack-faction positions (rebuilt at the top of
     /// `step`) so structure/officer/bot targeting is O(live_lumberjacks),
     /// not a full entity-arena scan per caller.
@@ -150,6 +154,7 @@ impl World {
             bounties: Vec::new(),
             climate_second_accum: 0.0,
             respawn_timers: BTreeMap::new(),
+            last_death_pos: BTreeMap::new(),
             lumberjack_cache: Vec::new(),
         };
 
@@ -448,7 +453,15 @@ impl World {
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
         if let Some(p) = self.players.get_mut(&player_id) {
             p.entity_id = Some(id);
+            // Fresh spawn: full energy and a clean input state so a respawned
+            // Sprout never inherits the death-time momentum/sprint drain.
+            p.energy = START_ENERGY as f32;
+            p.last_input.move_x = 0.0;
+            p.last_input.move_y = 0.0;
+            p.last_input.sprint = false;
         }
+        // Death position is no longer needed once the player is live again.
+        self.last_death_pos.remove(&player_id);
         Some(id)
     }
 
@@ -755,6 +768,7 @@ impl World {
             self.players.remove(&bot_id);
             self.bots.remove(&bot_id);
             self.respawn_timers.remove(&bot_id);
+            self.last_death_pos.remove(&bot_id);
         }
         let pid = self.fresh_player(
             display_name,
@@ -874,6 +888,7 @@ impl World {
         }
         self.players.remove(&player_id);
         self.respawn_timers.remove(&player_id);
+        self.last_death_pos.remove(&player_id);
         // Refill to LOBBY_SIZE with a fresh bot.
         let personality = ai_bots::roll_personality(&mut self.rng);
         let name = ai_bots::BOT_NAMES

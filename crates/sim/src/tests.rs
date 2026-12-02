@@ -446,3 +446,49 @@ fn test_hotbar_structures_and_abilities() {
         "melee should defeat the nearby lumberjack"
     );
 }
+
+#[test]
+fn test_human_death_and_respawn_lifecycle() {
+    let mut w = World::new(77);
+    let (pid, eid) = w.add_human_player(
+        "Mortal".into(),
+        150,
+        UnlockedPipsDto::default(),
+        green_tech_protocol::EquippedCosmeticsDto::default(),
+        false,
+    );
+    let (death_x, death_y) = {
+        let e = w.entity(eid).unwrap();
+        (e.x, e.y)
+    };
+
+    // Kill the human player directly.
+    w.kill_sprout(eid, None, "test");
+    assert!(w.player(pid).unwrap().entity_id.is_none());
+
+    // Dead snapshot must keep entity_id == 0, hp == 0, and stay centered near death_x/y.
+    let dead_snap = w
+        .build_snapshot_for_player(pid, 1280.0, 720.0, &[])
+        .expect("dead player still receives snapshots");
+    match dead_snap {
+        green_tech_protocol::ServerMsg::Snapshot { self_state, .. } => {
+            assert_eq!(self_state.entity_id, 0);
+            assert_eq!(self_state.hp, 0);
+        }
+        _ => panic!("expected Snapshot"),
+    }
+    assert_eq!(w.last_death_pos.get(&pid).copied(), Some((death_x, death_y)));
+
+    // Step 6 seconds -> respawn timer completes and spawns a brand new Sprout entity_id.
+    for _ in 0..(30 * 6) {
+        w.step(&[]);
+    }
+    let new_eid = w
+        .player(pid)
+        .unwrap()
+        .entity_id
+        .expect("human player should respawn after RESPAWN_SECS");
+    assert_ne!(new_eid, eid);
+    assert!(w.entity(new_eid).unwrap().hp > 0);
+    assert!(!w.last_death_pos.contains_key(&pid));
+}
