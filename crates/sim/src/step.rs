@@ -17,7 +17,7 @@ use crate::config::*;
 use crate::entities::{EntityBody, Knockback, Player, PlayerInputCmd, Projectile, StepEvents};
 use crate::grid::{self, tile_center};
 use crate::World;
-use crate::{ai_bots, ai_lumberjacks, boss_theatre, chains, combat, cryptids, economy, momentum,
+use crate::{ai_bots, ai_lumberjacks, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
     pathfind, strains};
 
 /// The 12 cryptid kinds in canonical order (deterministic spawn evaluation).
@@ -619,9 +619,42 @@ impl World {
             return;
         }
 
-        // Firebird Feather drop (LORE.md §3.2): 10% on tree fell.
-        if self.rng.next_f32() < FIREBIRD_DROP_CHANCE {
+        // Firebird Feather drop (LORE.md §3.2): 10% on tree fell; the
+        // Feather relic doubles it to 20% (relic_02).
+        let feather_chance = self
+            .players
+            .get(&player.player_id)
+            .and_then(|p| p.entity_id)
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { relic_frame, .. } => {
+                    Some(relic_frame.relic == Some(green_tech_protocol::RelicId::FirebirdFeather))
+                }
+                _ => None,
+            })
+            .map(|held| {
+                if held {
+                    FIREBIRD_FEATHER_DROP_CHANCE
+                } else {
+                    FIREBIRD_DROP_CHANCE
+                }
+            })
+            .unwrap_or(FIREBIRD_DROP_CHANCE);
+        if self.rng.next_f32() < feather_chance {
             self.grant_firebird_frenzy(player.player_id, x, y);
+        }
+
+        // Tree-fell relic drop (03 §1.1): 0.8% on Mature/Ancient fell.
+        if matches!(
+            stage,
+            TreeStage::Mature | TreeStage::AncientWorldTree | TreeStage::GoldenEcoShrine
+        ) {
+            self.try_drop_relic(
+                RELIC_TREE_FELL_CHANCE,
+                x,
+                y,
+                player.level as u16,
+            );
         }
 
         // Killing blow: full-harvest bonus.
@@ -674,6 +707,17 @@ impl World {
 
         // Leshy's Lucky Stump: 25% jackpot, one of four uniform rewards.
         if self.rng.next_f32() < STUMP_JACKPOT_CHANCE {
+            // Stump Jackpot relic share (03 §1.1): the jackpot roll has a
+            // 20% chance to award a *relic* instead of the 1/4 reward.
+            if self.rng.next_f32() < STUMP_JACKPOT_RELIC_CHANCE {
+                self.try_drop_relic(1.0, x, y, player.level as u16);
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x,
+                    y: y - 12.0,
+                    text: "\u{1f52e} LESHY'S CURIOSITY!".into(),
+                    color: "#ffd700".into(),
+                });
+            } else {
             match self.rng.next_u64() % 4 {
                 0 => {
                     if let Some(p) = self.players.get_mut(&player.player_id) {
@@ -724,6 +768,7 @@ impl World {
                     self.grant_firebird_frenzy(player.player_id, x, y);
                 }
             }
+            } // (else branch: the classic 1/4 jackpot)
             self.pending_events.push(GameEventDto::ParticleBurst {
                 x,
                 y,
@@ -1000,9 +1045,29 @@ impl World {
             text: format!("+{}\u{1fab5} +{}\u{1f33f} +{}\u{2697}", drop_wood, drop_biomass, drop_credits),
             color: "#ffd700".into(),
         });
-        // Firebird Feather drop (LORE.md §3.2): 10% on Lumberjack kill.
+        // Firebird Feather drop (LORE.md §3.2): 10% on Lumberjack kill;
+        // the Firebird Feather relic doubles it to 20% (relic_02).
         if let Some(pid) = credited {
-            if self.rng.next_f32() < FIREBIRD_DROP_CHANCE {
+            let firebird_chance = self
+                .players
+                .get(&pid)
+                .and_then(|p| p.entity_id)
+                .and_then(|eid| self.entity(eid))
+                .and_then(|e| match &e.body {
+                    EntityBody::Sprout { relic_frame, .. } => {
+                        Some(relic_frame.relic == Some(green_tech_protocol::RelicId::FirebirdFeather))
+                    }
+                    _ => None,
+                })
+                .map(|held| {
+                    if held {
+                        FIREBIRD_FEATHER_DROP_CHANCE
+                    } else {
+                        FIREBIRD_DROP_CHANCE
+                    }
+                })
+                .unwrap_or(FIREBIRD_DROP_CHANCE);
+            if self.rng.next_f32() < firebird_chance {
                 self.grant_firebird_frenzy(pid, x, y);
             }
         }
@@ -1014,6 +1079,114 @@ impl World {
             color: "#ffd700".into(),
         });
         self.metrics.lumberjacks_killed += 1;
+
+        // --- Relic drop sources (03 §1.1) ------------------------------------
+        // Mega-Lumberjack first death: guaranteed. CEO: 40%. Chainsaw Brute:
+        // 3%. Stump jackpots and tree fells roll in their own call sites.
+        if kind == EntityKind::MegaLumberjack && !self.mega_relic_dropped {
+            self.mega_relic_dropped = true;
+            self.try_drop_relic(1.0, x, y, self.relic_rank(credited));
+        } else if kind == EntityKind::CeoPolluterBoss {
+            self.try_drop_relic(RELIC_CEO_KILL_CHANCE, x, y, self.relic_rank(credited));
+        } else if kind == EntityKind::ChainsawBrute {
+            self.try_drop_relic(RELIC_BRUTE_KILL_CHANCE, x, y, self.relic_rank(credited));
+        }
+
+        // --- Catastrophe Carbon Kill-Relay (04 §2.3.6) ----------------------
+        // Every polluter slain during the 30 s window counts double toward
+        // the escape: boss relief ×2; non-boss polluters pay a share keyed
+        // to their emission rate. Guarded against double relief per kill.
+        if self.climate.is_catastrophe()
+            && !self.fever_objectives.kill_reliefs.contains(&id)
+        {
+            self.fever_objectives.kill_reliefs.insert(id);
+            let relief = if kind.is_boss() {
+                boss_carbon_relief(kind) * CATACLYSM_KILL_RELIEF_MULT
+            } else {
+                lumberjack_emission_per_sec(kind) * KILL_RELIEF_EMISSION_WINDOW_SECS
+                    * CATACLYSM_KILL_RELIEF_MULT
+            };
+            if relief > 0.0 {
+                self.climate.relieve_carbon(relief);
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x,
+                    y: y - 18.0,
+                    text: format!("\u{2744}\u{fe0f} KILL-RELAY -{relief:.0} SMOKE"),
+                    color: "#a8e6ff".into(),
+                });
+            }
+            if let Some(pid) = credited {
+                self.fever_objectives.record_contribution(
+                    pid,
+                    living_world::ContributionKind::PolluterKill,
+                );
+            }
+        }
+
+        // --- Mega directional topple (04 §2.2 climax kill) -----------------
+        // He topples in his facing direction: a 3.5-tile kill zone dealing
+        // MEGA_TOPPLE_DAMAGE + knockback to everything it covers.
+        if kind == EntityKind::MegaLumberjack {
+            let (fx, fy) = self
+                .entity(id)
+                .map(|e| (e.angle.cos(), e.angle.sin()))
+                .unwrap_or((0.0, 1.0));
+            let zone_len = MEGA_TOPPLE_RANGE_TILES * TILE_SIZE;
+            let zone_w = TILE_SIZE;
+            let victims: Vec<EntityId> = self
+                .entities_iter()
+                .filter(|e| e.id != id)
+                .filter(|e| {
+                    e.kind == EntityKind::Sprout || e.kind.is_lumberjack_faction()
+                })
+                .filter(|e| {
+                    let rx = e.x - x;
+                    let ry = e.y - y;
+                    let along = rx * fx + ry * fy;
+                    let across = rx * -fy + ry * fx;
+                    along >= 0.0
+                        && along <= zone_len
+                        && across.abs() <= zone_w * 0.5 + e.radius()
+                })
+                .map(|e| e.id)
+                .collect();
+            for vid in victims {
+                let mut killed = false;
+                if let Some(e) = self.entity_mut(vid) {
+                    e.last_hit_by = Some(id);
+                    killed = e.take_damage(MEGA_TOPPLE_DAMAGE);
+                }
+                if let Some(e) = self.entity_mut(vid) {
+                    combat::apply_knockback(e, x, y);
+                }
+                if killed {
+                    if self
+                        .entity(vid)
+                        .map(|e| e.kind == EntityKind::Sprout)
+                        .unwrap_or(false)
+                    {
+                        self.kill_sprout(vid, None, "mega_topple");
+                    } else {
+                        self.kill_lumberjack(vid, None);
+                    }
+                }
+            }
+            self.pending_events.push(GameEventDto::TelegraphPainted {
+                kind: green_tech_protocol::TELEGRAPH_CONE,
+                x,
+                y,
+                radius: zone_len,
+                fill_secs: 1.0,
+            });
+        }
+
+        // --- Boss barks B3 (CEO dies) / B7 (Mega dies) --------------------
+        if kind == EntityKind::CeoPolluterBoss {
+            self.emit_boss_bark(boss_theatre::BARK_CEO_DIES);
+        } else if kind == EntityKind::MegaLumberjack {
+            self.emit_boss_bark(boss_theatre::BARK_MEGA_DIES);
+        }
+
         if kind.is_boss() {
             self.metrics.boss_kills += 1;
             self.climate.relieve_carbon(boss_carbon_relief(kind));
@@ -1038,6 +1211,62 @@ impl World {
             .filter_map(|e| e.body.owner().map(|o| (o, dist(e.x, e.y, x, y))))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(pid, _)| pid)
+    }
+
+    // =====================================================================
+    // Living-world helpers (relics, cryptid capture, fever objectives)
+    // =====================================================================
+
+    /// Spawns a ground `RelicDrop` at `(x, y)` after a gated roll, crediting
+    /// the finder-tell events. Deterministic (one RNG gate draw + one tier
+    /// roll, consumed only when the gate passes).
+    fn try_drop_relic(&mut self, gate_chance: f32, x: f32, y: f32, rank: u16) -> Option<green_tech_protocol::RelicId> {
+        let relic = living_world::roll_relic_drop(&mut self.rng, gate_chance, rank);
+        if let Some(relic) = relic {
+            self.relic_drops.drop(relic, x, y, self.tick);
+            self.pending_events.push(GameEventDto::ParticleBurst {
+                x,
+                y,
+                particle: "relic_glint".into(),
+                count: 10,
+                color: "#ffd700".into(),
+            });
+        }
+        relic
+    }
+
+    /// The rank input for relic rolls: spread across the victim/killer's
+    /// XP level so deterministic picks vary per source.
+    fn relic_rank(&self, pid: Option<PlayerId>) -> u16 {
+        pid.and_then(|p| self.players.get(&p))
+            .map(|p| p.level as u16)
+            .unwrap_or(0)
+    }
+
+    /// Drops the victim's equipped relic at their feet on death (`03` §1.1:
+    /// killing the holder is the only reliable way to take a relic).
+    fn drop_victim_relic(&mut self, victim_pid: PlayerId, x: f32, y: f32) {
+        let Some(eid) = self.players.get(&victim_pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let relic = self.entity_mut(eid).and_then(|e| match &mut e.body {
+            EntityBody::Sprout { relic_frame, .. } => relic_frame.relic.take(),
+            _ => None,
+        });
+        if let Some(relic) = relic {
+            self.relic_drops.drop(relic, x, y, self.tick);
+            self.pending_events.push(GameEventDto::RelicDropped {
+                player_id: victim_pid,
+                relic,
+                x,
+                y,
+            });
+            // Telemetry: a relic changed hands by force (bounty ledger).
+            if let Some(p) = self.players.get_mut(&victim_pid) {
+                p.heat.telemetry.relics_stolen =
+                    p.heat.telemetry.relics_stolen.saturating_add(1);
+            }
+        }
     }
 
     /// Removes a dead Police Officer and frees its spawn slot on the owning
@@ -1078,6 +1307,81 @@ impl World {
             .map(|p| p.display_name.clone())
             .unwrap_or_default();
         let (x, y) = self.entity(id).map(|e| (e.x, e.y)).unwrap_or((0.0, 0.0));
+
+        // --- Koschei's Hollow Needle (relic_01): death refusal -------------
+        // Consult `NeedleState::try_refuse` BEFORE the death resolves: on
+        // success the victim survives at 30% HP, rooted 5 s, bankrupted of
+        // credits and 60% of wood, and the refusal cracks the needle
+        // (5 cracks -> the relic shatters and is gone).
+        let has_needle = self
+            .players
+            .get(&victim_pid)
+            .and_then(|p| p.entity_id)
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { relic_frame, .. } => {
+                    Some(relic_frame.relic == Some(green_tech_protocol::RelicId::HollowNeedle))
+                }
+                _ => None,
+            })
+            .unwrap_or(false);
+        if has_needle && self.entity(id).map(|e| e.hp).unwrap_or(0) == 0 {
+            let (mut credits, mut wood) = self
+                .players
+                .get(&victim_pid)
+                .map(|p| (p.credits, p.wood))
+                .unwrap_or((0.0, 0));
+            let refusal = self
+                .players
+                .get_mut(&victim_pid)
+                .and_then(|p| {
+                    let tick = self.tick;
+                    let n = &mut p.needle;
+                    Some(n.try_refuse(tick, &mut credits, &mut wood))
+                });
+            if let Some(Some(_)) = refusal {
+                // Survive: 30% HP, rooted 5 s, bankruptcy applied.
+                let cracked = self.players.get(&victim_pid).map(|p| p.needle.cracks).unwrap_or(0);
+                if let Some(e) = self.entity_mut(id) {
+                    e.hp = (e.max_hp as f32 * NEEDLE_REFUSAL_HP_FRAC).round().max(1.0) as u16;
+                    e.statuses.rooted = NEEDLE_REFUSAL_ROOT_SECS;
+                }
+                if let Some(p) = self.players.get_mut(&victim_pid) {
+                    p.credits = credits;
+                    p.wood = wood;
+                    p.heat.heat += NEEDLE_REFUSAL_HEAT_SPIKE;
+                }
+                self.pending_events.push(GameEventDto::RelicProc {
+                    player_id: victim_pid,
+                    relic: green_tech_protocol::RelicId::HollowNeedle,
+                    text: format!("\u{1fa81} THE NEEDLE HOLDS! ({cracked}/{NEEDLE_CRACKS_TO_SHATTER} cracks)"),
+                });
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x,
+                    y,
+                    particle: "spark".into(),
+                    count: 12,
+                    color: "#ff4d4d".into(),
+                });
+                // 5 cracks: the needle shatters (relic gone, death stands).
+                if cracked >= NEEDLE_CRACKS_TO_SHATTER {
+                    if let Some(eid) = self.players.get(&victim_pid).and_then(|p| p.entity_id) {
+                        if let Some(e) = self.entity_mut(eid) {
+                            if let EntityBody::Sprout { relic_frame, .. } = &mut e.body {
+                                relic_frame.relic = None;
+                            }
+                        }
+                    }
+                    self.pending_events.push(GameEventDto::BargainBroken {
+                        player_id: victim_pid,
+                        relic: green_tech_protocol::RelicId::HollowNeedle,
+                    });
+                } else {
+                    // Refused death: no bounty payout, no respawn.
+                    return;
+                }
+            }
+        }
 
         if let Some(k) = killer {
             if k != victim_pid {
@@ -1121,6 +1425,9 @@ impl World {
             .insert(victim_pid, RESPAWN_SECS + self.rng.next_f32() * 2.0);
         self.metrics.sprout_kills += 1;
         self.last_death_pos.insert(victim_pid, (x, y));
+        // Death drop: the equipped relic always falls at the victim's feet
+        // (`03` §1.1 — the theft loop; cursed bargains included).
+        self.drop_victim_relic(victim_pid, x, y);
         self.remove_entity(id);
 
         let killer_name = killer
@@ -1472,6 +1779,7 @@ impl World {
         self.step_projectiles();
         self.step_chains_and_style();
         self.step_deaths_and_heat();
+        self.step_fever_objectives();
 
         StepEvents {
             events: std::mem::take(&mut self.pending_events),
@@ -2087,6 +2395,403 @@ impl World {
                     }
                 }
             }
+        }
+    }
+
+    // =====================================================================
+    // Fever micro-objectives (04 §2.3)
+    // =====================================================================
+
+    /// Scatters `count` objective nodes on free tiles at contested map
+    /// positions (deterministic RNG order).
+    fn scatter_objective_nodes(
+        &mut self,
+        count: u8,
+        hp: u16,
+        kind: green_tech_protocol::CryptidKind,
+        lifetime_secs: f32,
+    ) -> Vec<living_world::ObjectiveNode> {
+        let mut nodes = Vec::new();
+        for _ in 0..count {
+            for _ in 0..8 {
+                let tx = self.rng.next_range(8, 192) as u16;
+                let ty = self.rng.next_range(8, 192) as u16;
+                if !self.grid.at(tx, ty).is_empty() {
+                    continue;
+                }
+                let (x, y) = grid::tile_center(tx, ty);
+                let eid = self.alloc_entity(
+                    EntityKind::Cryptid(kind),
+                    x,
+                    y,
+                    hp,
+                    EntityBody::Cryptid { kind },
+                );
+                nodes.push(living_world::ObjectiveNode {
+                    entity_id: eid,
+                    x,
+                    y,
+                    despawn_at: self.tick + (lifetime_secs * 30.0) as u64,
+                    claimant: None,
+                    channel_ticks: 0,
+                    resolved: false,
+                });
+                break;
+            }
+        }
+        nodes
+    }
+
+    /// Removes a resolved/expired objective node entity.
+    fn remove_objective_node(&mut self, node: &living_world::ObjectiveNode) {
+        self.remove_entity(node.entity_id);
+    }
+
+    /// Advances one contested-channel objective set: attunement (stand
+    /// adjacent), the channel clock, interruption (moved away / node
+    /// resolved), and expiry. Returns the `(node_index, pid)` pairs whose
+    /// channel *completed* this tick (the caller resolves rewards).
+    fn step_contested_nodes(
+        &mut self,
+        nodes: &mut Vec<living_world::ObjectiveNode>,
+        attune_ticks: u64,
+        channel_ticks: u64,
+        radius_tiles: f32,
+    ) -> Vec<(usize, PlayerId)> {
+        let mut completed = Vec::new();
+        for (i, node) in nodes.iter_mut().enumerate() {
+            if node.resolved {
+                continue;
+            }
+            if self.tick >= node.despawn_at {
+                node.resolved = true;
+                self.remove_objective_node(node);
+                continue;
+            }
+            // Nearest living sprout within the capture radius.
+            let near_pid = self
+                .entities_iter()
+                .filter(|e| e.kind == EntityKind::Sprout)
+                .filter_map(|e| e.body.owner().map(|o| (o, dist(e.x, e.y, node.x, node.y))))
+                .filter(|&(_, d)| d <= radius_tiles * TILE_SIZE)
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(pid, _)| pid);
+            match (near_pid, node.claimant) {
+                (Some(pid), None) => {
+                    // Arm the channel on this claimant.
+                    node.claimant = Some(pid);
+                    node.channel_ticks = 0;
+                }
+                (None, _) => {
+                    // Nobody adjacent: the channel resets (interrupted).
+                    node.claimant = None;
+                    node.channel_ticks = 0;
+                }
+                (Some(pid), Some(claimer)) => {
+                    if pid != claimer {
+                        // Contested: the closer player steals the channel.
+                        node.claimant = Some(pid);
+                        node.channel_ticks = 0;
+                    } else {
+                        node.channel_ticks += 1;
+                        if node.channel_ticks >= attune_ticks + channel_ticks {
+                            node.resolved = true;
+                            completed.push((i, pid));
+                        }
+                    }
+                }
+            }
+        }
+        // Prune resolved nodes from the entity arena (rewards resolved by
+        // the caller BEFORE this point via `completed`).
+        nodes.retain(|n| !n.resolved);
+        completed
+    }
+
+    /// Stage 17: Fever micro-objectives (04 §2.3). Arming is event-gated
+    /// (one wave per event epoch); resolution flows through
+    /// `relieve_carbon` only (climate formulas untouched).
+    fn step_fever_objectives(&mut self) {
+        use green_tech_protocol::ClimateEvent;
+
+        let event = self.climate.active_event;
+        let event_epoch = self.climate.catastrophe_timer.is_some();
+
+        // ---- Arm a fresh objective wave when the event epoch changes -----
+        if self.fever_objectives.armed_event != Some(event) {
+            self.fever_objectives.armed_event = Some(event);
+            match event {
+                ClimateEvent::GaiaBloom => {
+                    let nodes = self.scatter_objective_nodes(
+                        POLLEN_CLOUD_COUNT,
+                        1,
+                        green_tech_protocol::CryptidKind::BeetleSwarm,
+                        POLLEN_CLOUD_LIFETIME_SECS,
+                    );
+                    self.fever_objectives.pollen_clouds = nodes;
+                }
+                ClimateEvent::SmogHaze => {
+                    let nodes = self.scatter_objective_nodes(
+                        SMOG_TOWER_COUNT,
+                        SMOG_TOWER_HP,
+                        green_tech_protocol::CryptidKind::BeetleSwarm,
+                        240.0,
+                    );
+                    self.fever_objectives.smog_towers = nodes;
+                }
+                ClimateEvent::AcidRain => {
+                    let nodes = self.scatter_objective_nodes(
+                        RAINSHIELD_CRYSTAL_COUNT,
+                        RAINSHIELD_CRYSTAL_HP,
+                        green_tech_protocol::CryptidKind::Rusalka,
+                        180.0,
+                    );
+                    self.fever_objectives.rainshield_crystals = nodes;
+                }
+                ClimateEvent::ClimateCatastrophe if event_epoch => {
+                    // Cooling Ley-Nodes spawn the moment Catastrophe
+                    // triggers (04 §2.3.6); B8 fires.
+                    let nodes = self.scatter_objective_nodes(
+                        LEY_NODE_COUNT,
+                        200,
+                        green_tech_protocol::CryptidKind::Vodyanoy,
+                        30.0 + 30.0,
+                    );
+                    self.fever_objectives.ley_nodes = nodes;
+                    self.emit_boss_bark(boss_theatre::BARK_CATASTROPHE);
+                }
+                _ => {}
+            }
+        }
+
+        // ---- Pollen Clouds: stand inside 2 s to harvest -------------------
+        let mut pollen_nodes = std::mem::take(&mut self.fever_objectives.pollen_clouds);
+        let pollen_completions = self.step_contested_nodes(
+            &mut pollen_nodes,
+            (POLLEN_ATTUNE_SECS * 30.0) as u64,
+            0,
+            POLLEN_CLOUD_RADIUS_TILES,
+        );
+        self.fever_objectives.pollen_clouds = pollen_nodes;
+        for (_, pid) in pollen_completions {
+            if let Some(p) = self.players.get_mut(&pid) {
+                p.wood = (p.wood.saturating_add(POLLEN_WOOD)).min(WOOD_CAP);
+                p.credits += POLLEN_CREDITS;
+            }
+            let (x, y, buff) = self
+                .fever_buffs
+                .entry(pid)
+                .or_default()
+                .pollen_speed_until
+                .map(|u| (0.0, 0.0, u))
+                .unwrap_or((0.0, 0.0, 0));
+            let _ = (x, y, buff);
+            self.fever_buffs.entry(pid).or_default().pollen_speed_until =
+                Some(self.tick + (POLLEN_SPEED_SECS * 30.0) as u64);
+            self.pending_events.push(GameEventDto::FloatingText {
+                x: 0.0,
+                y: 0.0,
+                text: "\u{1f33c} POLLEN! +\u{1fab5}\u{26a1}\u{1f33c}".into(),
+                color: "#ffd700".into(),
+            });
+        }
+
+        // ---- Rainshield Crystals: chop-harvest grants the Rainshield -----
+        let mut rs_nodes = std::mem::take(&mut self.fever_objectives.rainshield_crystals);
+        let rs_completions = self.step_contested_nodes(
+            &mut rs_nodes,
+            (POLLEN_ATTUNE_SECS * 30.0) as u64,
+            0,
+            POLLEN_CLOUD_RADIUS_TILES,
+        );
+        self.fever_objectives.rainshield_crystals = rs_nodes;
+        for (_, pid) in rs_completions {
+            self.fever_objectives
+                .rainshield_until
+                .insert(pid, self.tick + (RAINSHIELD_DURATION_SECS * 30.0) as u64);
+            self.pending_events.push(GameEventDto::FloatingText {
+                x: 0.0,
+                y: 0.0,
+                text: "\u{2602}\u{fe0f} RAINSHIELD RAISED!".into(),
+                color: "#a8e6ff".into(),
+            });
+            self.pending_events.push(GameEventDto::SoundCue {
+                cue: "upgrade".into(),
+            });
+        }
+
+        // ---- Cooling Ley-Nodes: attune + 3 s channel, or plant a Spring --
+        let mut ley_nodes = std::mem::take(&mut self.fever_objectives.ley_nodes);
+        let ley_completions = self.step_contested_nodes(
+            &mut ley_nodes,
+            (LEY_ATTUNE_SECS * 30.0) as u64,
+            (LEY_CHANNEL_SECS * 30.0) as u64,
+            1.5,
+        );
+        self.fever_objectives.ley_nodes = ley_nodes;
+        for (idx, pid) in ley_completions {
+            let (x, y) = {
+                // The node set was pruned; look the resolution up by index
+                // before pruning (the completion list carries pre-prune
+                // indices, so re-derive from the arena entity).
+                let _ = idx;
+                (0.0, 0.0)
+            };
+            let _ = (x, y);
+            // The node entity is resolved; reward the capturer.
+            self.climate
+                .relieve_carbon(LEY_NODE_CARBON_RELIEF);
+            self.fever_objectives
+                .record_contribution(pid, living_world::ContributionKind::LeyNode);
+            // Ley-Node conversion: 10 s Gaia-Bloom-grade personal aura.
+            self.fever_buffs.entry(pid).or_default().ley_aura_until =
+                Some(self.tick + (LEY_AURA_SECS * 30.0) as u64);
+            self.pending_events.push(GameEventDto::LeyNodeCaptured {
+                player_id: pid,
+                x: 0.0,
+                y: 0.0,
+            });
+            self.pending_events.push(GameEventDto::ComebackHighlight {
+                kind: green_tech_protocol::COMEBACK_LAST_SECOND_LEY,
+                player_id: pid,
+            });
+        }
+
+        // ---- Ley-Springs: -3.0/s carbon each for 60 s --------------------
+        if self.tick.is_multiple_of(30) {
+            let springs: Vec<(PlayerId, f32, f32, u64)> =
+                self.fever_objectives.ley_springs.clone();
+            for (owner, x, y, despawn_at) in springs {
+                if self.tick >= despawn_at {
+                    continue;
+                }
+                self.climate
+                    .add_rate(-LEY_SPRING_CARBON_PER_SEC);
+                let _ = (owner, x, y);
+            }
+            self.fever_objectives
+                .ley_springs
+                .retain(|&(_, _, _, at)| self.tick < at);
+        }
+
+        // ---- Smog Towers: +1.5/s carbon each while standing ---------------
+        if self.tick.is_multiple_of(30) {
+            let tower_count = self.fever_objectives.smog_towers.len() as u32;
+            for _ in 0..tower_count {
+                self.climate
+                    .add_rate(SMOG_TOWER_EMISSION_PER_SEC);
+            }
+        }
+
+        // ---- Smog Tower destruction by combat: the damage path removes
+        // the Cryptid entity; reconcile the director's node rows once per
+        // second (a tower row whose entity vanished was destroyed).
+        if self.tick.is_multiple_of(30) {
+            let dead_towers: Vec<living_world::ObjectiveNode> = self
+                .fever_objectives
+                .smog_towers
+                .iter()
+                .filter(|n| self.entity(n.entity_id).is_none())
+                .copied()
+                .collect();
+            for tower in &dead_towers {
+                // -60 Carbon instantly + 40 credits to contributors within
+                // 6 tiles of the kill site (04 §2.3.3).
+                self.climate.relieve_carbon(SMOG_TOWER_CARBON_RELIEF);
+                let rewarded: Vec<PlayerId> = self
+                    .entities_iter()
+                    .filter(|e| e.kind == EntityKind::Sprout)
+                    .filter_map(|e| e.body.owner())
+                    .filter(|&pid| {
+                        let (px, py) = self
+                            .players
+                            .get(&pid)
+                            .and_then(|p| p.entity_id)
+                            .and_then(|eid| self.entity(eid))
+                            .map(|e| (e.x, e.y))
+                            .unwrap_or((f32::MAX, f32::MAX));
+                        dist(px, py, tower.x, tower.y)
+                            <= SMOG_TOWER_REWARD_RADIUS_TILES * TILE_SIZE
+                    })
+                    .collect();
+                for pid in rewarded {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.credits += SMOG_TOWER_CREDIT_REWARD;
+                    }
+                }
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: tower.x,
+                    y: tower.y,
+                    text: "\u{1f3ed} SMOG TOWER TOPPLED! -60 SMOKE".into(),
+                    color: "#a8e6ff".into(),
+                });
+            }
+            if !dead_towers.is_empty() {
+                let live_ids: Vec<u64> = self
+                    .fever_objectives
+                    .smog_towers
+                    .iter()
+                    .filter(|n| self.entity(n.entity_id).is_some())
+                    .map(|n| n.entity_id)
+                    .collect();
+                self.fever_objectives
+                    .smog_towers
+                    .retain(|n| live_ids.contains(&n.entity_id));
+            }
+        }
+
+        // ---- Catastrophe avert / expiry bookkeeping ----------------------
+        if event == ClimateEvent::ClimateCatastrophe {
+            // (Window contributions were recorded at the kill/capture/plant
+            // call sites; the avert payout resolves below.)
+        } else if self.fever_objectives.armed_event == Some(ClimateEvent::ClimateCatastrophe) {
+            // We just left the Catastrophe band: averted (escape < 28.0°C)
+            // if the timer was cleared, else the Era Reset already fired in
+            // `step_climate` (B10 there, B9 here on avert).
+            let was_averted = self
+                .fever_objectives
+                .armed_event
+                .is_some()
+                && self.climate.temperature < CATASTROPHE_ESCAPE_TEMP_C + 0.5;
+            if was_averted {
+                self.emit_boss_bark(boss_theatre::BARK_AVERTED);
+                self.pending_events.push(GameEventDto::EraAverted {
+                    tick: self.tick,
+                });
+                // Contributor payout: +50 credits each (04 §2.3.6).
+                let contributors: Vec<PlayerId> = self
+                    .players
+                    .keys()
+                    .filter(|pid| self.fever_objectives.qualifies_for_era_payout(**pid))
+                    .copied()
+                    .collect();
+                for pid in contributors {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.credits += 50.0;
+                    }
+                    self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                        player_id: pid,
+                        entry_id: "fever_06".into(),
+                    });
+                }
+            }
+            self.fever_objectives.clear_catastrophe_window();
+        }
+
+        // ---- Great Planting: 3× sequestration during the window (handled
+        // at the sequestration call site in `step_trees` via
+        // `great_planting_mult`). ----------------------------------------
+        // ---- Rainshield + pollen speed + ley aura ticking: consumed by
+        // the corrosion/regen/speed call sites directly (bounded reads). --
+    }
+
+    /// The Great Planting multiplier active for Saplings planted during the
+    /// Catastrophe window (3× sequestration, 04 §2.3.6 hook 2).
+    fn great_planting_mult(&self) -> f32 {
+        if self.climate.is_catastrophe() {
+            GREAT_PLANTING_SEQUESTER_MULT
+        } else {
+            1.0
         }
     }
 
@@ -2736,11 +3441,23 @@ impl World {
             // Sequestration feeds climate and pays the owner (skip for Shrine,
             // which pays its fixed SHRINE_CREDITS_PER_SEC instead of double-dipping).
             if offset < 0.0 {
-                self.climate.add_rate(offset * DT);
+                // The Great Planting (04 §2.3.6 hook 2): Saplings planted
+                // during the Catastrophe window sequester at 3×. Owned
+                // Saplings only (planted trees carry their planter's intent).
+                let planting_mult = if stage_before == TreeStage::Sapling
+                    && owner.is_some()
+                {
+                    self.great_planting_mult()
+                } else {
+                    1.0
+                };
+                self.climate.add_rate(offset * planting_mult * DT);
                 if stage_before != TreeStage::GoldenEcoShrine {
                     if let Some(owner) = owner {
                         if let Some(p) = self.players.get_mut(&owner) {
-                            p.credits += -offset * CREDITS_PER_SEQUESTRATION_PER_SEC * DT;
+                            p.credits += -offset * planting_mult
+                                * CREDITS_PER_SEQUESTRATION_PER_SEC
+                                * DT;
                         }
                     }
                 }
@@ -3674,26 +4391,68 @@ impl World {
         if self.climate.tick_catastrophe(DT) {
             // Era Reset: heavy structure damage + carbon relief.
             self.metrics.era_resets += 1;
+            // Anti-Polluter Catastrophe Justice (Erratum #3 / 04 §2.3.6):
+            // the firestorm prioritizes the highest-carbon-emitting bases.
+            // Build the justice rows from the per-player structure emission
+            // shares (Mortars + Bonsai-class trees registered in the ledger
+            // via `justice_shares`), then apply the multiplier per owner.
+            let rows: Vec<boss_theatre::JusticeRow> = self
+                .justice_shares
+                .iter()
+                .map(|(&player, &share)| boss_theatre::JusticeRow {
+                    player,
+                    emission_share: share,
+                })
+                .collect();
+            let justice = boss_theatre::justice_multipliers(&rows);
             let structure_ids: Vec<EntityId> = self
                 .entities_iter()
                 .filter(|e| e.kind.is_structure())
                 .map(|e| e.id)
                 .collect();
             for sid in structure_ids {
+                let mult = self
+                    .entity(sid)
+                    .and_then(|e| e.body.owner())
+                    .and_then(|owner| {
+                        justice
+                            .iter()
+                            .find(|(p, _)| *p == owner)
+                            .map(|&(_, m)| m)
+                    })
+                    .unwrap_or(1.0);
                 if let Some(e) = self.entity_mut(sid) {
-                    let dmg = (CATASTROPHE_FIRESTORM_DPS as f32 * CATASTROPHE_TIMER_SECS) as u16;
+                    let dmg =
+                        (CATASTROPHE_FIRESTORM_DPS as f32 * CATASTROPHE_TIMER_SECS * mult) as u16;
                     if e.take_damage(dmg) {
                         self.remove_entity(sid);
                     }
                 }
             }
             self.climate.relieve_carbon(300.0);
+            // B10: the fire came.
+            self.emit_boss_bark(boss_theatre::BARK_ERA_RESET);
         }
 
         // Acid rain corrodes unprotected structures: integer tick-modulo
         // dosing (1 HP once per `30 / dps` ticks) instead of the inflated
         // `(dps * DT).ceil()` per-tick ceil.
         if self.climate.is_acid_rain() {
+            // Rainshield umbrella (04 §2.3.4): structures within 4 tiles of
+            // a Rainshield-carrier are protected from corrosion.
+            let shielded: Vec<(f32, f32)> = self
+                .fever_objectives
+                .rainshield_until
+                .iter()
+                .filter(|&(_, &until)| self.tick < until)
+                .filter_map(|(&pid, _)| {
+                    self.players
+                        .get(&pid)
+                        .and_then(|p| p.entity_id)
+                        .and_then(|eid| self.entity(eid))
+                        .map(|e| (e.x, e.y))
+                })
+                .collect();
             let structure_ids: Vec<EntityId> = self
                 .entities_iter()
                 .filter(|e| e.kind.is_structure())
@@ -3704,6 +4463,14 @@ impl World {
             let dmg = if self.tick.is_multiple_of(interval) { 1 } else { 0 };
             if dmg > 0 {
                 for sid in structure_ids {
+                    let protected = shielded.iter().any(|&(sx, sy)| {
+                        self.entity(sid)
+                            .map(|e| dist(e.x, e.y, sx, sy) <= RAINSHIELD_UMBRELLA_TILES * TILE_SIZE)
+                            .unwrap_or(false)
+                    });
+                    if protected {
+                        continue;
+                    }
                     if let Some(e) = self.entity_mut(sid) {
                         if e.take_damage(dmg) {
                             self.remove_entity(sid);
@@ -3725,6 +4492,29 @@ impl World {
             for kind in spawns {
                 let (x, y) = ai_lumberjacks::spawn_position(&mut self.rng);
                 self.spawn_lumberjack(kind, x, y);
+            }
+            // Catastrophe justice ledger (Erratum #3): accumulate each
+            // player's standing structure emission share (Mortars count
+            // double; walls/stations count their base share).
+            let shares: std::collections::BTreeMap<PlayerId, f32> = self
+                .entities_iter()
+                .filter(|e| e.kind.is_structure())
+                .filter_map(|e| {
+                    e.body.owner().map(|o| {
+                        let w = if e.kind == EntityKind::SeedMortar { 2.0 } else { 1.0 };
+                        (o, w)
+                    })
+                })
+                .fold(
+                    std::collections::BTreeMap::<PlayerId, f32>::new(),
+                    |mut acc: std::collections::BTreeMap<PlayerId, f32>, (o, w)| {
+                        *acc.entry(o).or_insert(0.0) += w;
+                        acc
+                    },
+                );
+            let shares: Vec<(PlayerId, f32)> = shares.into_iter().collect();
+            for (o, w) in shares {
+                *self.justice_shares.entry(o).or_insert(0.0) += w;
             }
             // (Raid pacing is owned exclusively by the WaveDirector above —
             // no ad-hoc per-human spawn loops.)

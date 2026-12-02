@@ -30,6 +30,7 @@ pub mod cryptids;
 pub mod economy;
 pub mod entities;
 pub mod grid;
+pub mod living_world;
 pub mod momentum;
 pub mod pathfind;
 pub mod relics;
@@ -126,6 +127,21 @@ pub struct World {
     pending_hybrid_offers: Vec<(PlayerId, green_tech_protocol::HybridKind)>,
     /// Players who refused a hybrid offer (refusal is final per match).
     refused_hybrid: std::collections::BTreeSet<PlayerId>,
+    /// Fever micro-objective ground state (04 §2.3).
+    pub fever_objectives: living_world::FeverObjectives,
+    /// Per-player event-scoped fever buffs (petal speed, ley aura).
+    pub fever_buffs: std::collections::BTreeMap<PlayerId, living_world::FeverBuffs>,
+    /// Singing Birch Bark chord note buffer: (player, tick) pairs within
+    /// the 3 s window (relic_09).
+    pub chord_notes: Vec<(PlayerId, u64)>,
+    /// Rusalka's Silk Ribbon per-attacker tangle cooldown: (attacker, until).
+    pub ribbon_tangles: std::collections::BTreeMap<PlayerId, u64>,
+    /// Witch's Toll rent bookkeeping: (player, last rent tick, gate pos).
+    pub tollgates: Vec<(PlayerId, u64, f32, f32)>,
+    /// Per-player toll rent tick + toll income events (ledger hygiene).
+    pub toll_rent_last: std::collections::BTreeMap<PlayerId, u64>,
+    /// Whether the Mega's guaranteed first-death relic already dropped.
+    pub mega_relic_dropped: bool,
 }
 
 impl pathfind::PathEnv for World {
@@ -194,6 +210,13 @@ impl World {
             justice_shares: BTreeMap::new(),
             pending_hybrid_offers: Vec::new(),
             refused_hybrid: std::collections::BTreeSet::new(),
+            fever_objectives: living_world::FeverObjectives::default(),
+            fever_buffs: std::collections::BTreeMap::new(),
+            chord_notes: Vec::new(),
+            ribbon_tangles: std::collections::BTreeMap::new(),
+            tollgates: Vec::new(),
+            toll_rent_last: std::collections::BTreeMap::new(),
+            mega_relic_dropped: false,
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -467,9 +490,32 @@ impl World {
     /// resources/XP are managed by the caller.
     pub(crate) fn spawn_sprout(&mut self, player_id: PlayerId) -> Option<EntityId> {
         let p = self.players.get(&player_id)?.clone();
-        let tx = self.rng.next_range(4, GRID_WIDTH as i64 - 5) as u16;
-        let ty = self.rng.next_range(4, GRID_HEIGHT as i64 - 5) as u16;
-        let (tx, ty) = self.find_free_tile_near(tx, ty, 8)?;
+        let mut chosen = None;
+        let attempts = if p.is_bot { 1 } else { 12 };
+        for _ in 0..attempts {
+            let tx = self.rng.next_range(4, GRID_WIDTH as i64 - 5) as u16;
+            let ty = self.rng.next_range(4, GRID_HEIGHT as i64 - 5) as u16;
+            if let Some(cand) = self.find_free_tile_near(tx, ty, 8) {
+                if p.is_bot {
+                    chosen = Some(cand);
+                    break;
+                }
+                let (cx, cy) = grid::tile_center(cand.0, cand.1);
+                let unsafe_near = self.grid.query_radius(cx, cy, 900.0).into_iter().any(|eid| {
+                    self.entity(eid).is_some_and(|e| {
+                        matches!(
+                            e.kind,
+                            EntityKind::Sprout | EntityKind::PoliceStation | EntityKind::EcoTurret
+                        ) && e.body.owner() != Some(player_id)
+                    })
+                });
+                chosen = Some(cand);
+                if !unsafe_near {
+                    break;
+                }
+            }
+        }
+        let (tx, ty) = chosen?;
         let (x, y) = grid::tile_center(tx, ty);
         let (hp, _) = p.sprout_class.base_stats();
         let brain = if p.is_bot {
@@ -1564,6 +1610,36 @@ impl World {
             h.write_u64(pid);
             h.write_f32(share);
         }
+        // Fever micro-objectives + event-scoped buffs (04 §2.3).
+        self.fever_objectives.state_hash(&mut h);
+        h.write_u64(self.fever_buffs.len() as u64);
+        for (&pid, b) in &self.fever_buffs {
+            h.write_u64(pid);
+            b.state_hash(&mut h);
+        }
+        h.write_u64(self.chord_notes.len() as u64);
+        for &(pid, t) in &self.chord_notes {
+            h.write_u64(pid);
+            h.write_u64(t);
+        }
+        h.write_u64(self.ribbon_tangles.len() as u64);
+        for (&pid, &until) in &self.ribbon_tangles {
+            h.write_u64(pid);
+            h.write_u64(until);
+        }
+        h.write_u64(self.tollgates.len() as u64);
+        for &(pid, t, x, y) in &self.tollgates {
+            h.write_u64(pid);
+            h.write_u64(t);
+            h.write_f32(x);
+            h.write_f32(y);
+        }
+        h.write_u64(self.toll_rent_last.len() as u64);
+        for (&pid, &t) in &self.toll_rent_last {
+            h.write_u64(pid);
+            h.write_u64(t);
+        }
+        h.write_bool(self.mega_relic_dropped);
         // RNG stream position + id allocators: two worlds that diverged only
         // through RNG consumption or entity/projectile id allocation must
         // hash differently (covers late-tick divergence).

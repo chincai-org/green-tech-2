@@ -702,12 +702,71 @@ pub const RELIC_BRUTE_KILL_CHANCE: f32 = 0.03;
 pub const RELIC_CEO_KILL_CHANCE: f32 = 0.40;
 /// Koschei's Hollow Needle: one death refusal per 30 s.
 pub const NEEDLE_REFUSAL_COOLDOWN_TICKS: u64 = 900;
+/// Needle refusal: survivor HP fraction, root, heat spike, cracks to shatter.
+pub const NEEDLE_REFUSAL_HP_FRAC: f32 = 0.30;
+pub const NEEDLE_REFUSAL_ROOT_SECS: f32 = 5.0;
+pub const NEEDLE_REFUSAL_HEAT_SPIKE: f32 = 80.0;
+pub const NEEDLE_CRACKS_TO_SHATTER: u8 = 5;
 /// Lightning Jar: max stored charges.
 pub const LIGHTNING_JAR_MAX_CHARGES: u8 = 3;
 pub const LIGHTNING_JAR_BOLT_DAMAGE_PER_CHARGE: u16 = 80;
 pub const LIGHTNING_JAR_BOLT_RANGE_TILES: f32 = 12.0;
+/// Lightning Jar: +15% damage taken from electrical sources while storing.
+pub const LIGHTNING_JAR_ELEC_VULN: f32 = 0.15;
 /// Midnight Fern: strain-bloom chance on plant.
 pub const MIDNIGHT_FERN_BLOOM_CHANCE: f32 = 0.30;
+/// Midnight Fern: XP stolen per strain bloom + max-HP cost (floor 40).
+pub const MIDNIGHT_FERN_XP_COST: u32 = 25;
+pub const MIDNIGHT_FERN_HP_COST: u16 = 10;
+pub const MIDNIGHT_FERN_HP_FLOOR: u16 = 40;
+/// Stump jackpot: chance the 25% jackpot awards a relic instead (`03` §1.1).
+pub const STUMP_JACKPOT_RELIC_CHANCE: f32 = 0.20;
+/// Firebird Feather holder: Frenzy drop chance 10% -> 20% (relic_02).
+pub const FIREBIRD_FEATHER_DROP_CHANCE: f32 = 0.20;
+/// Firebird Feather ember trail: radius, enemy DPS, ally HPS (relic_02).
+pub const EMBER_TRAIL_RADIUS_TILES: f32 = 2.0;
+pub const EMBER_TRAIL_ENEMY_DPS: u16 = 8;
+pub const EMBER_TRAIL_ALLY_HPS: u16 = 5;
+/// Witch's Toll: gate radius / lifetime / leash / tax / rent (relic_05).
+pub const TOLLGATE_RADIUS_TILES: f32 = 3.0;
+pub const TOLLGATE_LIFETIME_SECS: f32 = 60.0;
+pub const TOLLGATE_LEASH_TILES: f32 = 8.0;
+pub const TOLLGATE_TAX_FRAC: f32 = 0.15;
+pub const TOLLGATE_RENT_INTERVAL_TICKS: u64 = 300;
+/// Witch's Toll debt collection at zero credits (wood/s).
+pub const TOLLGATE_WOOD_DEBT_PER_SEC: u16 = 5;
+/// Echoing Acorn: echo delay / energy cost / strength (relic_04).
+pub const ECHO_DELAY_TICKS: u64 = 30;
+pub const ECHO_ENERGY_COST: f32 = 10.0;
+pub const ECHO_AMP: f32 = 0.6;
+/// Hourglass Bark: personal cooldown time factor (relic_06).
+pub const HOURGLASS_CD_FACTOR: f32 = 0.7;
+/// Bottled Acid Cloud carried aura radius (relic_07).
+pub const ACID_CLOUD_RADIUS_TILES: f32 = 3.0;
+/// Singing Birch Bark chord law (relic_09).
+pub const CHORD_NOTE_WINDOW_TICKS: u64 = 90;
+pub const CHORD_NOTES_REQUIRED: u8 = 3;
+pub const CHORD_RADIUS_TILES: f32 = 4.0;
+pub const CHORD_DAMAGE: u16 = 60;
+/// Mirror of Vodyanoy reflection law (relic_12).
+pub const MIRROR_REFLECT_FRAC: f32 = 0.6;
+pub const MIRROR_TAKEN_FRAC: f32 = 0.7;
+pub const MIRROR_REFLECT_RANGE_TILES: f32 = 6.0;
+/// Rusalka's Silk Ribbon tangle law (relic_15).
+pub const RIBBON_TANGLE_ROOT_SECS: f32 = 1.0;
+pub const RIBBON_TANGLE_DRAG_TILES: f32 = 2.0;
+pub const RIBBON_TANGLE_COOLDOWN_TICKS: u64 = 90;
+/// Domovoi's Hearth-Debt (relic_14): repair / sulk / rent.
+pub const HEARTH_REPAIR_PER_SEC: u16 = 2;
+pub const HEARTH_SULK_SECS: f32 = 60.0;
+pub const HEARTH_RENT_INTERVAL_TICKS: u64 = 900;
+/// Leshy's Compass on-path speed rider (relic_03).
+pub const COMPASS_SPEED_BONUS: f32 = 0.12;
+pub const COMPASS_BEARING_COS: f32 = 0.866_025_4; // cos(30°)
+/// Chainsaw Tooth cleave: extra-target wood bonus (relic_08).
+pub const CHAINSAW_CLEAVE_WOOD: u16 = 1;
+/// Koschei's Hollow Needle: max HP halved while held.
+pub const NEEDLE_MAX_HP_FRAC: f32 = 0.5;
 
 // ---------------------------------------------------------------------------
 // STRAIN_* — Grove Genetics (`03` §2, Erratum #5 chunk cap)
@@ -782,6 +841,103 @@ pub const FROSTPINE_COOL_PER_SEC: f32 = 0.5;
 /// Catastrophe firestorm: the top half of emitters' structures take full
 /// DPS, the bottom half half-DPS (Anti-Polluter Justice, Erratum #3).
 pub const JUSTICE_FULL_DAMAGE_SHARE: f64 = 0.5;
+
+// --- Boss Theatre Three-Tell telegraphs & parry (04 §2.2, 05 §2.5) -----
+
+/// Mega cleave wind-up: white cone decal fill time before the swing.
+pub const CLEAVE_TELEGRAPH_SECS: f32 = 1.0;
+/// Axe-parry window: the last 0.3 s of the cleave telegraph glows.
+pub const PARRY_WINDOW_SECS: f32 = 0.3;
+/// CEO mortar impact diamond decal fill time.
+pub const MORTAR_DECAL_SECS: f32 = 1.2;
+/// Mega directional topple kill zone (facing rectangle) + damage.
+pub const MEGA_TOPPLE_RANGE_TILES: f32 = 3.5;
+pub const MEGA_TOPPLE_DAMAGE: u16 = 45;
+/// Mega shockwave ring radius + damage (fell half-HP trees it crosses).
+pub const MEGA_SHOCKWAVE_RADIUS_TILES: f32 = 9.0;
+pub const MEGA_SHOCKWAVE_DAMAGE: u16 = 35;
+/// Underdog "Avenger" pip: +25% damage to the Mega (04 §2.3.5).
+pub const AVENGER_BOSS_DMG_BONUS: f32 = 0.25;
+
+// --- Catastrophe clutch hooks (04 §2.3.6) -------------------------------
+
+/// Carbon Kill-Relay: polluter-kill carbon relief multiplier during the
+/// 30 s window (boss relief doubles; non-boss polluters pay a share too).
+pub const CATACLYSM_KILL_RELIEF_MULT: f32 = 2.0;
+/// Non-boss polluter relief = emission rate × this window (seconds).
+pub const KILL_RELIEF_EMISSION_WINDOW_SECS: f32 = 10.0;
+/// The Great Planting: sequestration multiplier during Catastrophe.
+pub const GREAT_PLANTING_SEQUESTER_MULT: f32 = 3.0;
+
+// --- Cooling Ley-Nodes / Ley-Springs (04 §2.3.6) -------------------------
+
+pub const LEY_NODE_COUNT: u8 = 5;
+pub const LEY_NODE_CARBON_RELIEF: f32 = 150.0;
+/// Ley-Node capture channel (rooted, loud, contested).
+pub const LEY_CHANNEL_SECS: f32 = 3.0;
+/// Adjacency attune time before the channel arms.
+pub const LEY_ATTUNE_SECS: f32 = 1.5;
+/// Capturer's Gaia-Bloom-grade personal aura duration.
+pub const LEY_AURA_SECS: f32 = 10.0;
+/// Ley-Spring planting: biomass cost, carbon/s, lifetime.
+pub const LEY_SPRING_BIOMASS_COST: u16 = 10;
+pub const LEY_SPRING_CARBON_PER_SEC: f32 = 3.0;
+pub const LEY_SPRING_LIFETIME_SECS: f32 = 60.0;
+
+// --- Fever micro-objectives (04 §2.3.1–§2.3.4) ---------------------------
+
+/// Pollen Clouds (Gaia Bloom).
+pub const POLLEN_CLOUD_COUNT: u8 = 5;
+pub const POLLEN_CLOUD_RADIUS_TILES: f32 = 3.0;
+pub const POLLEN_CLOUD_LIFETIME_SECS: f32 = 20.0;
+pub const POLLEN_ATTUNE_SECS: f32 = 2.0;
+pub const POLLEN_WOOD: u16 = 15;
+pub const POLLEN_CREDITS: f32 = 20.0;
+pub const POLLEN_SPEED_BONUS: f32 = 0.15;
+pub const POLLEN_SPEED_SECS: f32 = 10.0;
+/// Temperate Lucky Stump nodes.
+pub const TEMPERATE_STUMP_NODES: u8 = 3;
+/// Guild Smog Bellows Towers.
+pub const SMOG_TOWER_COUNT: u8 = 3;
+pub const SMOG_TOWER_HP: u16 = 350;
+pub const SMOG_TOWER_EMISSION_PER_SEC: f32 = 1.5;
+pub const SMOG_TOWER_CARBON_RELIEF: f32 = 60.0;
+pub const SMOG_TOWER_CREDIT_REWARD: f32 = 40.0;
+pub const SMOG_TOWER_REWARD_RADIUS_TILES: f32 = 6.0;
+/// Rainshield Constellation crystals (Acid Rain).
+pub const RAINSHIELD_CRYSTAL_COUNT: u8 = 5;
+pub const RAINSHIELD_CRYSTAL_HP: u16 = 200;
+pub const RAINSHIELD_DURATION_SECS: f32 = 60.0;
+pub const RAINSHIELD_UMBRELLA_TILES: f32 = 4.0;
+
+// --- Cryptid reactive behaviors (03 §3.2 speeds) -------------------------
+
+/// Zhar-Ptitsa flee speed (uncatchable by sprint).
+pub const FIREBIRD_FLEE_SPEED: f32 = 400.0;
+/// Albino Stag flee-from-noise speed.
+pub const STAG_FLEE_SPEED: f32 = 360.0;
+/// Baba Yaga's hut stroll speed toward the map center.
+pub const YAGA_HUT_STROLL_SPEED: f32 = 60.0;
+/// Koschei's Duck waddle speed.
+pub const KOSCHEI_DUCK_WADDLE_SPEED: f32 = 90.0;
+/// Golden Beetle Swarm grazing speed.
+pub const BEETLE_SWARM_SPEED: f32 = 120.0;
+/// Rusalka song-ring drag (u/s toward her).
+pub const RUSALKA_PULL_SPEED: f32 = 30.0;
+/// Rusalka song ring radius (tiles).
+pub const RUSALKA_RING_TILES: f32 = 10.0;
+/// Vodyanoy whirlpool drag (u/s toward the eye).
+pub const VODYANOY_PULL_SPEED: f32 = 40.0;
+/// Vodyanoy drown zone (non-boss Lumberjacks drown inside).
+pub const VODYANOY_DROWN_TILES: f32 = 2.5;
+/// Meteor Crater residual fire DPS + radius.
+pub const METEOR_CRATER_DPS: u16 = 20;
+pub const METEOR_CRATER_RADIUS_TILES: f32 = 4.0;
+/// Sirin's Sorrow: energy-regen halved inside her 10-tile song.
+pub const SIRIN_ENERGY_DRAIN_PER_SEC: f32 = 1.5;
+pub const SIRIN_SONG_TILES: f32 = 10.0;
+/// Leshy's Shadow mirrors the host at a 2 s delay.
+pub const LESHY_SHADOW_DELAY_TICKS: usize = 60;
 
 /// Sapling stage duration given GROVE pips and Gaia Bloom.
 pub fn sapling_growth_secs(grove_pips: u8, gaia_bloom: bool) -> f32 {

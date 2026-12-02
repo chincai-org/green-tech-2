@@ -1054,14 +1054,38 @@ export async function runPlaytest(options = {}) {
           "#minimap-container",
           "#menu-button",
           "#account-badge",
+          // Living-world HUD trio — 05 §0 C9 (12-element mandate): zero
+          // overlap must hold at 1280x720 AND 1024x768.
+          "#combo-badge",
+          "#relic-slot",
+          "#discovery-toast",
         ];
+        // The trio idles hidden (display:none / visibility:hidden / opacity 0)
+        // so a naive visibility guard would skip them and the C9 audit would
+        // be vacuous. They keep a fixed reserved geometry, so each is measured
+        // by briefly lifting the `hidden`/`veiled` classes inside this
+        // synchronous task and restoring them before the loop moves on — no
+        // repaint ever happens, so the intentionally-hidden state can never
+        // produce a false positive (the reserved box equals the visible box).
+        const transientSelectors = new Set(["#combo-badge", "#relic-slot", "#discovery-toast"]);
         const boxes = [];
         for (const sel of selectors) {
           const el = document.querySelector(sel);
           if (!el) continue;
+          const transient = transientSelectors.has(sel);
+          const savedClassName = transient ? el.className : null;
+          if (transient) el.classList.remove("hidden", "veiled");
           const style = getComputedStyle(el);
-          if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+          const display = style.display;
+          const visuallyHidden =
+            display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0;
           const r = el.getBoundingClientRect();
+          if (transient && savedClassName !== null) el.className = savedClassName;
+          // Non-transient panels: audit only while actually visible.
+          if (!transient && visuallyHidden) continue;
+          // Transient trio: a still-display:none box means the lift failed —
+          // nothing measurable, skip rather than report a zero box.
+          if (transient && display === "none") continue;
           if (r.width > 0 && r.height > 0) {
             boxes.push({ sel, left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
           }

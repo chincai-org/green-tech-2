@@ -116,7 +116,7 @@ export class RelicSlot {
     this.root.classList.remove("rarity-Rare", "rarity-Epic", "rarity-Legendary");
     if (meta?.rarity) this.root.classList.add(`rarity-${meta.rarity}`);
     this.iconEl.innerHTML = this._relicSvg(this._relic, meta);
-    const price = meta?.cursed ? "\n⚠ Cursed — Break: hold G 2.0s" : "\nDrop: tap G";
+    const price = meta?.cursed ? "\n⚠ Cursed — Break: hold Q/G 2.0s" : "\nDrop: tap Q/G";
     this.root.dataset.tip = meta ? `${meta.name}\n${meta.quip}${price}` : "";
   }
 

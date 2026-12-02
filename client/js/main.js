@@ -253,7 +253,23 @@ class Game {
         break;
       case "telegraph_painted":
         this.renderer.paintTelegraph(ev.kind, ev.x, ev.y, ev.radius, ev.fill_secs);
+        // Vine Snare snap/shimmer telegraphs (00 Erratum #2) may arrive as a
+        // `telegraph_painted` snare-kind decal — feed the shimmer too so the
+        // Three-Tell snap windup reads on the ground layer.
+        if (ev.kind === "vine_snare" || ev.kind === "snare" || ev.kind === "VineSnare") {
+          this.renderer.addSnare(ev.x, ev.y, ev.snap === true || ev.fill_secs != null && ev.fill_secs <= 0.35);
+        }
         break;
+      // Vine Snare lifecycle (02 §1.8.1, Erratum #2): placement shimmer and
+      // the 0.35 s pre-root snap tell. Accepted spellings: vine_snare /
+      // snare_painted (kind codes are future-wire-tolerant).
+      case "vine_snare": case "snare_painted": {
+        const x = ev.x ?? (ev.tx != null ? ev.tx * 64 + 32 : this.camera.x);
+        const y = ev.y ?? (ev.ty != null ? ev.ty * 64 + 32 : this.camera.y);
+        const snap = ev.snap === true || ev.phase === "snap" || ev.phase === 2;
+        this.renderer.addSnare(x, y, snap);
+        break;
+      }
       case "ley_node_captured": case "ley_spring_planted":
         this.audio.playCue("upgrade");
         this.particles.addBurst(ev.x, ev.y, "spark", 10, "#7fd4d9", 200);
@@ -357,8 +373,11 @@ class Game {
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
       return; }
-    if (e.code === "KeyG") { // Relic: tap = drop, hold 2.0 s = Break the Bargain (03 §1.0).
-      if (!e.repeat) { this._gDownAt = performance.now(); this.net.sendDropRelic(); } }
+    // Relic verb (03 §1.0 / 05 §4.2): Q and G are BOTH bound — tap = drop,
+    // hold 2.0 s = Break the Bargain. Q is the canonical spec binding; G is
+    // the legacy badge binding, so either key drives the same channel.
+    if (e.code === "KeyQ" || e.code === "KeyG") {
+      if (!e.repeat) { this._relicDownAt = performance.now(); this._relicDownKey = e.code; this.net.sendDropRelic(); } }
     if (e.code === "KeyC") { // random emote; show own bubble immediately
       const emote = EMOTES[(Math.random() * EMOTES.length) | 0];
       this.net.sendEmote(emote);
@@ -379,12 +398,15 @@ class Game {
 
   _mouseUp(e) { if (e.button === 0) this.mouseDown = false; }
 
-  /** G keyup: a hold >= 2.0 s on a cursed relic arms Break-Bargain (the
-   *  RelicSlot click path mirrors this). */
+  /** Q/G keyup: a hold >= 2.0 s on a cursed relic arms Break-Bargain (the
+   *  RelicSlot click path mirrors this). Only the key that started the
+   *  channel resolves it, so overlapping Q+G presses cannot double-fire. */
   _keyUp(e) {
-    if (e.code === "KeyG" && this._gDownAt != null) {
-      const held = performance.now() - this._gDownAt;
-      this._gDownAt = null;
+    if ((e.code === "KeyQ" || e.code === "KeyG") &&
+        this._relicDownAt != null && this._relicDownKey === e.code) {
+      const held = performance.now() - this._relicDownAt;
+      this._relicDownAt = null;
+      this._relicDownKey = null;
       const relic = this.selfState?.relic;
       if (held >= 2000 && relic && RELIC_CURSED.has(relic)) this.net.sendBreakBargain();
     }
