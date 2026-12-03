@@ -294,6 +294,11 @@ export class Renderer {
       if (e.dashing) this._dashFx(ctx, e, s, now);
       if (e.shield_hp > 0) this._shieldRing(ctx, s, now);
       if (e.rooted) this._rootRing(ctx, s, now);
+      if (e.kind === "Sprout" || e.kind === "PoliceOfficer" || e.kind === "Tree" || String(e.kind).includes("Lumberjack")) {
+        const sr = (e.kind === "MegaLumberjack" || e.kind === "CeoPolluterBoss") ? 30 : e.kind === "Tree" ? 24 : 18;
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, sr, sr * 0.42, 0, 0, 6.284); ctx.fill();
+      }
       ctx.save();
       if (e.invisible) ctx.globalAlpha = 0.38; // camouflage: ghosted sprite
       const cryptid = e.kind?.Cryptid; // EntityKind::Cryptid(k) wire form

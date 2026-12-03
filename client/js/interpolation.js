@@ -211,10 +211,14 @@ export class SnapshotBuffer {
     const entities = (newer.snap.entities || []).map((e) => {
       const prev = prevById.get(e.id);
       if (!prev) return { ...e };
+      const a0 = prev.angle ?? e.angle ?? 0;
+      const a1 = e.angle ?? 0;
+      const da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
       return {
         ...e,
         x: this._lerp(prev.x, e.x, t),
         y: this._lerp(prev.y, e.y, t),
+        angle: a0 + da * t,
       };
     });
 
