@@ -161,6 +161,7 @@ export class Renderer {
     const dpr = this.dpr || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#1c6340"; ctx.fillRect(0, 0, this.w, this.h); // dark forest green
     if (!state) return;
     this._gridLines(shake);
+    this._groundFlora(ctx, shake, state);
     // Ground layer: ley arcs + vine snares (shimmering stealth, Erratum #2) + domino shadows.
     this._leyArcs(ctx, shake, now);
     this._snareDecals(ctx, shake, now);
@@ -181,6 +182,7 @@ export class Renderer {
     if (particles) { ctx.save(); ctx.translate(-this.camera.x + this.w / 2 + shake.x, -this.camera.y + this.h / 2 + shake.y); particles.draw(ctx); ctx.restore(); }
     const tint = state.climate && CLIMATE_TINTS[state.climate.active_event];
     if (tint) { ctx.fillStyle = tint; ctx.fillRect(0, 0, this.w, this.h); }
+    this._climateAtmosphere(ctx, state, now);
     if (state.climate?.active_event === "ClimateCatastrophe") this._catastropheVignette(ctx, now);
     this._offscreenBossArrows(ctx, state, this.camera.x + shake.x, this.camera.y + shake.y, this.w, this.h);
     this._compass(ctx, state); }
@@ -208,6 +210,77 @@ export class Renderer {
     for (let x = -offX; x <= this.w; x += TILE) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, this.h); }
     for (let y = -offY; y <= this.h; y += TILE) { ctx.moveTo(0, y + 0.5); ctx.lineTo(this.w, y + 0.5); }
     ctx.stroke(); }
+  _groundFlora(ctx, shake, state) { // Deterministic world-anchored moss patches, grass tufts & blossoms.
+    const camLeft = this.camera.x - this.w / 2 + shake.x, camTop = this.camera.y - this.h / 2 + shake.y;
+    const tx0 = Math.max(0, Math.floor(camLeft / TILE)), tx1 = Math.min(199, Math.ceil((camLeft + this.w) / TILE));
+    const ty0 = Math.max(0, Math.floor(camTop / TILE)), ty1 = Math.min(199, Math.ceil((camTop + this.h) / TILE));
+    const bloom = state?.climate?.active_event === "GaiaBloom";
+    ctx.save();
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const h = (Math.imul(tx * 374761393 + ty * 668265263, 1274126177) >>> 0);
+        const mod = h % 100;
+        if (mod >= 36) continue;
+        const sx = tx * TILE - camLeft, sy = ty * TILE - camTop;
+        const ox = 10 + ((h >>> 8) % 44), oy = 10 + ((h >>> 14) % 44);
+        if (mod < 16) {
+          ctx.fillStyle = "rgba(12, 62, 36, 0.34)";
+          ctx.beginPath(); ctx.arc(sx + ox, sy + oy, 11 + (h & 7), 0, 6.284); ctx.fill();
+        } else {
+          ctx.strokeStyle = bloom ? "#6ee7b7" : "#2ea86b";
+          ctx.lineWidth = 1.4;
+          const bx = sx + ox, by = sy + oy;
+          ctx.beginPath();
+          ctx.moveTo(bx, by); ctx.lineTo(bx - 4, by - 6);
+          ctx.moveTo(bx, by); ctx.lineTo(bx, by - 8);
+          ctx.moveTo(bx, by); ctx.lineTo(bx + 4, by - 6);
+          ctx.stroke();
+          if (mod < 24) {
+            ctx.fillStyle = bloom ? "#f9a8d4" : ((h & 1) ? "#fde047" : "#a7f3d0");
+            ctx.beginPath(); ctx.arc(bx + 1, by - 8, 2.1, 0, 6.284); ctx.fill();
+          }
+        }
+      }
+    }
+    ctx.restore(); }
+  _climateAtmosphere(ctx, state, now) { // Subtle weather motes & rain streaks keyed to active climate event.
+    const ev = state?.climate?.active_event;
+    if (!ev || ev === "Cool") return;
+    const w = this.w, h = this.h, t = now * 0.001;
+    ctx.save();
+    if (ev === "GaiaBloom") {
+      ctx.fillStyle = "rgba(249, 168, 212, 0.55)";
+      for (let i = 0; i < 16; i++) {
+        const px = ((i * 173 + t * (18 + (i % 5) * 4)) % (w + 40)) - 20;
+        const py = ((i * 97 + t * (14 + (i % 3) * 5) + Math.sin(t * 1.4 + i) * 18) % (h + 40)) - 20;
+        ctx.beginPath(); ctx.ellipse(px, py, 3.2, 1.8, t + i, 0, 6.284); ctx.fill();
+      }
+    } else if (ev === "SmogHaze") {
+      ctx.fillStyle = "rgba(214, 198, 178, 0.25)";
+      for (let i = 0; i < 14; i++) {
+        const px = ((i * 199 + t * (10 + (i % 4) * 3)) % (w + 30)) - 15;
+        const py = ((i * 131 + Math.sin(t * 0.8 + i) * 20) % h + h) % h;
+        ctx.beginPath(); ctx.arc(px, py, 2 + (i % 2), 0, 6.284); ctx.fill();
+      }
+    } else if (ev === "AcidRain") {
+      ctx.strokeStyle = "rgba(132, 204, 22, 0.28)";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < 24; i++) {
+        const rx = ((i * 137 - t * 180) % w + w) % w;
+        const ry = ((i * 89 + t * 520) % h + h) % h;
+        ctx.moveTo(rx, ry); ctx.lineTo(rx - 6, ry + 16);
+      }
+      ctx.stroke();
+    } else if (ev === "MegaLumberjackBoss" || ev === "ClimateCatastrophe") {
+      ctx.fillStyle = "rgba(251, 146, 60, 0.5)";
+      for (let i = 0; i < 16; i++) {
+        const px = ((i * 157 + Math.sin(t * 2 + i) * 24) % w + w) % w;
+        const py = ((h - ((i * 113 + t * (45 + (i % 4) * 12)) % h)) + h) % h;
+        ctx.beginPath(); ctx.arc(px, py, 2, 0, 6.284); ctx.fill();
+      }
+    }
+    ctx.restore(); }
   _entities(ctx, entities, shake, state, now) {
     const sorted = [...entities].sort((a, b) => (ORDER[this._orderKind(a)] ?? 5) - (ORDER[this._orderKind(b)] ?? 5) || a.y - b.y);
     for (const e of sorted) {
