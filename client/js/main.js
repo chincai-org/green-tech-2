@@ -149,6 +149,10 @@ class Game {
     for (const ev of snap.events || []) this._gameEvent(ev);
     this._trackRound(wasDead);
     const s = this.selfState;
+    if (s && s.relic === undefined) {
+      const selfEnt = snap.entities?.find((e) => e.id === this.snapshots.selfEntityId);
+      if (selfEnt) s.relic = selfEnt.relic ?? null;
+    }
     // Living-world HUD state (snapshot-direct, 60 FPS updates in frame()).
     this.comboBadge.update(s);
     this.relicSlot.update(s);

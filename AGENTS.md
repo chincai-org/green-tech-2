@@ -128,6 +128,10 @@ The Orchestrator must execute the project in **6 sequential phases**, using para
     4. Computes the **Game Experience Scorecard** (`0–100` weighted score from `window.__GT2.telemetry` across frame pacing, netcode, visual juice, audio, and AI ecosystem) and attaches live PNG screenshots directly into the tool result before tearing down the ephemeral server.
 - **Hard Gate 5:** `playtest_verify` returns `"ok": true` with `issues: []` and `hudOverlaps: []` (at both `1280×720` and `1024×768`), and visual inspection of the attached screenshots and scorecard confirms clean layout and smooth gameplay feel.
 
+**Director Mode Audit (`director_audit` / `/director`):**
+- Use the **`director_audit`** tool (or the `/director` slash command, e.g. `/director all`, `/director shrines`, `/director almanac`) — powered by `.pi/extensions/director-mode.ts` and `scripts/director-audit.mjs` — to verify **hidden/endgame/living-world features that `playtest_verify` cannot reach in a normal session**: Shrines, Cryptids, Relics, Hybrids, Climate Events, Combo SSS, and Almanac/Trophies. It builds the latest server (pass `skipBuild: true` only when no Rust changed), spawns an isolated ephemeral server with `GT2_DEV_TEST=1` and drives it through `/api/dev/director` scenario scripts (`--scenario=all|shrines|cryptids|relics|hybrids|climate|combo|almanac`, or the path to a custom JSON scenario file), capturing headless Chromium screenshots of features that would otherwise take a full run to reach.
+- It returns a **Director Mode Audit Scorecard** (per-scenario PASS/FAIL, executed checks, issues, and timings) with up to 6 attached PNG screenshots (cached at `.pi/director-last-report.json`). Run it after implementing or changing any hidden/endgame/living-world feature, and fix every failing or disconnected feature it reports before committing.
+
 ### Phase 6: Gameplay Polish, Balance Tuning & Final Council Sign-Off
 - **Deliverables:**
   - Run `cargo test --workspace --release` and confirm 100% green tests and zero compiler warnings.
@@ -155,4 +159,6 @@ To prevent blind code-only patching loops, the project-local extension `.pi/exte
    - Never spawn a free endgame `TreeStage::GoldenEcoShrine` ("SANCTUARY CORE") on human join in `add_human_player`, and keep `MIN_REGULAR_LUMBERJACKS <= 16` as specified in `DESIGN.md` instead of stacking multiple overlapping raid hacks.
 6. **No Spec Tampering:**
    - Editing `DESIGN.md` or `SPEC.md` is blocked by the extension. Fix the code to satisfy the design, not the reverse.
+7. **Director Mode Audit (`director_audit` / `/director`):**
+   - Hidden/endgame/living-world features — Shrines, Cryptids, Relics, Hybrids, Climate Events, Combo SSS, and Almanac/Trophies — are invisible to normal `playtest_verify` sessions. Never claim such a feature works based on code inspection alone: run the **`director_audit`** tool (or the `/director` slash command) after implementing or changing it, and fix every failing or disconnected scenario reported in the Director Mode Audit Scorecard (per-scenario PASS/FAIL, checks, issues, timings, screenshots; cached at `.pi/director-last-report.json`) before committing. It drives an isolated `GT2_DEV_TEST=1` ephemeral server via `/api/dev/director` with headless Chromium, so never assume an operator-started server or port `3000` for it.
 

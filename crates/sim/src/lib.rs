@@ -27,6 +27,7 @@ pub mod climate;
 pub mod combat;
 pub mod config;
 pub mod cryptids;
+pub mod director;
 pub mod economy;
 pub mod entities;
 pub mod grid;
@@ -112,7 +113,7 @@ pub struct World {
     pub director: WaveDirector,
     pub metrics: WorldMetrics,
     /// Events accumulated during the current tick (drained into StepEvents).
-    pending_events: Vec<GameEventDto>,
+    pub(crate) pending_events: Vec<GameEventDto>,
     /// Players whose evolution gate opened this tick.
     pending_evolutions: Vec<PlayerId>,
     /// Active bounties: `(placer, target, amount)`.
@@ -167,7 +168,7 @@ pub struct World {
     /// justice rows, Erratum #3).
     justice_shares: BTreeMap<PlayerId, f32>,
     /// Pending secret hybrid offers (player, kind) awaiting Space/E.
-    pending_hybrid_offers: Vec<(PlayerId, green_tech_protocol::HybridKind)>,
+    pub(crate) pending_hybrid_offers: Vec<(PlayerId, green_tech_protocol::HybridKind)>,
     /// Players who refused a hybrid offer (refusal is final per match).
     refused_hybrid: std::collections::BTreeSet<PlayerId>,
     /// Fever micro-objective ground state (04 §2.3).
