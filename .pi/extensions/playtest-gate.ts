@@ -195,6 +195,202 @@ function formatExperienceScorecard(report: any, mode: string): string {
   return L.join("\n");
 }
 
+/**
+ * Formats the rich summary of a true autonomous full-round playtest run
+ * (`scripts/playtest-round.mjs`): verdict, player progression, climate & world,
+ * frame pacing / audio / juice, leaderboard, timeline highlights, issues, and
+ * the full output artifact paths.
+ */
+function formatRoundPlaytestReport(report: any): string {
+  const prog = report.progression || {};
+  const climate = report.climate || report.climateAndWorld || report.climateTelemetry || {};
+  const fp = report.framePacing || {};
+  const audio = report.audio || {};
+  const juice = report.juice || report.juiceTelemetry || {};
+  const lb = report.leaderboard || {};
+  const timeline: any[] = Array.isArray(report.timeline) ? report.timeline : [];
+  const issues: string[] = Array.isArray(report.issues) ? report.issues : [];
+
+  const L: string[] = [];
+  L.push("# 🌱 Autonomous Full-Round Playtest — " + (report.ok ? "✅ PASS" : "❌ FAIL"));
+  L.push(
+    "**Mode: `round`** · Duration: " +
+      fmtNum(report.durationSecs ?? report.sessionSecs, "?") +
+      "s · Strategy: `" +
+      String(report.strategy ?? "autonomous") +
+      "`"
+  );
+  L.push("");
+
+  // --- Player Progression ---------------------------------------------------
+  L.push("## 🌿 Player Progression");
+  L.push(
+    "- Level: " +
+      fmtNum(prog.levelStart ?? prog.level?.start, "?") +
+      " → " +
+      fmtNum(prog.levelEnd ?? prog.level?.end, "?") +
+      " · XP: " +
+      fmtNum(prog.xpStart ?? prog.xp?.start, "?") +
+      " → " +
+      fmtNum(prog.xpEnd ?? prog.xp?.end, "?")
+  );
+  L.push("- Final class: `" + String(prog.finalClass ?? report.finalClass ?? "n/a") + "`");
+  const evos = prog.evolutions ?? report.evolutions;
+  if (Array.isArray(evos)) {
+    L.push("- Evolutions: " + (evos.map(String).join(" → ") || "none"));
+  } else {
+    L.push("- Evolutions: " + fmtNum(evos, "n/a"));
+  }
+  const pips = prog.techPips ?? report.techPips;
+  if (pips == null) {
+    L.push("- Tech pips: n/a");
+  } else if (typeof pips === "object") {
+    const pipStr = Object.entries(pips)
+      .map(([branch, v]) => branch + " " + String(v))
+      .join(", ");
+    L.push("- Tech pips: " + (pipStr || "none"));
+  } else {
+    L.push("- Tech pips: " + fmtNum(pips, "n/a"));
+  }
+  L.push(
+    "- Deaths: " +
+      fmtNum(prog.deaths, 0) +
+      " · respawns: " +
+      fmtNum(prog.respawns, 0) +
+      " · actions sent: " +
+      fmtNum(prog.actionsSent ?? report.actionsSent, 0)
+  );
+  L.push("");
+
+  // --- Climate & World -------------------------------------------------------
+  L.push("## 🌍 Climate & World");
+  L.push(
+    "- Carbon: " +
+      fmtNum(climate.carbonStart, "?") +
+      " → " +
+      fmtNum(climate.carbonEnd, "?") +
+      " · Temperature: " +
+      fmtNum(climate.tempStart, "?") +
+      "°C → " +
+      fmtNum(climate.tempEnd, "?") +
+      "°C"
+  );
+  const transitions = climate.transitions || [];
+  const transitionsStr = transitions.length
+    ? transitions
+        .map((t: any) => (typeof t === "string" ? t : String(t.from ?? "?") + " → " + String(t.to ?? "?")))
+        .join(", ")
+    : "none recorded";
+  L.push("- Climate transitions: " + transitionsStr);
+  const eventsSeen = climate.eventsSeen || climate.activeEvents || [];
+  L.push("- Events seen: " + (eventsSeen.length ? eventsSeen.map(String).join(", ") : "none"));
+  L.push("");
+
+  // --- Frame Pacing, Audio & Juice -------------------------------------------
+  L.push("## ⚡ Frame Pacing, Audio & Juice");
+  L.push(
+    "- Avg FPS: **" +
+      fmtNum(fp.avgFps, "n/a") +
+      "** · p95 frame: " +
+      fmtNum(fp.p95FrameMs, "n/a") +
+      "ms · max frame: " +
+      fmtNum(fp.maxFrameMs, "n/a") +
+      "ms · jank frames >33ms: " +
+      fmtNum(fp.jankFramesOver33ms, "n/a")
+  );
+  const audioEvents = audio.events || audio.audioEvents || {};
+  const cueList = Object.entries(audioEvents)
+    .map(([k, v]) => k + "×" + String(v))
+    .join(", ");
+  L.push(
+    "- Audio: cues fired " +
+      fmtNum(audio.cuesFired ?? audio.audioCuesFired, "n/a") +
+      (cueList ? " (" + cueList + ")" : "") +
+      " · unlocked " +
+      fmtBool(audio.unlocked)
+  );
+  L.push(
+    "- Juice: particles " +
+      fmtNum(juice.particlesSpawned, 0) +
+      " · floating texts " +
+      fmtNum(juice.floatingTextsSpawned, 0) +
+      " · screen shakes " +
+      fmtNum(juice.shakes, 0)
+  );
+  L.push("");
+
+  // --- Leaderboard ------------------------------------------------------------
+  L.push("## 🏆 Leaderboard");
+  L.push(
+    "- Self: rank " +
+      fmtNum(lb.selfRank ?? lb.rank, "?") +
+      " · score " +
+      fmtNum(lb.selfScore ?? lb.score, "?")
+  );
+  const top5 = (lb.top5 || lb.top || []).slice(0, 5);
+  if (top5.length === 0) {
+    L.push("- Top 5: n/a");
+  } else {
+    for (const row of top5) {
+      if (typeof row === "string") {
+        L.push("    - " + row);
+      } else {
+        L.push(
+          "    - " +
+            fmtNum(row.rank, "?") +
+            ". " +
+            String(row.name ?? row.player ?? "?") +
+            " — " +
+            fmtNum(row.score, "n/a")
+        );
+      }
+    }
+  }
+  L.push("");
+
+  // --- Chronological Timeline Highlights --------------------------------------
+  L.push("## 🕐 Timeline Highlights (up to 40 key events)");
+  const events = timeline.slice(0, 40);
+  if (events.length === 0) {
+    L.push("- (no timeline events recorded)");
+  } else {
+    for (const ev of events) {
+      if (typeof ev === "string") {
+        L.push("- " + ev);
+      } else {
+        const t = ev.t ?? ev.time ?? ev.timestamp ?? ev.tick;
+        const msg = ev.event ?? ev.msg ?? ev.message ?? ev.description;
+        L.push("- " + (t == null ? "" : "t=" + fmtNum(t) + "s: ") + String(msg ?? JSON.stringify(ev)));
+      }
+    }
+  }
+  L.push("");
+
+  // --- Issues ------------------------------------------------------------------
+  L.push("## 🚫 Issues");
+  if (issues.length === 0) {
+    L.push("- None.");
+  } else {
+    for (const issue of issues) L.push("- " + issue);
+  }
+  L.push("");
+
+  // --- Full Output Artifacts ----------------------------------------------------
+  L.push("## 📁 Full Output Artifacts");
+  L.push("- Report: `.pi/playtest-round-report.json`");
+  L.push("- Log: `.pi/playtest-round-log.md`");
+  if (report.serverLogPath) L.push("- Server log: `" + String(report.serverLogPath) + "`");
+  if (report.browserLogPath) L.push("- Browser log: `" + String(report.browserLogPath) + "`");
+  if (report.outDir) L.push("- Output dir: `" + String(report.outDir) + "`");
+  const shotNames = (report.screenshots || []).map((p: string) => path.basename(String(p))).join("`, `");
+  L.push(
+    "Screenshots from this run: `" +
+      (shotNames || "none") +
+      "` (keyframes are attached above; all live under the run output dir). Inspect them for visual clutter, sprite misalignment, or HUD overlap."
+  );
+  return L.join("\n");
+}
+
 export default function playtestGateExtension(pi: ExtensionAPI) {
   let lastEditMs = 0;
 
@@ -270,7 +466,7 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
     name: "playtest_verify",
     label: "Playtest & Visual/Feel Gate",
     description:
-      "Builds `green-tech-server`, spawns an isolated ephemeral server on a free port with a fresh SQLite DB, drives headless Chromium through a live gameplay session, and returns a structured Game Experience Scorecard (overall 0–100 score & pass/fail, frame pacing, movement/netcode feel, world density, combat/AI/juice, HUD multi-viewport layout, and blocking issues vs experience gaps) plus live PNG screenshots. `mode: 'standard'` runs the core stages; `mode: 'deep'` additionally exercises live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty, and captures a combat filmstrip.",
+      "Builds `green-tech-server`, spawns an isolated ephemeral server on a free port with a fresh SQLite DB, drives headless Chromium through a live gameplay session, and returns a structured Game Experience Scorecard (overall 0–100 score & pass/fail, frame pacing, movement/netcode feel, world density, combat/AI/juice, HUD multi-viewport layout, and blocking issues vs experience gaps) plus live PNG screenshots. `mode: 'standard'` runs the core stages; `mode: 'deep'` additionally exercises live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty, and captures a combat filmstrip; `mode: 'round'` runs a true autonomous full-round playtest (`scripts/playtest-round.mjs`) with full progression, combat, evolution, climate, and timeline logs.",
     promptSnippet:
       "Run isolated server + headless Chromium visual & game-feel verification; returns a Game Experience Scorecard (0-100 score, frame pacing, netcode feel, world density, combat/AI/juice, HUD layout) with live screenshots",
     promptGuidelines: [
@@ -285,9 +481,9 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
         })
       ),
       mode: Type.Optional(
-        Type.Union([Type.Literal("standard"), Type.Literal("deep")], {
+        Type.Union([Type.Literal("standard"), Type.Literal("deep"), Type.Literal("round")], {
           description:
-            "Playtest depth: 'standard' (default) runs spawn/pacing, movement/frame-pacing, building/resources, and HUD audits; 'deep' additionally runs live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty flow, and a combat filmstrip (passed to the harness as --mode=...).",
+            "Playtest depth: 'standard' (default) runs spawn/pacing, movement/frame-pacing, building/resources, and HUD audits; 'deep' additionally runs live Lumberjack combat, turret/police AI, sandbox economy/checkout, bounty flow, and a combat filmstrip (passed to the harness as --mode=...); 'round' runs a true autonomous full-round playtest via scripts/playtest-round.mjs with full progression, combat, evolution, climate, and timeline logs.",
         })
       ),
     }),
@@ -295,17 +491,85 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
     async execute(_toolCallId, params, _signal, onUpdate, ctx) {
       const cwd = ctx.sessionManager.getCwd();
       const scriptPath = path.join(cwd, "scripts", "playtest-harness.mjs");
-      const mode = params.mode === "deep" ? "deep" : "standard";
+      const mode = params.mode === "deep" || params.mode === "round" ? params.mode : "standard";
 
       onUpdate?.({
         content: [
           {
             type: "text",
-            text: `Building \`green-tech-server\`, spawning ephemeral server, and running headless Chromium playtest (mode: ${mode})...`,
+            text:
+              mode === "round"
+                ? "Running true autonomous full-round playtest (scripts/playtest-round.mjs): full progression, combat, evolution, and climate..."
+                : `Building \`green-tech-server\`, spawning ephemeral server, and running headless Chromium playtest (mode: ${mode})...`,
           },
         ],
         details: { status: "running", mode },
       });
+
+      if (mode === "round") {
+        const roundScriptPath = path.join(cwd, "scripts", "playtest-round.mjs");
+        const roundArgs = [roundScriptPath];
+        if (params.skipBuild) roundArgs.push("--skip-build");
+        const roundRes = spawnSync("node", roundArgs, {
+          cwd,
+          encoding: "utf8",
+          timeout: 480000,
+        });
+
+        const roundReportPath = path.join(cwd, ".pi", "playtest-round-report.json");
+        let roundReport: any = null;
+        if (fs.existsSync(roundReportPath)) {
+          try {
+            roundReport = JSON.parse(fs.readFileSync(roundReportPath, "utf8"));
+          } catch {
+            // ignore parse error
+          }
+        }
+
+        if (!roundReport) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `playtest_verify (mode: round) failed to produce a report (exit ${roundRes.status}):\nSTDOUT:\n${roundRes.stdout}\nSTDERR:\n${roundRes.stderr}`,
+              },
+            ],
+            details: { ok: false, exitCode: roundRes.status, mode },
+          };
+        }
+
+        const roundContent: Array<
+          { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
+        > = [
+          {
+            type: "text",
+            text: formatRoundPlaytestReport(roundReport),
+          },
+        ];
+
+        // Attach up to 6 keyframe PNG screenshots from the round report.
+        const ROUND_SHOT_CAP = 6;
+        const roundShots: string[] = Array.isArray(roundReport.screenshots)
+          ? roundReport.screenshots.map((p: unknown) => String(p))
+          : [];
+        const roundSelected = roundShots
+          .sort((a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }))
+          .slice(0, ROUND_SHOT_CAP);
+        for (const shotPath of roundSelected) {
+          if (fs.existsSync(shotPath)) {
+            roundContent.push({
+              type: "image",
+              data: fs.readFileSync(shotPath).toString("base64"),
+              mimeType: "image/png",
+            });
+          }
+        }
+
+        return {
+          content: roundContent,
+          details: roundReport,
+        };
+      }
 
       const args = [scriptPath, `--mode=${mode}`];
       if (params.skipBuild) args.push("--skip-build");
@@ -384,14 +648,14 @@ export default function playtestGateExtension(pi: ExtensionAPI) {
     description:
       "Run isolated ephemeral server + headless Chromium playtest and send the Game Experience Scorecard (0–100 score, frame pacing, netcode feel, world density, combat/AI/juice, HUD layout, screenshots) to the agent",
     handler: async (args, _ctx) => {
-      const mode = String(args || "")
-        .trim()
-        .toLowerCase()
-        .startsWith("deep")
-        ? "deep"
-        : "standard";
+      const arg = String(args || "").trim().toLowerCase();
+      const mode = arg.startsWith("round")
+        ? "round"
+        : arg.startsWith("deep")
+          ? "deep"
+          : "standard";
       pi.sendUserMessage(
-        `Run the \`playtest_verify\` tool now with mode "${mode}", inspect the attached Game Experience Scorecard, frame-pacing/juice breakdown, and live screenshots, and fix all reported \`[HUD_OVERLAP]\`, \`[NETCODE_BUG]\`, \`[SIM_BUG]\`, \`[BALANCE_BUG]\`, \`[FEEL_FAIL]\`, \`[EXPERIENCE_GAP]\`, and \`[AI_DEAD]\` issues.`
+        `Run the \`playtest_verify\` tool now with mode "${mode}"${mode === "round" ? " for a true autonomous full-round playtest (full progression, combat, evolution, climate, and timeline logs)" : ""}, inspect the attached Game Experience Scorecard${mode === "round" ? "/full-round report" : ""}, frame-pacing/juice breakdown, and live screenshots, and fix all reported \`[HUD_OVERLAP]\`, \`[NETCODE_BUG]\`, \`[SIM_BUG]\`, \`[BALANCE_BUG]\`, \`[FEEL_FAIL]\`, \`[EXPERIENCE_GAP]\`, and \`[AI_DEAD]\` issues.`
       );
     },
   });

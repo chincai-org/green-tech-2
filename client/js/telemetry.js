@@ -6,6 +6,8 @@
 
 const FRAME_RING = 180;  // last 180 frame times (~3s @60fps)
 const SAMPLE_RING = 240; // network/ack samples (~8s @30Hz)
+const LOG_RING = 600;    // bounded chronological event log entries
+const PROGRESSION_RING = 300; // bounded progression samples (2s cadence)
 
 class Telemetry {
   constructor() {
@@ -31,6 +33,20 @@ class Telemetry {
     this.floatingTextsSpawned = 0;
     this.shakes = 0;
     this.startMs = performance.now();
+    // Round-capture telemetry: chronological events, sent actions,
+    // progression samples, climate transitions, and experience counters.
+    this.eventLog = [];          // bounded ring: { t, type, detail }
+    this.actions = {
+      primaryActionSent: 0, placeStructureSent: 0, abilitySent: 0,
+      techPipSent: 0, evolutionSent: 0, bountySent: 0, emoteSent: 0,
+      checkoutAttempts: 0, checkoutSuccess: 0,
+    };
+    this.progression = [];       // bounded: { t, level, xp, wood, ... }
+    this.climateTransitions = []; // { t, from, to, carbon, temp }
+    this.counters = {
+      levelUps: 0, deaths: 0, respawns: 0, evolutionsChosen: 0,
+      techPipsBought: 0, reconnects: 0, welcomes: 0,
+    };
   }
 
   // -- Recording hooks (call sites keep their existing behavior) ----------
@@ -81,6 +97,38 @@ class Telemetry {
   recordParticles(count) { this.particlesSpawned += count; }
   recordFloatingText() { this.floatingTextsSpawned++; }
   recordShake() { this.shakes++; }
+
+  /** Append `{ t, type, detail }` to the bounded chronological event log. */
+  recordLog(type, detail) {
+    this.eventLog.push({ t: Number((performance.now() / 1000).toFixed(2)), type, detail });
+    if (this.eventLog.length > LOG_RING) this.eventLog.splice(0, this.eventLog.length - LOG_RING);
+  }
+
+  /** Count a player action; `kind` must match an `actions` key when present. */
+  recordAction(kind, detail) {
+    if (kind in this.actions) this.actions[kind]++;
+    this.recordLog("action", { kind, detail });
+  }
+
+  /** Append a progression sample to the bounded ring (cadence set by caller). */
+  recordProgression(sample) {
+    const s = { ...sample };
+    s.t = Number((performance.now() / 1000).toFixed(2));
+    this.progression.push(s);
+    if (this.progression.length > PROGRESSION_RING) {
+      this.progression.splice(0, this.progression.length - PROGRESSION_RING);
+    }
+  }
+
+  /** Record one climate event transition with the meter values at switch time. */
+  recordClimateTransition(from, to, carbon, temp) {
+    this.climateTransitions.push({
+      t: Number((performance.now() / 1000).toFixed(2)),
+      from, to,
+      carbon: carbon == null ? null : Math.round(carbon * 10) / 10,
+      temp: temp == null ? null : Math.round(temp * 10) / 10,
+    });
+  }
 
   // -- Computed accessors (pure; allocate only on the stat call) ----------
 
@@ -135,6 +183,18 @@ class Telemetry {
     if (!vals.length) return 0;
     const sorted = [...vals].sort((a, b) => a - b);
     return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] * 10) / 10;
+  }
+
+  /** Full round summary: stats + counters + actions + logs (for deep audits). */
+  roundSummary() {
+    return {
+      stats: this.stats(),
+      counters: { ...this.counters },
+      actions: { ...this.actions },
+      eventLog: [...this.eventLog],
+      progression: [...this.progression],
+      climateTransitions: [...this.climateTransitions],
+    };
   }
 
   /** Full one-shot experience snapshot for `page.evaluate`. */
