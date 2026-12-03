@@ -149,6 +149,11 @@ pub fn spawn_projectile(
             ProjectileKind::SeedDart => "#7c521d",
             ProjectileKind::SmogGlob => "#808080",
             ProjectileKind::FlameWave => "#ff6a00",
+            ProjectileKind::ScorchBolt => "#ff4500",
+            ProjectileKind::BossSawblade => "#c0c0c0",
+            ProjectileKind::ThornLance => "#7cfc00",
+            ProjectileKind::ArcBolt => "#00e5ff",
+            ProjectileKind::GaleChakram => "#b0e0e6",
         },
     }
 }
@@ -188,6 +193,8 @@ mod tests {
                 bloom_charge_at: None,
                 parry_until: None,
                 parry_lockout_until: None,
+                secondary_cooldown: 0.0,
+                overdrive_secs: 0.0,
             },
             angle: 0.0,
             last_hit_by: None,

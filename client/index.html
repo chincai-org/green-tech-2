@@ -52,6 +52,8 @@
                 data-number="Lv.1 (0/120 XP)"
                 data-label="Sproutling"
             ></div>
+            <!-- Overdrive Power Core buff pill: shown only while the buff runs -->
+            <div id="overdrive-indicator" class="hidden">⚡ OVERDRIVE 0.0s</div>
         </div>
 
         <!-- Bottom-center 5-slot hotbar -->
@@ -138,6 +140,16 @@ Click or press Space. Evolve at Lv.5/10/15 to change your path's skill — this 
                 <span class="hotkey-badge">SPC</span>
                 <span class="slot-label">SKILL</span>
                 <span class="cost-tag" id="ability-badge">Dash</span>
+            </div>
+            <!-- [R] lineage secondary power: Thorn Lance / Arc Bolt / Gale Chakram -->
+            <div class="ability-slot" id="secondary-slot" title="Secondary Power (R)" data-tip="🌿 POWER — Thorn Lance (20⚡ · 7s CD)
+Lineage secondary power on [R]: Guardian line fires the Thorn Lance, the Bio line the Arc Bolt, and the Stalker line the Gale Chakram — this tooltip always shows your current class's power.">
+                <div class="image-box icon-box ability-icon-box">
+                    <span class="class-emoji" id="secondary-icon">🌿</span>
+                </div>
+                <span class="hotkey-badge">R</span>
+                <span class="slot-label">POWER</span>
+                <span class="cost-tag" id="secondary-badge">Thorn Lance</span>
             </div>
         </div>
 

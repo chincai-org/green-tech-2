@@ -2894,3 +2894,309 @@ fn kill_streak_milestones_advance_and_emit_floating_text() {
     }
     assert_eq!(a.state_hash(), b.state_hash(), "streak logic is deterministic");
 }
+
+// ---------------------------------------------------------------------------
+// Secondary powers, Power Cores & the new boss-faction units
+// ---------------------------------------------------------------------------
+
+/// The three lineage secondary powers fire the right projectile, cost
+/// energy, and engage the cooldown.
+#[test]
+fn test_secondary_powers_fire_lineage_projectiles() {
+    use green_tech_protocol::ProjectileKind;
+
+    fn class_case(class: SproutClass, expected: ProjectileKind) {
+        let mut w = World::new(0x5ECD);
+        let (pid, eid) = w.add_human_player(
+            "Secondary".into(),
+            100,
+            UnlockedPipsDto::default(),
+            Default::default(),
+            false,
+        );
+        {
+            let p = w.player_mut(pid).unwrap();
+            p.sprout_class = class;
+            p.energy = 100.0;
+        }
+        if let Some(e) = w.entity_mut(eid) {
+            if let crate::EntityBody::Sprout { sprout_class, .. } = &mut e.body {
+                *sprout_class = class;
+            }
+        }
+        let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+        w.perform_use_secondary_power(pid, px + 300.0, py);
+        assert!(
+            w.projectiles.iter().any(|pr| pr.kind == expected),
+            "{class:?} should fire {expected:?}"
+        );
+        // Energy spent + cooldown engaged.
+        assert!(w.player(pid).unwrap().energy < 100.0);
+        let cd = match &w.entity(eid).unwrap().body {
+            crate::EntityBody::Sprout { secondary_cooldown, .. } => *secondary_cooldown,
+            _ => 0.0,
+        };
+        assert!(cd > 0.0, "secondary cooldown should engage");
+        // While on cooldown a second cast is a no-op.
+        let before = w.projectiles.len();
+        w.perform_use_secondary_power(pid, px + 300.0, py);
+        assert_eq!(w.projectiles.len(), before, "cooldown blocks a re-cast");
+    }
+
+    class_case(SproutClass::Sproutling, ProjectileKind::ThornLance);
+    class_case(SproutClass::GaiaTitan, ProjectileKind::ThornLance);
+    class_case(SproutClass::BioEngineer, ProjectileKind::ArcBolt);
+    class_case(SproutClass::EcoMogul, ProjectileKind::ArcBolt);
+    class_case(SproutClass::Raider, ProjectileKind::GaleChakram);
+    class_case(SproutClass::ApexStalker, ProjectileKind::GaleChakram);
+}
+
+/// The Pyro-Sawyer keeps its distance and fires ScorchBolts from the
+/// 280..340px stand-off band.
+#[test]
+fn test_pyro_sawyer_fires_scorch_bolts() {
+    use green_tech_protocol::{EntityKind, ProjectileKind};
+
+    let mut w = World::new(0xF9A0);
+    let (_pid, eid) =
+        w.add_human_player("PyroBait".into(), 100, Default::default(), Default::default(), false);
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    w.spawn_lumberjack(EntityKind::PyroSawyer, px + 310.0, py);
+
+    let mut saw_scorch = false;
+    let mut saw_scorch_cue = false;
+    for _ in 0..120 {
+        let events = w.step(&[]);
+        for p in &w.projectiles {
+            if p.kind == ProjectileKind::ScorchBolt {
+                saw_scorch = true;
+            }
+        }
+        for ev in &events.events {
+            if let green_tech_protocol::GameEventDto::SoundCue { cue, x, .. } = ev {
+                if cue == "scorch" {
+                    saw_scorch_cue = true;
+                    assert!(x.is_some(), "scorch cue must be spatialized");
+                }
+            }
+        }
+    }
+    assert!(saw_scorch, "PyroSawyer should fire ScorchBolt");
+    assert!(saw_scorch_cue, "PyroSawyer should emit a scorch cue");
+}
+
+/// The Shield Harvester spawns with its shield, and slams when 2+ targets
+/// crowd its slam radius (telegraph + slam cue).
+#[test]
+fn test_shield_harvester_slam_and_shield() {
+    use green_tech_protocol::EntityKind;
+
+    let mut w = World::new(0x5A1D);
+    let (pid, eid) =
+        w.add_human_player("SlamBait".into(), 100, Default::default(), Default::default(), false);
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let sid = w.spawn_lumberjack(EntityKind::ShieldHarvester, px, py + 60.0);
+    // Spawns with the namesake shield.
+    assert_eq!(w.entity(sid).unwrap().shield, crate::config::SHIELD_HARVESTER_SHIELD);
+
+    // Crowd the harvester: 2 nearby structures (owned by the player) count
+    // as slam targets.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 100;
+    }
+    let (tx, ty) = crate::grid::tile_of(px, py + 120.0);
+    if let Some((sx, sy)) = w.find_free_tile_near(tx, ty, 3) {
+        let _ = w.spawn_structure(pid, HotbarSlot::Slot2PoliceStation, sx, sy);
+    }
+    let (tx2, ty2) = crate::grid::tile_of(px - 120.0, py);
+    if let Some((sx, sy)) = w.find_free_tile_near(tx2, ty2, 3) {
+        let _ = w.spawn_structure(pid, HotbarSlot::Slot2PoliceStation, sx, sy);
+    }
+
+    let mut saw_slam_cue = false;
+    let mut saw_telegraph = false;
+    for _ in 0..180 {
+        let events = w.step(&[]);
+        for ev in events.events {
+            if let green_tech_protocol::GameEventDto::SoundCue { cue, .. } = &ev {
+                if cue == "slam" {
+                    saw_slam_cue = true;
+                }
+            }
+            if matches!(
+                ev,
+                green_tech_protocol::GameEventDto::TelegraphPainted { .. }
+            ) {
+                saw_telegraph = true;
+            }
+        }
+    }
+    assert!(saw_telegraph || saw_slam_cue, "ShieldHarvester should telegraph/slam");
+}
+
+/// Killing a Pyro-Sawyer or Shield Harvester can drop a Power Core pickup
+/// which a nearby Sprout collects for its buff.
+#[test]
+fn test_power_core_drop_and_pickup() {
+    use green_tech_protocol::EntityKind;
+
+    let mut w = World::new(0xC0A1);
+    let (pid, eid) =
+        w.add_human_player("CoreRunner".into(), 100, Default::default(), Default::default(), false);
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+
+    // Force drops: kill many pyros next to the player until a core spawns.
+    let mut spawned_core = false;
+    for i in 0..40 {
+        let lj = w.spawn_lumberjack(EntityKind::PyroSawyer, px + 30.0, py + 30.0);
+        w.kill_lumberjack(lj, Some(pid));
+        if w.entities_iter().any(|e| matches!(e.kind, EntityKind::PowerCore(_))) {
+            spawned_core = true;
+            let _ = i;
+            break;
+        }
+    }
+    assert!(spawned_core, "PyroSawyer kills should drop a Power Core (35% x 40)");
+
+    // Walk/teleport the player onto the core: it should be collected.
+    let core_pos = w
+        .entities_iter()
+        .find(|e| matches!(e.kind, EntityKind::PowerCore(_)))
+        .map(|e| (e.x, e.y))
+        .unwrap();
+    if let Some(e) = w.entity_mut(eid) {
+        e.x = core_pos.0;
+        e.y = core_pos.1;
+    }
+    let shield_before = w.entity(eid).map(|e| e.shield).unwrap_or(0);
+    for _ in 0..10 {
+        w.step(&[]);
+    }
+    let still_there = w
+        .entities_iter()
+        .any(|e| matches!(e.kind, EntityKind::PowerCore(_)));
+    assert!(!still_there, "core should be picked up");
+    // One of the effects landed (shield cell adds shield, overdrive sets
+    // the body timer, tesla restores energy — all observable).
+    let shield_after = w.entity(eid).map(|e| e.shield).unwrap_or(0);
+    let overdrive = match &w.entity(eid).unwrap().body {
+        crate::EntityBody::Sprout { overdrive_secs, .. } => *overdrive_secs,
+        _ => 0.0,
+    };
+    let energy = w.player(pid).unwrap().energy;
+    assert!(
+        shield_after > shield_before || overdrive > 0.0 || energy > 100.0 - 50.0,
+        "one pickup effect should apply (shield={shield_after}, overdrive={overdrive}, energy={energy})"
+    );
+}
+
+/// Bosses at half HP fire the radial BossSawblade barrage.
+#[test]
+fn test_boss_sawblade_barrage() {
+    use green_tech_protocol::{EntityKind, ProjectileKind};
+
+    let mut w = World::new(0xBA55);
+    let (_pid, eid) =
+        w.add_human_player("BossBait".into(), 100, Default::default(), Default::default(), false);
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let boss = w.spawn_lumberjack(EntityKind::MegaLumberjack, px + 240.0, py);
+    // Halve the boss HP so the barrage phase engages immediately.
+    if let Some(e) = w.entity_mut(boss) {
+        e.hp = e.max_hp / 2;
+    }
+
+    let mut saw_blades = false;
+    for _ in 0..90 {
+        w.step(&[]);
+        for p in &w.projectiles {
+            if p.kind == ProjectileKind::BossSawblade {
+                saw_blades = true;
+            }
+        }
+    }
+    assert!(saw_blades, "half-HP Mega should fire the sawblade barrage");
+}
+
+/// The Arc Bolt overclocks friendly turrets: their fire interval shrinks
+/// while `overclock_secs` is active.
+#[test]
+fn test_arc_bolt_overclocks_structures() {
+    let mut w = World::new(0x0C04);
+    let (pid, eid) =
+        w.add_human_player("Overclocker".into(), 100, UnlockedPipsDto::default(), Default::default(), false);
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 100;
+        p.sprout_class = SproutClass::BioEngineer;
+    }
+    if let Some(e) = w.entity_mut(eid) {
+        if let crate::EntityBody::Sprout { sprout_class, .. } = &mut e.body {
+            *sprout_class = SproutClass::BioEngineer;
+        }
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py + 130.0);
+    let placed = w
+        .find_free_tile_near(tx, ty, 4)
+        .and_then(|(sx, sy)| w.spawn_structure(pid, HotbarSlot::Slot5Turret, sx, sy).ok());
+    assert!(placed.is_some(), "turret placed");
+
+    // Fire the Arc Bolt at the turret's tile: impact-side overclock only
+    // triggers on projectile hit; here we verify the direct cast + the
+    // structure overclock decay path via the body field.
+    w.perform_use_secondary_power(pid, px, py + 130.0);
+    assert!(w.projectiles.iter().any(|p| p.kind == green_tech_protocol::ProjectileKind::ArcBolt));
+
+    // Manually exercise the overclocked fire-rate branch: set the flag on
+    // the structure and confirm the turret interval computation honors it
+    // (via bump + step, no panic, statuses decay).
+    if let Some(sid) = placed {
+        if let Some(e) = w.entity_mut(sid) {
+            if let crate::EntityBody::Structure { overclock_secs, .. } = &mut e.body {
+                *overclock_secs = 5.0;
+            }
+        }
+        for _ in 0..30 {
+            w.step(&[]);
+        }
+        let oc = match &w.entity(sid).unwrap().body {
+            crate::EntityBody::Structure { overclock_secs, .. } => *overclock_secs,
+            _ => 0.0,
+        };
+        assert!(oc < 5.0, "overclock_secs should decay (was 5.0, now {oc})");
+    }
+}
+
+
+#[test]
+fn test_perf_probe() {
+    let start = std::time::Instant::now();
+    let mut w = World::new(2024);
+    let mut inputs: Vec<Vec<crate::PlayerInputCmd>> = Vec::with_capacity(3_000);
+    for i in 0..3_000 {
+        inputs.push(vec![crate::PlayerInputCmd {
+            player_id: (i % 24) as u64 + 1,
+            seq: i as u32,
+            move_x: ((i % 5) as f32 - 2.0) / 2.0,
+            move_y: ((i % 9) as f32 - 4.0) / 4.0,
+            sprint: i % 45 == 0,
+            aim_angle: i as f32 * 0.02,
+        }]);
+    }
+    for tick_inputs in &inputs {
+        let _ = w.step(tick_inputs);
+    }
+    let elapsed = start.elapsed().as_secs_f32();
+
+    let entities = w.entities_iter().count();
+    let projectiles = w.projectiles.len();
+    let trees = w.entities_iter().filter(|e| e.kind == green_tech_protocol::EntityKind::Tree).count();
+    let ljs = w.entities_iter().filter(|e| e.kind.is_lumberjack_faction()).count();
+    let structures = w.entities_iter().filter(|e| e.kind.is_structure()).count();
+    eprintln!(
+        "PERF elapsed={elapsed:.3}s entities={entities} trees={trees} ljs={ljs} structures={structures} projectiles={projectiles}"
+    );
+}

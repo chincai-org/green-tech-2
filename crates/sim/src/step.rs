@@ -18,6 +18,7 @@ use crate::config::*;
 use crate::entities::{EntityBody, Knockback, Player, PlayerInputCmd, Projectile, StepEvents};
 use crate::grid::{self, tile_center};
 use crate::World;
+use crate::TargetEntry;
 use crate::{ai_bots, ai_lumberjacks, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
     pathfind, strains};
 
@@ -42,6 +43,37 @@ fn cryptid_kinds() -> [green_tech_protocol::CryptidKind; 12] {
 
 /// Carbon Credit cost of placing a bounty on a rival Sprout.
 const BOUNTY_COST: f32 = 50.0;
+
+// --- Pyro-Sawyer / Shield Harvester / boss-barrage tuning (local) ------
+/// Pyro-Sawyer `ScorchBolt` stand-off band: fires when the target is in
+/// [min, max] range (max = PYRO_SAWYER_RANGE).
+const PYRO_SAWYER_MIN_RANGE: f32 = 280.0;
+/// ScorchBolt: 1.5x damage multiplier vs trees/structures.
+const SCORCH_BOLT_STRUCTURE_FACTOR: f32 = 1.5;
+/// Shield Harvester: shield regen per second out of combat (full HP).
+const SHIELD_REGEN_PER_SEC: u16 = 20;
+const SHIELD_HARVESTER_SLAM_WINDUP_SECS: f32 = 0.9;
+const SHIELD_HARVESTER_SLAM_DAMAGE: u16 = 45;
+/// Slam triggers when 2+ targets stand within the slam radius.
+const SHIELD_HARVESTER_SLAM_TARGETS: usize = 2;
+/// Boss radial `BossSawblade` barrage cadence and blade count.
+const BOSS_SAW_BARRAGE_SECS: f32 = 6.0;
+const BOSS_SAW_BARRAGE_BLADES: usize = 10;
+/// Power Core drop chance from Pyro-Sawyers / Shield Harvesters.
+const POWER_CORE_DROP_CHANCE: f32 = 0.35;
+/// Gale Chakram: total projectile life 0.95 s; the return leg starts once
+/// `life` drops below this many seconds (0.45 s after launch).
+const GALE_CHAKRAM_RETURN_AFTER_SECS: f32 = 0.5;
+/// Arc Bolt chain: up to 3 extra targets within this radius of the impact.
+const ARC_BOLT_CHAIN_RADIUS: f32 = 220.0;
+const ARC_BOLT_CHAIN_TARGETS: usize = 3;
+/// Arc Bolt chain: damage fraction retained per hop.
+const ARC_BOLT_CHAIN_FALLOFF: f32 = 0.7;
+/// Arc Bolt: `overclock_secs` set on nearby friendly turrets/stations.
+const ARC_BOLT_OVERCLOCK_SECS: f32 = 5.0;
+const ARC_BOLT_OVERCLOCK_RATE: f32 = 1.5;
+/// Thorn Lance: root duration on hit.
+const THORN_LANCE_ROOT_SECS: f32 = 1.5;
 
 /// Corridor + damage parameters for the dash-line ability variants
 /// (Leaf Dash / Razor Dash / Razor Dash+ / Phantom Dash).
@@ -93,6 +125,8 @@ fn lumberjack_display_name(kind: EntityKind) -> &'static str {
         EntityKind::BulldozerMech => "Bulldozer Mech",
         EntityKind::CeoPolluterBoss => "CEO Polluter",
         EntityKind::MegaLumberjack => "MEGA-LUMBERJACK",
+        EntityKind::PyroSawyer => "Pyro-Sawyer",
+        EntityKind::ShieldHarvester => "Shield Harvester",
         _ => "Lumberjack",
     }
 }
@@ -178,11 +212,24 @@ impl World {
                     .unwrap_or(false);
                 match self.spawn_structure(player_id, slot, tile_x, tile_y) {
                     Ok(_) => {
+                        // Plant is a world sound at the placement; structure
+                        // build cues stay UI-private to the builder.
+                        let cue = if slot == HotbarSlot::Slot1Sapling {
+                            "plant"
+                        } else {
+                            "upgrade"
+                        };
                         self.pending_events.push(GameEventDto::SoundCue {
-                            cue: if slot == HotbarSlot::Slot1Sapling {
-                                "plant".into()
+                            cue: cue.into(),
+                            x: if slot == HotbarSlot::Slot1Sapling {
+                                Some(target_x)
                             } else {
-                                "upgrade".into()
+                                None
+                            },
+                            y: if slot == HotbarSlot::Slot1Sapling {
+                                Some(target_y)
+                            } else {
+                                None
                             },
                         });
                         self.pending_events.push(GameEventDto::ParticleBurst {
@@ -221,6 +268,13 @@ impl World {
                     finite_or_zero(world_y),
                 );
             }
+            ClientMsg::UseSecondaryPower { world_x, world_y } => {
+                self.perform_use_secondary_power(
+                    player_id,
+                    finite_or_zero(world_x),
+                    finite_or_zero(world_y),
+                );
+            }
             ClientMsg::BuyTechPip { branch } => {
                 // Dead players cannot buy pips (no spending while dead).
                 if self
@@ -236,6 +290,8 @@ impl World {
                         self.metrics.tech_pips_bought += 1;
                         self.pending_events.push(GameEventDto::SoundCue {
                             cue: "upgrade".into(),
+                            x: None,
+                            y: None,
                         });
                     }
                 }
@@ -281,6 +337,8 @@ impl World {
                     }
                     self.pending_events.push(GameEventDto::SoundCue {
                         cue: "bounty".into(),
+                        x: None,
+                        y: None,
                     });
                 }
             }
@@ -521,12 +579,18 @@ impl World {
         }
         if hit_any {
             if let Some(e) = self.entity_mut(eid) {
-                if let EntityBody::Sprout { melee_cooldown, .. } = &mut e.body {
-                    *melee_cooldown = MELEE_COOLDOWN;
+                if let EntityBody::Sprout { melee_cooldown, overdrive_secs, .. } = &mut e.body {
+                    // Overdrive: +35% attack rate (cooldowns tick 1.35x
+                    // faster, equivalent to a 1/1.35 set value).
+                    *melee_cooldown =
+                        MELEE_COOLDOWN / (1.0 + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 });
                 }
             }
-            self.pending_events
-                .push(GameEventDto::SoundCue { cue: "chop".into() });
+            self.pending_events.push(GameEventDto::SoundCue {
+                cue: "chop".into(),
+                x: Some(target_x),
+                y: Some(target_y),
+            });
         }
         if !hit_any && !p.is_bot {
             // Out-of-reach hint: a choppable thing is near the click point,
@@ -647,8 +711,11 @@ impl World {
             count: 8,
             color: "#8b5a2b".into(),
         });
-        self.pending_events
-            .push(GameEventDto::SoundCue { cue: "chop".into() });
+        self.pending_events.push(GameEventDto::SoundCue {
+            cue: "chop".into(),
+            x: Some(x),
+            y: Some(y),
+        });
 
         if !killed {
             return;
@@ -813,6 +880,8 @@ impl World {
             });
             self.pending_events.push(GameEventDto::SoundCue {
                 cue: "upgrade".into(),
+                x: Some(x),
+                y: Some(y),
             });
         }
     }
@@ -852,10 +921,13 @@ impl World {
         if let Some(e) = self.entity_mut(eid) {
             if let EntityBody::Sprout {
                 ability_cooldown,
+                overdrive_secs,
                 ..
             } = &mut e.body
             {
-                *ability_cooldown = class.ability_cooldown_secs();
+                // Overdrive: +35% attack rate on ability cooldowns too.
+                *ability_cooldown =
+                    class.ability_cooldown_secs() / (1.0 + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 });
             }
         }
         let (dx, dy) = normalize(target_x - px, target_y - py);
@@ -1162,11 +1234,184 @@ impl World {
         }
         self.pending_events.push(GameEventDto::SoundCue {
             cue: "ability".into(),
+            x: Some(px),
+            y: Some(py),
         });
     }
 
     /// Damages every enemy within the dash corridor from `(px, py)` along
     /// `(dx, dy)`, resolving kills through the standard kill paths.
+    // =====================================================================
+    // Secondary power (right-click)
+    // =====================================================================
+
+    /// Fires the lineage secondary power of `player_id` toward
+    /// `(world_x, world_y)`: Thorn Lance (Guardian line), Arc Bolt (Bio
+    /// line, chain lightning + structure overclock), or Gale Chakram
+    /// (Stalker line, returning boomerang disc).
+    pub fn perform_use_secondary_power(&mut self, player_id: PlayerId, target_x: f32, target_y: f32) {
+        let p = match self.players.get(&player_id).cloned() {
+            Some(p) => p,
+            None => return,
+        };
+        let eid = match p.entity_id {
+            Some(e) => e,
+            None => return,
+        };
+        let (px, py, secondary_cd, class) = match self.entity(eid) {
+            Some(e) => match &e.body {
+                EntityBody::Sprout {
+                    sprout_class,
+                    secondary_cooldown,
+                    ..
+                } => (e.x, e.y, *secondary_cooldown, *sprout_class),
+                _ => return,
+            },
+            None => return,
+        };
+        if secondary_cd > 0.0 || p.energy < SECONDARY_POWER_ENERGY_COST as f32 {
+            return;
+        }
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.energy -= SECONDARY_POWER_ENERGY_COST as f32;
+        }
+        if let Some(e) = self.entity_mut(eid) {
+            if let EntityBody::Sprout {
+                secondary_cooldown,
+                ..
+            } = &mut e.body
+            {
+                *secondary_cooldown = SECONDARY_POWER_COOLDOWN_SECS;
+            }
+        }
+        let (dx, dy) = normalize(target_x - px, target_y - py);
+
+        match class {
+            SproutClass::Sproutling
+            | SproutClass::Warden
+            | SproutClass::GroveWarden
+            | SproutClass::GaiaTitan => {
+                // Thorn Lance: piercing root-lance; hit enemies are rooted
+                // 1.5 s and nearby friendly trees/structures heal +25 HP.
+                self.fire_projectile(
+                    player_id,
+                    ProjectileKind::ThornLance,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    THORN_LANCE_SPEED,
+                    THORN_LANCE_DAMAGE,
+                    TILE_SIZE * 9.0 / THORN_LANCE_SPEED,
+                    false,
+                    None,
+                    None,
+                    false,
+                );
+                let heal_ids: Vec<EntityId> = self
+                    .grid
+                    .query_radius(px, py, TILE_SIZE * 5.0)
+                    .into_iter()
+                    .filter(|&id| self.entity(id).is_some_and(|e| {
+                        (e.kind == EntityKind::Tree || e.kind.is_structure())
+                            && e.body.owner() == Some(player_id)
+                    }))
+                    .collect();
+                for id in heal_ids {
+                    if let Some(e) = self.entity_mut(id) {
+                        e.hp = (e.hp + 25).min(e.max_hp);
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "leaves".into(),
+                    count: 10,
+                    color: "#7cfc00".into(),
+                });
+                self.pending_events.push(GameEventDto::SoundCue {
+                    cue: "thorn_lance".into(),
+                    x: Some(px),
+                    y: Some(py),
+                });
+            }
+            SproutClass::BioEngineer
+            | SproutClass::BioArchitect
+            | SproutClass::EcoMogul => {
+                // Arc Bolt: chain lightning handled on impact; the bolt
+                // overclocks nearby friendly turrets/stations on hit too.
+                self.fire_projectile(
+                    player_id,
+                    ProjectileKind::ArcBolt,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    ARC_BOLT_SPEED,
+                    ARC_BOLT_DAMAGE,
+                    TILE_SIZE * 10.0 / ARC_BOLT_SPEED,
+                    false,
+                    None,
+                    None,
+                    false,
+                );
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "sparks".into(),
+                    count: 12,
+                    color: "#00e5ff".into(),
+                });
+                self.pending_events.push(GameEventDto::SoundCue {
+                    cue: "arc_bolt".into(),
+                    x: Some(px),
+                    y: Some(py),
+                });
+            }
+            SproutClass::Raider
+            | SproutClass::Stalker
+            | SproutClass::ApexStalker => {
+                // Gale Chakram: a returning disc — the projectile steers back
+                // toward the caster after 0.45 s so it hits on both passes.
+                self.fire_projectile(
+                    player_id,
+                    ProjectileKind::GaleChakram,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    GALE_CHAKRAM_SPEED,
+                    GALE_CHAKRAM_DAMAGE,
+                    0.95,
+                    false,
+                    None,
+                    None,
+                    false,
+                );
+                // Brief haste while the disc is in flight: a 1.5 s window
+                // of the Overdrive speed bonus (and cleared slows).
+                if let Some(e) = self.entity_mut(eid) {
+                    e.statuses.slowed = 0.0;
+                    if let EntityBody::Sprout { overdrive_secs, .. } = &mut e.body {
+                        *overdrive_secs = (*overdrive_secs).max(1.5);
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "sparks".into(),
+                    count: 8,
+                    color: "#b0e0e6".into(),
+                });
+                self.pending_events.push(GameEventDto::SoundCue {
+                    cue: "chakram".into(),
+                    x: Some(px),
+                    y: Some(py),
+                });
+            }
+        }
+    }
+
     fn dash_damage(&mut self, s: DashStrike<'_>) {
         let DashStrike {
             eid,
@@ -1533,6 +1778,21 @@ impl World {
             self.try_drop_relic(RELIC_BRUTE_KILL_CHANCE, x, y, self.relic_rank(credited));
         }
 
+        // --- Power Core drops (evolution loop) ----------------------------
+        // Pyro-Sawyers and Shield Harvesters roll a Power Core pickup at
+        // their death spot (Overdrive / ShieldCell / TeslaCharge).
+        if (kind == EntityKind::PyroSawyer || kind == EntityKind::ShieldHarvester)
+            && self.rng.next_f32() < POWER_CORE_DROP_CHANCE
+        {
+            let roll = self.rng.next_u64() % 3;
+            let core_kind = match roll {
+                0 => green_tech_protocol::PowerCoreKind::Overdrive,
+                1 => green_tech_protocol::PowerCoreKind::ShieldCell,
+                _ => green_tech_protocol::PowerCoreKind::TeslaCharge,
+            };
+            self.spawn_power_core(core_kind, x, y);
+        }
+
         // --- Catastrophe Carbon Kill-Relay (04 §2.3.6) ----------------------
         // Every polluter slain during the 30 s window counts double toward
         // the escape: boss relief ×2; non-boss polluters pay a share keyed
@@ -1856,6 +2116,8 @@ impl World {
             }
             self.pending_events.push(GameEventDto::SoundCue {
                 cue: "bounty".into(),
+                x: None,
+                y: None,
             });
         }
 
@@ -2004,8 +2266,11 @@ impl World {
                 count: 18,
                 color: "#ffd700".into(),
             });
-            self.pending_events
-                .push(GameEventDto::SoundCue { cue: "upgrade".into() });
+            self.pending_events.push(GameEventDto::SoundCue {
+                cue: "level_up".into(),
+                x: None,
+                y: None,
+            });
         }
         // P0 multi-level jump: a single large XP grant can cross several
         // levels, so the gate must be raised from the crossed set — the
@@ -2079,6 +2344,228 @@ impl World {
         self.metrics.projectiles_fired += 1;
     }
 
+    /// Arc Bolt chain lightning: up to 3 extra enemy targets within
+    /// `radius` of the impact point, each taking decaying damage.
+    fn arc_bolt_chain(&mut self, owner: PlayerId, x: f32, y: f32, radius: f32) {
+        let targets: Vec<EntityId> = self
+            .grid
+            .query_radius(x, y, radius)
+            .into_iter()
+            .filter(|&id| {
+                self.entity(id).is_some_and(|e| {
+                    let enemy = e.kind.is_lumberjack_faction()
+                        || (e.kind == EntityKind::Sprout
+                            && e.body.owner() != Some(owner))
+                        || (e.kind.is_structure()
+                            && e.body.owner().is_some()
+                            && e.body.owner() != Some(owner))
+                        || (e.kind == EntityKind::PoliceOfficer
+                            && e.body.owner().is_some()
+                            && e.body.owner() != Some(owner));
+                    enemy
+                })
+            })
+            .collect();
+        let mut dmg = ARC_BOLT_DAMAGE;
+        let mut chained = 0usize;
+        for id in targets {
+            if chained >= ARC_BOLT_CHAIN_TARGETS {
+                break;
+            }
+            chained += 1;
+            dmg = ((dmg as f32) * ARC_BOLT_CHAIN_FALLOFF).round() as u16;
+            let mut killed = false;
+            if let Some(e) = self.entity_mut(id) {
+                e.last_hit_by = Some(0);
+                killed = e.take_damage(dmg);
+            }
+            if killed {
+                if self
+                    .entity(id)
+                    .map(|e| e.kind.is_lumberjack_faction())
+                    .unwrap_or(false)
+                {
+                    self.kill_lumberjack(id, Some(owner));
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind == EntityKind::Sprout)
+                    .unwrap_or(false)
+                {
+                    self.kill_sprout(id, Some(owner), "projectile");
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind == EntityKind::PoliceOfficer)
+                    .unwrap_or(false)
+                {
+                    self.remove_police_officer(id);
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind.is_structure())
+                    .unwrap_or(false)
+                {
+                    self.on_structure_destroyed_by_projectile(id, owner, false);
+                } else {
+                    self.remove_entity(id);
+                }
+            }
+        }
+    }
+
+    /// Spawns a Power Core pickup (one of the 3 kinds) with its TTL.
+    fn spawn_power_core(
+        &mut self,
+        kind: green_tech_protocol::PowerCoreKind,
+        x: f32,
+        y: f32,
+    ) {
+        let (x, y) = grid::clamp_to_world(x, y, TILE_SIZE * 0.5);
+        let id = self.alloc_entity(
+            EntityKind::PowerCore(kind),
+            x,
+            y,
+            1,
+            EntityBody::PowerCore {
+                kind,
+                ttl: POWER_CORE_TTL_SECS,
+            },
+        );
+        let _ = id;
+        self.power_cores_live += 1;
+        self.pending_events.push(GameEventDto::ParticleBurst {
+            x,
+            y,
+            particle: "pollen".into(),
+            count: 8,
+            color: "#ffd700".into(),
+        });
+        self.pending_events.push(GameEventDto::SoundCue {
+            cue: "power_core".into(),
+            x: Some(x),
+            y: Some(y),
+        });
+    }
+
+    /// Steps all Power Core pickups: TTL countdown, despawn, and pickup by
+    /// any Sprout entering the collect radius (Overdrive speed/attack buff,
+    /// ShieldCell shield, TeslaCharge energy + cooldown reset).
+    fn step_power_cores(&mut self) {
+        // Fast path: no live cores (the common case) skips the arena scan.
+        if self.power_cores_live == 0 {
+            return;
+        }
+        let core_ids: Vec<EntityId> = self
+            .entities_iter()
+            .filter(|e| matches!(e.kind, EntityKind::PowerCore(_)))
+            .map(|e| e.id)
+            .collect();
+        for cid in core_ids {
+            // Pick the nearest collecting Sprout deterministically (id order).
+            let mut picked_up = false;
+            if let Some(e) = self.entity(cid) {
+                let (x, y) = (e.x, e.y);
+                let near = self.grid.query_radius(x, y, POWER_CORE_PICKUP_RADIUS);
+                for &sid in &near {
+                    let Some(sprout) = self.entity(sid) else { continue };
+                    if sprout.kind != EntityKind::Sprout {
+                        continue;
+                    }
+                    if dist(x, y, sprout.x, sprout.y) > POWER_CORE_PICKUP_RADIUS {
+                        continue;
+                    }
+                    let owner = match sprout.body.owner() {
+                        Some(o) => o,
+                        None => continue,
+                    };
+                    let kind = match e.kind {
+                        EntityKind::PowerCore(k) => k,
+                        _ => continue,
+                    };
+                    // Apply the pickup effect to the collecting Sprout.
+                    match kind {
+                        green_tech_protocol::PowerCoreKind::Overdrive => {
+                            if let Some(se) = self.entity_mut(sid) {
+                                if let EntityBody::Sprout { overdrive_secs, .. } =
+                                    &mut se.body
+                                {
+                                    *overdrive_secs = OVERDRIVE_DURATION_SECS;
+                                }
+                            }
+                        }
+                        green_tech_protocol::PowerCoreKind::ShieldCell => {
+                            if let Some(se) = self.entity_mut(sid) {
+                                se.shield = (se.shield + 80).min(160);
+                            }
+                        }
+                        green_tech_protocol::PowerCoreKind::TeslaCharge => {
+                            if let Some(p) = self.players.get_mut(&owner) {
+                                p.energy = (p.energy + 50.0).min(100.0);
+                            }
+                            if let Some(se) = self.entity_mut(sid) {
+                                if let EntityBody::Sprout {
+                                    secondary_cooldown,
+                                    ability_cooldown,
+                                    hotbar_cooldowns,
+                                    ..
+                                } = &mut se.body
+                                {
+                                    *secondary_cooldown = 0.0;
+                                    *ability_cooldown = 0.0;
+                                    *hotbar_cooldowns = [0.0; 5];
+                                }
+                            }
+                        }
+                    }
+                    self.pending_events.push(GameEventDto::SoundCue {
+                        cue: "power_core".into(),
+                        x: Some(x),
+                        y: Some(y),
+                    });
+                    self.pending_events.push(GameEventDto::ParticleBurst {
+                        x,
+                        y,
+                        particle: "spark".into(),
+                        count: 12,
+                        color: "#ffd700".into(),
+                    });
+                    let label = match kind {
+                        green_tech_protocol::PowerCoreKind::Overdrive => {
+                            "\u{26a1} OVERDRIVE!"
+                        }
+                        green_tech_protocol::PowerCoreKind::ShieldCell => {
+                            "\u{1f6e1}\u{fe0f} +80 SHIELD"
+                        }
+                        green_tech_protocol::PowerCoreKind::TeslaCharge => {
+                            "\u{26a1} +50 ENERGY"
+                        }
+                    };
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x,
+                        y: y - 16.0,
+                        text: label.into(),
+                        color: "#ffd700".into(),
+                    });
+                    picked_up = true;
+                    break;
+                }
+            }
+            if picked_up {
+                self.remove_entity(cid);
+                self.power_cores_live = self.power_cores_live.saturating_sub(1);
+                continue;
+            }
+            // TTL decay (id order keeps this deterministic).
+            if let Some(e) = self.entity_mut(cid) {
+                if let EntityBody::PowerCore { ttl, .. } = &mut e.body {
+                    *ttl -= DT;
+                    if *ttl <= 0.0 {
+                        self.remove_entity(cid);
+                        self.power_cores_live = self.power_cores_live.saturating_sub(1);
+                    }
+                }
+            }
+        }
+    }
+
     /// Removes a structure killed by a projectile (Seed Mortar siege):
     /// world removal + wood-chip burst, and `+10` Wood salvage for the
     /// attacker when the shot was not Lumberjack-faction (siege reward).
@@ -2113,10 +2600,38 @@ impl World {
     /// Steps all projectiles one `DT` and resolves impacts.
     fn step_projectiles(&mut self) {
         let mut dead: Vec<usize> = Vec::new();
+        // Gale Chakram homing phase: after 0.45 s of flight the disc
+        // boomerangs back toward its caster (hitting enemies both ways).
+        // Deterministic: steer purely from projectile + caster state.
+        let caster_pos: Vec<(usize, f32, f32)> = self
+            .projectiles
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == ProjectileKind::GaleChakram)
+            .filter_map(|(i, p)| {
+                self.players
+                    .get(&p.owner)
+                    .and_then(|pl| pl.entity_id)
+                    .and_then(|eid| self.entity(eid))
+                    .map(|e| (i, e.x, e.y))
+            })
+            .collect();
         for (i, p) in self.projectiles.iter_mut().enumerate() {
             p.x += p.vx * DT;
             p.y += p.vy * DT;
             p.life -= DT;
+            // Chakram return leg: life <= 0.5 (0.45 s out at 0.95 s total)
+            // flips the velocity toward the caster at constant speed.
+            if p.kind == ProjectileKind::GaleChakram
+                && p.life <= GALE_CHAKRAM_RETURN_AFTER_SECS
+            {
+                if let Some(&(_, cx, cy)) = caster_pos.iter().find(|(ci, _, _)| *ci == i) {
+                    let speed = p.speed();
+                    let (dx, dy) = normalize(cx - p.x, cy - p.y);
+                    p.vx = dx * speed;
+                    p.vy = dy * speed;
+                }
+            }
             if p.life <= 0.0
                 || p.x < 0.0
                 || p.y < 0.0
@@ -2138,10 +2653,12 @@ impl World {
                 if let Some(e) = self.entity(id) {
                     if p.hostile {
                         // Hostile shots hit friendly entities (sprouts/
-                        // structures/officers).
+                        // structures/officers); ScorchBolt also torches Trees.
                         let friendly = e.kind == EntityKind::Sprout
                             || e.kind == EntityKind::PoliceOfficer
-                            || e.kind.is_structure();
+                            || e.kind.is_structure()
+                            || (p.kind == ProjectileKind::ScorchBolt
+                                && e.kind == EntityKind::Tree);
                         if friendly && dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius() {
                             hit = Some((id, e.body.owner().unwrap_or(0)));
                             break;
@@ -2230,13 +2747,86 @@ impl World {
 
             // Direct hit.
             let mut killed = false;
+            // ScorchBolt: 1.5x damage vs trees and structures.
+            let scorch_target = p.kind == ProjectileKind::ScorchBolt
+                && self
+                    .entity(id)
+                    .map(|e| e.kind == EntityKind::Tree || e.kind.is_structure())
+                    .unwrap_or(false);
             if let Some(e) = self.entity_mut(id) {
                 e.last_hit_by = Some(p.id);
                 if let Some((frac, secs)) = p.slow {
                     e.statuses.slowed = secs;
                     e.statuses.slow_factor = frac;
                 }
-                killed = e.take_damage(p.damage);
+                // Thorn Lance roots hit enemies for 1.5 s.
+                if p.kind == ProjectileKind::ThornLance {
+                    e.statuses.rooted = THORN_LANCE_ROOT_SECS;
+                }
+                killed = e.take_damage(if scorch_target {
+                    ((p.damage as f32) * SCORCH_BOLT_STRUCTURE_FACTOR).round() as u16
+                } else {
+                    p.damage
+                });
+            }
+            // Arc Bolt: chain lightning to up to 3 nearby enemies + overclock
+            // friendly turrets/stations around the impact.
+            if p.kind == ProjectileKind::ArcBolt {
+                self.arc_bolt_chain(p.owner, p.x, p.y, ARC_BOLT_CHAIN_RADIUS);
+                let near = self.grid.query_radius(p.x, p.y, ARC_BOLT_CHAIN_RADIUS);
+                for sid in near {
+                    let is_friendly_emplacement = self
+                        .entity(sid)
+                        .map(|e| {
+                            (e.kind == EntityKind::EcoTurret
+                                || e.kind == EntityKind::PoliceStation
+                                || e.kind == EntityKind::SwatBarracks
+                                || e.kind == EntityKind::EcoRangerOutpost)
+                                && e.body.owner() == Some(p.owner)
+                        })
+                        .unwrap_or(false);
+                    if is_friendly_emplacement {
+                        if let Some(e) = self.entity_mut(sid) {
+                            if let EntityBody::Structure { overclock_secs, .. } = &mut e.body {
+                                *overclock_secs = (*overclock_secs)
+                                    .max(ARC_BOLT_OVERCLOCK_SECS);
+                            }
+                        }
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: p.x,
+                    y: p.y,
+                    particle: "sparks".into(),
+                    count: 10,
+                    color: "#00e5ff".into(),
+                });
+            }
+            // Thorn Lance: heal nearby friendly trees/structures +25 HP on
+            // impact (the caster's grove flourishes where the lance lands).
+            if p.kind == ProjectileKind::ThornLance {
+                let near = self.grid.query_radius(p.x, p.y, TILE_SIZE * 3.0);
+                for hid in near {
+                    let is_friendly_plant = self
+                        .entity(hid)
+                        .map(|e| {
+                            (e.kind == EntityKind::Tree || e.kind.is_structure())
+                                && e.body.owner() == Some(p.owner)
+                        })
+                        .unwrap_or(false);
+                    if is_friendly_plant {
+                        if let Some(e) = self.entity_mut(hid) {
+                            e.hp = (e.hp + 25).min(e.max_hp);
+                        }
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: p.x,
+                    y: p.y,
+                    particle: "leaves".into(),
+                    count: 8,
+                    color: "#7cfc00".into(),
+                });
             }
             if killed {
                 if self.entity(id).map(|e| e.kind.is_lumberjack_faction()).unwrap_or(false) {
@@ -2259,6 +2849,23 @@ impl World {
                     .unwrap_or(false)
                 {
                     self.on_structure_destroyed_by_projectile(id, p.owner, p.hostile);
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind == EntityKind::Tree)
+                    .unwrap_or(false)
+                {
+                    // ScorchBolt tree kill: same routing as a Lumberjack
+                    // melee fell (climate tick + removal + chip burst).
+                    self.climate.tree_died();
+                    let (tx, ty) = self.entity(id).map(|e| (e.x, e.y)).unwrap_or((p.x, p.y));
+                    self.remove_entity(id);
+                    self.pending_events.push(GameEventDto::ParticleBurst {
+                        x: tx,
+                        y: ty,
+                        particle: "wood_chips".into(),
+                        count: 16,
+                        color: "#8b5a2b".into(),
+                    });
                 } else {
                     self.remove_entity(id);
                 }
@@ -2294,6 +2901,30 @@ impl World {
             .entities_iter()
             .filter(|e| e.kind.is_lumberjack_faction())
             .map(|e| (e.x, e.y))
+            .collect();
+        // Lumberjack targeting categories, cached the same way: one pass
+        // over the arena instead of a per-Lumberjack full-arena scan in
+        // `step_lumberjacks` (nearest search tie-breaks are unchanged —
+        // entries stay in ascending id order).
+        self.tree_cache = self
+            .entities_iter()
+            .filter(|e| e.kind == EntityKind::Tree)
+            .map(TargetEntry::from_entity)
+            .collect();
+        self.structure_cache = self
+            .entities_iter()
+            .filter(|e| e.kind.is_structure())
+            .map(TargetEntry::from_entity)
+            .collect();
+        self.sprout_cache = self
+            .entities_iter()
+            .filter(|e| e.kind == EntityKind::Sprout)
+            .map(TargetEntry::from_entity)
+            .collect();
+        self.officer_cache = self
+            .entities_iter()
+            .filter(|e| e.kind == EntityKind::PoliceOfficer)
+            .map(TargetEntry::from_entity)
             .collect();
 
         self.tick += 1;
@@ -2367,6 +2998,7 @@ impl World {
         self.step_structures();
         self.step_lumberjack_theatre();
         self.step_projectiles();
+        self.step_power_cores();
         self.step_chains_and_style();
         self.step_deaths_and_heat();
         self.step_fever_objectives();
@@ -3206,6 +3838,8 @@ impl World {
             });
             self.pending_events.push(GameEventDto::SoundCue {
                 cue: "upgrade".into(),
+                x: None,
+                y: None,
             });
         }
 
@@ -3722,6 +4356,14 @@ impl World {
             if firebird_active {
                 speed_bonus += FIREBIRD_SPEED_BONUS;
             }
+            // Overdrive Power Core: +35% movement speed while active.
+            let overdrive_active = match &e.body {
+                EntityBody::Sprout { overdrive_secs, .. } => *overdrive_secs > 0.0,
+                _ => false,
+            };
+            if overdrive_active {
+                speed_bonus += 0.35;
+            }
             let has_tech1 = self
                 .players
                 .get(&owner)
@@ -3824,11 +4466,15 @@ impl World {
                 ability_cooldown,
                 hotbar_cooldowns,
                 firebird_until,
+                secondary_cooldown,
+                overdrive_secs,
                 ..
             } = &mut e.body
             {
                 *f = facing;
                 *melee_cooldown = (*melee_cooldown - DT).max(0.0);
+                *secondary_cooldown = (*secondary_cooldown - DT).max(0.0);
+                *overdrive_secs = (*overdrive_secs - DT).max(0.0);
                 *ability_cooldown = (*ability_cooldown - DT).max(0.0);
                 for cd in hotbar_cooldowns.iter_mut() {
                     *cd = (*cd - DT).max(0.0);
@@ -4110,6 +4756,10 @@ impl World {
                 if e.statuses.overcharged > 0.0 {
                     e.statuses.tick(DT);
                 }
+                // Arc Bolt overclock window (fire-rate boost) also decays.
+                if let EntityBody::Structure { overclock_secs, .. } = &mut e.body {
+                    *overclock_secs = (*overclock_secs - DT).max(0.0);
+                }
             }
         }
 
@@ -4150,7 +4800,25 @@ impl World {
                     } else {
                         POLICE_SPAWN_CAP_BASE
                     };
-                    let timer = self.bump_structure_timer(sid, POLICE_SPAWN_INTERVAL_SECS);
+                    // Arc Bolt overclock: Police Stations also spawn
+                    // officers 1.5x faster while overclocked.
+                    let spawn_interval = self
+                        .entity(sid)
+                        .and_then(|e| match &e.body {
+                            EntityBody::Structure { overclock_secs, .. } => {
+                                Some(*overclock_secs > 0.0)
+                            }
+                            _ => None,
+                        })
+                        .map(|oc| {
+                            if oc {
+                                POLICE_SPAWN_INTERVAL_SECS / ARC_BOLT_OVERCLOCK_RATE
+                            } else {
+                                POLICE_SPAWN_INTERVAL_SECS
+                            }
+                        })
+                        .unwrap_or(POLICE_SPAWN_INTERVAL_SECS);
+                    let timer = self.bump_structure_timer(sid, spawn_interval);
                     if timer && spawned_officers < cap {
                         let (tx, ty) = grid::tile_of(sx, sy);
                         if let Some((ox, oy)) = self.find_free_tile_near(tx, ty, 2) {
@@ -4215,6 +4883,20 @@ impl World {
                         .unwrap_or(false);
                     if overcharged {
                         interval /= 1.0 + EMP_OVERCHARGE_FACTOR;
+                    }
+                    // Arc Bolt overclock (Bio-line secondary power): 1.5x
+                    // turret fire rate while the window is active.
+                    let overclocked = self
+                        .entity(sid)
+                        .and_then(|e| match &e.body {
+                            EntityBody::Structure { overclock_secs, .. } => {
+                                Some(*overclock_secs > 0.0)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(false);
+                    if overclocked {
+                        interval /= ARC_BOLT_OVERCLOCK_RATE;
                     }
                     let range = if is_mortar {
                         TILE_SIZE * SEED_MORTAR_RANGE_TILES
@@ -4287,6 +4969,11 @@ impl World {
                                     false,
                                 );
                             }
+                            self.pending_events.push(GameEventDto::SoundCue {
+                                cue: "turret".into(),
+                                x: Some(sx),
+                                y: Some(sy),
+                            });
                         }
                     }
                 }
@@ -4437,15 +5124,7 @@ impl World {
         range: f32,
         owner: PlayerId,
     ) -> Option<(f32, f32)> {
-        self.grid
-            .query_radius(x, y, range)
-            .into_iter()
-            .filter_map(|id| self.entity(id))
-            .filter(|e| e.kind == EntityKind::Sprout && e.body.owner() != Some(owner))
-            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
-            .filter(|&(_, _, d)| d <= range)
-            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(sx, sy, _)| (sx, sy))
+        self.nearest_enemy_from_cache(x, y, range, owner, &self.sprout_cache)
     }
 
     /// Nearest live enemy (not `owner`-owned) building position within
@@ -4457,20 +5136,7 @@ impl World {
         range: f32,
         owner: PlayerId,
     ) -> Option<(f32, f32)> {
-        self.grid
-            .query_radius(x, y, range)
-            .into_iter()
-            .filter_map(|id| self.entity(id))
-            .filter(|e| {
-                e.kind.is_structure()
-                    && e.body.owner().is_some()
-                    && e.body.owner() != Some(owner)
-                    && e.hp > 0
-            })
-            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
-            .filter(|&(_, _, d)| d <= range)
-            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(sx, sy, _)| (sx, sy))
+        self.nearest_enemy_from_cache(x, y, range, owner, &self.structure_cache)
     }
 
     /// Nearest live enemy (not `owner`-owned) Police Officer position
@@ -4483,20 +5149,41 @@ impl World {
         range: f32,
         owner: PlayerId,
     ) -> Option<(f32, f32)> {
-        self.grid
-            .query_radius(x, y, range)
-            .into_iter()
-            .filter_map(|id| self.entity(id))
-            .filter(|e| {
-                e.kind == EntityKind::PoliceOfficer
-                    && e.body.owner().is_some()
-                    && e.body.owner() != Some(owner)
-                    && e.hp > 0
-            })
-            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
-            .filter(|&(_, _, d)| d <= range)
-            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(ox, oy, _)| (ox, oy))
+        self.nearest_enemy_from_cache(x, y, range, owner, &self.officer_cache)
+    }
+
+    /// Shared nearest-enemy search over a per-tick category cache: skips
+    /// `owner`-owned and dead entries, keeps the ascending-id,
+    /// nearest-wins tie-break of the old grid-query implementations.
+    fn nearest_enemy_from_cache(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        owner: PlayerId,
+        cache: &[TargetEntry],
+    ) -> Option<(f32, f32)> {
+        let mut best: Option<(f32, f32, f32)> = None;
+        for t in cache {
+            if t.owner.is_none() || t.owner == Some(owner) {
+                continue;
+            }
+            // Resolve the live entity: entries killed earlier this tick are
+            // gone from the arena (the old grid-query path skipped them via
+            // its `entity(id)` lookup), and live x/y keeps positions exact.
+            let Some(e) = self.entity(t.id) else { continue };
+            if e.hp <= 0 {
+                continue;
+            }
+            let d = dist(x, y, e.x, e.y);
+            if d <= range {
+                match best {
+                    Some((_, _, bd)) if d >= bd => {}
+                    _ => best = Some((e.x, e.y, d)),
+                }
+            }
+        }
+        best.map(|(sx, sy, _)| (sx, sy))
     }
 
     fn step_police_officers(&mut self) {
@@ -4609,6 +5296,11 @@ impl World {
                         false,
                     );
                     fire_cd = POLICE_FIRE_INTERVAL_SECS;
+                    self.pending_events.push(GameEventDto::SoundCue {
+                        cue: "laser".into(),
+                        x: Some(ox),
+                        y: Some(oy),
+                    });
                 }
             } else {
                 // Return to the station.
@@ -4665,10 +5357,10 @@ impl World {
             let Some(e) = self.entity(id) else { continue };
             let kind = e.kind;
             let (x, y) = (e.x, e.y);
-            // EMP stun (Bio-Engineer line `Space` ability): a stunned
-            // Lumberjack is frozen — no movement, no attacks — until the
-            // window expires. Statuses still tick below so the stun ends.
-            let stunned = e.statuses.stunned > 0.0;
+            // EMP stun (Bio-Engineer line `Space` ability) or ThornLance
+            // root: a frozen Lumberjack cannot move or attack until the
+            // status expires. Statuses still tick below so it ends.
+            let stunned = e.statuses.stunned > 0.0 || e.statuses.rooted > 0.0;
             if stunned {
                 if let Some(e) = self.entity_mut(id) {
                     e.statuses.tick(DT);
@@ -4719,7 +5411,13 @@ impl World {
                 let d = dist(x, y, tx, ty);
                 let target_kind = self.entity(tid).map(|e| e.kind);
 
-                if d > TILE_SIZE * 1.4 {
+                // Pyro-Sawyer stand-off kiting: hold position inside the
+                // 280..340px firing band (never closes to melee).
+                let pyro_holds = kind == EntityKind::PyroSawyer
+                    && d >= PYRO_SAWYER_MIN_RANGE
+                    && d <= PYRO_SAWYER_RANGE;
+
+                if d > TILE_SIZE * 1.4 && !pyro_holds {
                     // Movement: throttled A* replan (at most ~1Hz per entity,
                     // SPEC.md §4.3) whose result is CACHED on the entity and
                     // followed across ticks — never recomputed per tick.
@@ -4911,6 +5609,59 @@ impl World {
 
             let mut ceo_summon_pos: Option<(f32, f32)> = None;
             let mut ranged_shot: Option<(ProjectileKind, f32, f32, u16, f32)> = None;
+            // Boss radial saw-barrage trigger + telegraph.
+            let mut boss_barrage: Option<(f32, f32)> = None;
+            // Shield Harvester slam execution (windup elapsed).
+            let mut harvester_slam: Option<(f32, f32)> = None;
+            // Telegraph to paint this tick when a Shield Harvester begins
+            // its slam windup.
+            let mut slam_telegraph: Option<(f32, f32)> = None;
+            // Pre-computed (immutable) inputs for the Shield Harvester's
+            // slam decision, so the mutable entity borrow stays exclusive.
+            // The slam-radius target count scan is gated on the ranged
+            // cooldown being ready and no windup already charging — it is
+            // only read in that branch, so skipping the scan otherwise is
+            // behavior-identical and avoids a per-tick grid query per
+            // Harvester.
+            let (harvester_shield, harvester_targets_in_slam, harvester_pos) = {
+                let (mut shield_val, mut slam_count, mut hpos) = (0u16, 0usize, (x, y));
+                if let Some(e) = self.entity(id) {
+                    if matches!(e.body, EntityBody::Lumberjack { .. })
+                        && e.kind == EntityKind::ShieldHarvester
+                    {
+                        shield_val = e.shield;
+                        hpos = (e.x, e.y);
+                        let slam_ready = match &e.body {
+                            EntityBody::Lumberjack {
+                                ranged_cooldown,
+                                slam_windup,
+                                ..
+                            } => *ranged_cooldown <= 0.0 && *slam_windup <= 0.0,
+                            _ => false,
+                        };
+                        if slam_ready {
+                            slam_count = self
+                                .grid
+                                .query_radius(e.x, e.y, SHIELD_HARVESTER_SLAM_RADIUS)
+                                .into_iter()
+                                .filter(|&tid| {
+                                    self.entity(tid).is_some_and(|te| {
+                                        te.kind == EntityKind::Sprout
+                                            || te.kind == EntityKind::PoliceOfficer
+                                            || te.kind.is_structure()
+                                    })
+                                })
+                                .count();
+                        }
+                    }
+                }
+                (shield_val, slam_count, hpos)
+            };
+            let harvester_shield_regen = harvester_shield < SHIELD_HARVESTER_SHIELD
+                && self
+                    .entity(id)
+                    .map(|e| e.hp == e.max_hp)
+                    .unwrap_or(false);
             if let Some(e) = self.entity_mut(id) {
                 e.statuses.tick(DT);
                 let (ex, ey, ehp, emax) = (e.x, e.y, e.hp, e.max_hp);
@@ -4919,6 +5670,8 @@ impl World {
                     ranged_cooldown,
                     boss_summoned,
                     charge_target,
+                    slam_windup,
+                    saw_barrage_cd,
                     kind: body_kind,
                     ..
                 } = &mut e.body
@@ -4963,11 +5716,170 @@ impl World {
                                 }
                             }
                         }
+                    } else if *body_kind == EntityKind::PyroSawyer {
+                        // Pyro-Sawyer: stand-off incendiary. Fires ScorchBolt
+                        // at targets in the 280..340px band (1.5x damage vs
+                        // trees/structures is applied on impact).
+                        if *ranged_cooldown <= 0.0 {
+                            if let Some((_, tx, ty)) = target {
+                                let d = dist(ex, ey, tx, ty);
+                                if d >= PYRO_SAWYER_MIN_RANGE
+                                    && d <= PYRO_SAWYER_RANGE
+                                {
+                                    *ranged_cooldown = 2.2;
+                                    ranged_shot = Some((
+                                        ProjectileKind::ScorchBolt,
+                                        tx,
+                                        ty,
+                                        SCORCH_BOLT_DAMAGE,
+                                        SCORCH_BOLT_SPEED,
+                                    ));
+                                }
+                            }
+                        }
+                    } else if *body_kind == EntityKind::ShieldHarvester {
+                        // Shockwave Slam: telegraph a 0.9 s windup when 2+
+                        // targets stand inside the slam radius, then execute.
+                        if *slam_windup > 0.0 {
+                            *slam_windup -= DT;
+                            if *slam_windup <= 0.0 {
+                                *slam_windup = 0.0;
+                                harvester_slam = Some((ex, ey));
+                            }
+                        } else if *ranged_cooldown <= 0.0
+                            && harvester_targets_in_slam >= SHIELD_HARVESTER_SLAM_TARGETS
+                        {
+                            *ranged_cooldown = 6.0;
+                            *slam_windup = SHIELD_HARVESTER_SLAM_WINDUP_SECS;
+                            slam_telegraph = Some(harvester_pos);
+                        }
                     }
+                    // Boss radial saw-barrage (Mega + CEO): periodic radial
+                    // spray of BossSawblades with a painted telegraph.
+                    if (*body_kind == EntityKind::MegaLumberjack
+                        || *body_kind == EntityKind::CeoPolluterBoss)
+                        && ehp * 2 <= emax
+                    {
+                        *saw_barrage_cd -= DT;
+                        if *saw_barrage_cd <= 0.0 {
+                            *saw_barrage_cd = BOSS_SAW_BARRAGE_SECS;
+                            boss_barrage = Some((ex, ey));
+                        }
+                    } else {
+                        *saw_barrage_cd = (*saw_barrage_cd - DT).max(0.0);
+                    }
+                }
+            }
+            if let Some((tx, ty)) = slam_telegraph {
+                self.pending_events.push(GameEventDto::TelegraphPainted {
+                    kind: green_tech_protocol::TELEGRAPH_RING,
+                    x: tx,
+                    y: ty,
+                    radius: SHIELD_HARVESTER_SLAM_RADIUS,
+                    fill_secs: SHIELD_HARVESTER_SLAM_WINDUP_SECS,
+                });
+            }
+            if harvester_shield_regen {
+                if let Some(e) = self.entity_mut(id) {
+                    if e.shield < SHIELD_HARVESTER_SHIELD {
+                        let step = (SHIELD_REGEN_PER_SEC as f32 * DT).round() as u16;
+                        e.shield = (e.shield + step.max(1)).min(SHIELD_HARVESTER_SHIELD);
+                    }
+                }
+            }
+            if let Some((sx, sy)) = harvester_slam {
+                // AoE Shockwave Slam: damage + knockback every friendly
+                // entity inside the slam radius.
+                self.pending_events.push(GameEventDto::SoundCue {
+                    cue: "slam".into(),
+                    x: Some(sx),
+                    y: Some(sy),
+                });
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: sx,
+                    y: sy,
+                    particle: "stomp".into(),
+                    count: 18,
+                    color: "#8b4513".into(),
+                });
+                let victims: Vec<EntityId> = self
+                    .grid
+                    .query_radius(sx, sy, SHIELD_HARVESTER_SLAM_RADIUS)
+                    .into_iter()
+                    .filter(|&tid| {
+                        self.entity(tid).is_some_and(|te| {
+                            te.kind == EntityKind::Sprout
+                                || te.kind == EntityKind::PoliceOfficer
+                                || te.kind.is_structure()
+                        })
+                    })
+                    .collect();
+                for vid in victims {
+                    let mut killed = false;
+                    if let Some(e) = self.entity_mut(vid) {
+                        e.last_hit_by = Some(id);
+                        killed = e.take_damage(SHIELD_HARVESTER_SLAM_DAMAGE);
+                    }
+                    if let Some(e) = self.entity_mut(vid) {
+                        combat::apply_knockback(e, sx, sy);
+                    }
+                    if killed {
+                        if self
+                            .entity(vid)
+                            .map(|e| e.kind == EntityKind::Sprout)
+                            .unwrap_or(false)
+                        {
+                            self.kill_sprout(vid, None, "harvester_slam");
+                        } else if self
+                            .entity(vid)
+                            .map(|e| e.kind == EntityKind::PoliceOfficer)
+                            .unwrap_or(false)
+                        {
+                            self.remove_police_officer(vid);
+                        } else {
+                            self.remove_entity(vid);
+                        }
+                    }
+                }
+            }
+            if let Some((bx, by)) = boss_barrage {
+                // Radial spray: blades fan out evenly in all directions.
+                self.pending_events.push(GameEventDto::TelegraphPainted {
+                    kind: green_tech_protocol::TELEGRAPH_RING,
+                    x: bx,
+                    y: by,
+                    radius: TILE_SIZE * 6.0,
+                    fill_secs: 0.4,
+                });
+                let blades = BOSS_SAW_BARRAGE_BLADES;
+                for i in 0..blades {
+                    let ang = (i as f32 / blades as f32) * std::f32::consts::TAU;
+                    self.fire_projectile(
+                        id,
+                        ProjectileKind::BossSawblade,
+                        bx,
+                        by,
+                        ang.cos(),
+                        ang.sin(),
+                        BOSS_SAWBLADE_SPEED,
+                        BOSS_SAWBLADE_DAMAGE,
+                        3.0,
+                        true,
+                        None,
+                        None,
+                        false,
+                    );
                 }
             }
             if let Some((pkind, tx, ty, dmg, spd)) = ranged_shot {
                 let ang = (ty - y).atan2(tx - x);
+                if pkind == ProjectileKind::ScorchBolt {
+                    self.pending_events.push(GameEventDto::SoundCue {
+                        cue: "scorch".into(),
+                        x: Some(x),
+                        y: Some(y),
+                    });
+                }
                 self.fire_projectile(
                     id,
                     pkind,
@@ -5026,6 +5938,39 @@ impl World {
         }
     }
 
+    /// Nearest candidate `(id, x, y)` from a per-tick category cache (see
+    /// `World::tree_cache` and friends) within `range`. Iterating the cache
+    /// preserves the ascending-id order of the old full-arena scan, so the
+    /// nearest-wins / lowest-id tie-break is bit-identical.
+    fn nearest_from_cache(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        cache: &[TargetEntry],
+    ) -> Option<(EntityId, f32, f32)> {
+        let mut best: Option<(EntityId, f32, f32, f32)> = None;
+        for t in cache {
+            // Resolve the live entity: entries killed earlier this tick are
+            // gone from the arena (the old full-arena scan saw only live
+            // entities), and live x/y keeps positions exact after any
+            // same-tick movement.
+            let Some(e) = self.entity(t.id) else { continue };
+            let d = dist(x, y, e.x, e.y);
+            if d <= range {
+                match best {
+                    // Strict `<` keeps the first (lowest-id) entry on ties,
+                    // exactly like `min_by` over the id-ordered arena scan.
+                    Some((_, _, _, bd)) if d >= bd => {}
+                    _ => best = Some((t.id, e.x, e.y, d)),
+                }
+            }
+        }
+        best.map(|(id, tx, ty, _)| (id, tx, ty))
+    }
+
+    /// Nearest Tree/Structure/Sprout/PoliceOfficer for Lumberjack targeting
+    /// (scans the per-tick category caches instead of the whole arena).
     fn nearest_of_kinds(
         &self,
         x: f32,
@@ -5033,21 +5978,19 @@ impl World {
         kinds: &[EntityKind],
         range: f32,
     ) -> Option<(EntityId, f32, f32)> {
-        self.entities_iter()
-            .filter(|e| kinds.contains(&e.kind))
-            .map(|e| (e.id, e.x, e.y, dist(x, y, e.x, e.y)))
-            .filter(|(_, _, _, d)| *d <= range)
-            .min_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(id, tx, ty, _)| (id, tx, ty))
+        // Single-kind call sites only; keep the old signature for the
+        // target-priority chain in `step_lumberjacks`.
+        let cache = match kinds.first() {
+            Some(EntityKind::Tree) => &self.tree_cache,
+            Some(EntityKind::Sprout) => &self.sprout_cache,
+            Some(EntityKind::PoliceOfficer) => &self.officer_cache,
+            _ => &self.structure_cache,
+        };
+        self.nearest_from_cache(x, y, range, cache)
     }
 
     fn nearest_structure(&self, x: f32, y: f32, range: f32) -> Option<(EntityId, f32, f32)> {
-        self.entities_iter()
-            .filter(|e| e.kind.is_structure())
-            .map(|e| (e.id, e.x, e.y, dist(x, y, e.x, e.y)))
-            .filter(|(_, _, _, d)| *d <= range)
-            .min_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(id, tx, ty, _)| (id, tx, ty))
+        self.nearest_from_cache(x, y, range, &self.structure_cache)
     }
 
     // =====================================================================
@@ -5227,15 +6170,16 @@ impl World {
         // centered on the spot where they died (so the camera never jumps to
         // the map center on death); the map middle is only a fresh-join
         // fallback when no death position is known.
-        let (eid, sx, sy, hp, max_hp, ability_cd) = match p
+        let (eid, sx, sy, hp, max_hp, hud_cds) = match p
             .entity_id
             .and_then(|eid| self.entity(eid))
         {
             Some(self_entity) => {
                 let (sx, sy) = (self_entity.x, self_entity.y);
-                let ability_cd = match &self_entity.body {
+                let hud_cds = match &self_entity.body {
                     EntityBody::Sprout {
                         ability_cooldown,
+                        secondary_cooldown,
                         sprout_class,
                         hotbar_cooldowns,
                         ..
@@ -5243,8 +6187,9 @@ impl World {
                         *ability_cooldown,
                         sprout_class.ability_cooldown_secs(),
                         *hotbar_cooldowns,
+                        *secondary_cooldown,
                     ),
-                    _ => (0.0, 1.0, [0.0; 5]),
+                    _ => (0.0, 1.0, [0.0; 5], 0.0),
                 };
                 (
                     p.entity_id.unwrap_or(0),
@@ -5252,7 +6197,7 @@ impl World {
                     sy,
                     self_entity.hp,
                     self_entity.max_hp,
-                    ability_cd,
+                    hud_cds,
                 )
             }
             None => {
@@ -5261,7 +6206,7 @@ impl World {
                     .get(&player_id)
                     .copied()
                     .unwrap_or((WORLD_SIZE * 0.5, WORLD_SIZE * 0.5));
-                (0, dx, dy, 0, 100, (0.0, 1.0, [0.0; 5]))
+                (0, dx, dy, 0, 100, (0.0, 1.0, [0.0; 5], 0.0))
             }
         };
 
@@ -5315,6 +6260,20 @@ impl World {
                         false,
                         None,
                     ),
+                    EntityBody::PowerCore { kind, .. } => {
+                        let l = match kind {
+                            green_tech_protocol::PowerCoreKind::Overdrive => {
+                                "\u{26a1} OVERDRIVE".to_string()
+                            }
+                            green_tech_protocol::PowerCoreKind::ShieldCell => {
+                                "\u{1f6e1}\u{fe0f} POWER CORE".to_string()
+                            }
+                            green_tech_protocol::PowerCoreKind::TeslaCharge => {
+                                "\u{26a1} TESLA CORE".to_string()
+                            }
+                        };
+                        (Some(l), None, None, None, false, false, None)
+                    }
                     _ => (None, None, None, None, false, false, None),
                 };
             let (cosmetic_skin, is_bot) = match &e.body {
@@ -5467,6 +6426,16 @@ impl World {
             .map(|u| ((u as i64 - self.tick as i64).max(0) as f32) * DT)
             .unwrap_or(0.0);
 
+        // Overdrive buff HUD countdown, from the live entity body.
+        let overdrive_secs_remaining = p
+            .entity_id
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { overdrive_secs, .. } => Some(*overdrive_secs),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+
         // Root / slow status flags from the live entity (HUD tinting).
         let (slowed, rooted) = p
             .entity_id
@@ -5536,9 +6505,12 @@ impl World {
                 next_level_xp,
                 sprout_class: p.sprout_class,
                 unlocked_pips: p.unlocked_pips.clone(),
-                ability_cooldown_remaining: ability_cd.0,
-                ability_max_cooldown: ability_cd.1,
-                hotbar_cooldowns: ability_cd.2,
+                ability_cooldown_remaining: hud_cds.0,
+                ability_max_cooldown: hud_cds.1,
+                hotbar_cooldowns: hud_cds.2,
+                secondary_cooldown_remaining: hud_cds.3,
+                secondary_max_cooldown: SECONDARY_POWER_COOLDOWN_SECS,
+                overdrive_secs_remaining,
                 equipped_cosmetics: p.cosmetics.clone(),
                 active_bounty,
                 supporter_badge: p.supporter_badge,

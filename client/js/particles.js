@@ -24,6 +24,7 @@ export class ParticleSystem {
     for (let i = 0; i < POOL_SIZE; i++) {
       this.pool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, style: null });
     }
+    this.maxParticles = POOL_SIZE; // safety cap: never exceed the pool budget
     this.next = 0;
     this.texts = [];
     this.shockwaves = []; // Loop 4: level-up expanding glowing rings
@@ -42,9 +43,20 @@ export class ParticleSystem {
     return this.pool[this.next]; // reuse
   }
 
-  addBurst(x, y, kind = "wood", count = 8, color = null, speed = 160) {
+  _activeCount() {
+    let n = 0;
+    for (const p of this.pool) if (p.active) n++;
+    return n;
+  }
+
+  /** Backwards-compatible burst: (x, y, kind, count, color, speed) plus an
+   *  optional `scale` multiplier on particle size. Safety: `count` is clamped
+   *  to the remaining `maxParticles` budget so one burst cannot flood the pool. */
+  addBurst(x, y, kind = "wood", count = 8, color = null, speed = 160, scale = 1) {
     const style = PARTICLE_STYLES[kind] || PARTICLE_STYLES.spark;
-    for (let i = 0; i < count; i++) {
+    const budget = Math.max(0, this.maxParticles - this._activeCount());
+    const n = Math.max(0, Math.min(Math.floor(count) || 0, budget));
+    for (let i = 0; i < n; i++) {
       const p = this._acquire();
       const angle = (Math.PI * 2 * i) / count + Math.random() * 0.5;
       const mag = speed * (0.5 + Math.random() * 0.7);
@@ -55,15 +67,17 @@ export class ParticleSystem {
       p.vy = Math.sin(angle) * mag;
       p.maxLife = style.life * (0.8 + Math.random() * 0.4);
       p.life = p.maxLife;
-      p.style = { ...style, color: color || style.color, size: style.size * (0.7 + Math.random() * 0.6) };
+      p.style = { ...style, color: color || style.color, size: style.size * (0.7 + Math.random() * 0.6) * scale };
     }
-    T.recordParticles(count);
+    T.recordParticles(n);
   }
 
   /** Diagonal rain streaks falling top-left -> bottom-right (screen-space direction). */
   addRain(x, y, count = 1) {
     const style = PARTICLE_STYLES.rain;
-    for (let i = 0; i < count; i++) {
+    const budget = Math.max(0, this.maxParticles - this._activeCount());
+    const n = Math.max(0, Math.min(Math.floor(count) || 0, budget));
+    for (let i = 0; i < n; i++) {
       const p = this._acquire();
       p.active = true; p.x = x; p.y = y;
       p.vx = 90 * (0.8 + Math.random() * 0.4);
@@ -72,7 +86,7 @@ export class ParticleSystem {
       p.life = p.maxLife;
       p.style = { ...style, size: style.size * (0.7 + Math.random() * 0.6) };
     }
-    T.recordParticles(count);
+    T.recordParticles(n);
   }
 
   /** Loop 4: crisp expanding glowing ring that fades out smoothly

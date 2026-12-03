@@ -30,6 +30,13 @@ const GUEST_START_CREDITS: u32 = 150;
 /// Snapshot viewport fallback (world units) for Viewport-less clients.
 const DEFAULT_VIEWPORT: (f32, f32) = (1920.0, 1080.0);
 
+/// Per-player spatial event cull radius (world units): SoundCue (with a
+/// position), ParticleBurst, and FloatingText events farther than this from
+/// the receiving player's entity (or death camera) position are dropped from
+/// that player's Snapshot. Global events (SoundCue without a position,
+/// KillFeed, ClimateBanner, BossAlert, ...) are never culled.
+const EVENT_CULL_RADIUS: f32 = 2200.0;
+
 /// Maximum accepted `display_name` length (chars) on Join.
 const DISPLAY_NAME_MAX_CHARS: usize = 24;
 
@@ -259,12 +266,13 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                             );
                         }
                     }
-                    // Living-world input verbs (05 §0.2): accepted only from
+                    // Living-world input verbs (03/05 §0.2): accepted only from
                     // sockets that advertised "living_world"; forwarded to
                     // the World which validates authoritatively.
                     ClientMsg::DropRelic
                     | ClientMsg::BreakBargain
-                    | ClientMsg::AcceptHybridEvo { .. } => {
+                    | ClientMsg::AcceptHybridEvo { .. }
+                    | ClientMsg::UseSecondaryPower { .. } => {
                         let gated = state
                             .living_world_players
                             .lock()
@@ -558,6 +566,14 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
         // Per-tick event buffer reused across iterations (avoids a fresh
         // allocation every tick in the 30 TPS loop).
         let mut broadcast_events: Vec<green_tech_protocol::GameEventDto> = Vec::new();
+        // Last-known camera position per player for the spatial event cull:
+        // updated each tick from the live entity; a dead player keeps their
+        // last live position (== the death spot within one tick), mirroring
+        // the sim's death-camera behavior. Entries are removed when the
+        // player disconnects (culling then falls back to keep-all, and the
+        // sender is gone anyway).
+        let mut camera_pos: std::collections::HashMap<PlayerId, (f32, f32)> =
+            std::collections::HashMap::new();
         loop {
             interval.tick().await;
             // Inputs were already applied via `apply_client_msg` on receipt.
@@ -592,6 +608,34 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                 .map(|m| m.iter().map(|(k, v)| (*k, v.clone())).collect())
                 .unwrap_or_default();
 
+            // Camera positions used for the per-player spatial event cull:
+            // refreshed each tick from the live entity; dead players retain
+            // their previous entry (the death camera position).
+            {
+                let live_positions: Vec<(PlayerId, (f32, f32))> = state
+                    .world
+                    .lock()
+                    .map(|world| {
+                        senders
+                            .iter()
+                            .filter_map(|(pid, _)| {
+                                world
+                                    .player(*pid)
+                                    .and_then(|p| p.entity_id)
+                                    .and_then(|eid| world.entity(eid))
+                                    .map(|e| (*pid, (e.x, e.y)))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                camera_pos.retain(|pid, _| {
+                    senders.iter().any(|(sid, _)| sid == pid)
+                });
+                for (pid, pos) in live_positions {
+                    camera_pos.insert(pid, pos);
+                }
+            }
+
             for (player_id, tx) in senders {
                 let snapshot = {
                     let Ok(world) = state.world.lock() else {
@@ -601,7 +645,21 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                         .player(player_id)
                         .map(|p| p.viewport)
                         .unwrap_or(DEFAULT_VIEWPORT);
-                    world.build_snapshot_for_player(player_id, vw, vh, &step_events.events)
+                    // Per-player spatial event cull: drop positional events
+                    // beyond EVENT_CULL_RADIUS of this player's camera.
+                    let culled_events: Vec<green_tech_protocol::GameEventDto> =
+                        match camera_pos.get(&player_id) {
+                            Some(&(cx, cy)) => step_events
+                                .events
+                                .iter()
+                                .filter(|e| keep_event_for_player(e, cx, cy))
+                                .cloned()
+                                .collect(),
+                            // No camera known yet (e.g. fresh join before the
+                            // first step): keep everything.
+                            None => step_events.events.clone(),
+                        };
+                    world.build_snapshot_for_player(player_id, vw, vh, &culled_events)
                 };
                 if let Some(s) = snapshot {
                     let _ = tx.send(s);
@@ -754,4 +812,167 @@ fn is_living_world_variant(e: &green_tech_protocol::GameEventDto) -> bool {
             | GameEventDto::BossAlert { .. }
             | GameEventDto::EmoteBubble { .. }
     )
+}
+
+/// Per-player spatial event cull: positional juice events (SoundCue with a
+/// world position, ParticleBurst, FloatingText) are kept only when within
+/// `EVENT_CULL_RADIUS` of the receiving player's camera position; every
+/// other variant (global SoundCues, KillFeed, ClimateBanner, BossAlert, ...)
+/// is always kept.
+fn keep_event_for_player(
+    e: &green_tech_protocol::GameEventDto,
+    cam_x: f32,
+    cam_y: f32,
+) -> bool {
+    use green_tech_protocol::GameEventDto;
+    let dist2 = |ex: f32, ey: f32| {
+        let (dx, dy) = (ex - cam_x, ey - cam_y);
+        dx * dx + dy * dy
+    };
+    let radius2 = EVENT_CULL_RADIUS * EVENT_CULL_RADIUS;
+    match e {
+        GameEventDto::SoundCue { x: Some(ex), y: Some(ey), .. }
+        | GameEventDto::ParticleBurst { x: ex, y: ey, .. }
+        | GameEventDto::FloatingText { x: ex, y: ey, .. } => {
+            dist2(*ex, *ey) <= radius2
+        }
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod event_cull_tests {
+    use super::{keep_event_for_player, EVENT_CULL_RADIUS};
+    use green_tech_protocol::{ClimateEvent, EntityKind, GameEventDto};
+
+    const CAM: (f32, f32) = (1000.0, 1000.0);
+
+    fn spatial_soundcue(x: f32, y: f32) -> GameEventDto {
+        GameEventDto::SoundCue {
+            cue: "chop".into(),
+            x: Some(x),
+            y: Some(y),
+        }
+    }
+
+    #[test]
+    fn spatial_events_within_radius_are_kept() {
+        // Exactly at the radius boundary (2200 = hypot of 2200, 0).
+        assert!(keep_event_for_player(
+            &spatial_soundcue(CAM.0 + EVENT_CULL_RADIUS, CAM.1),
+            CAM.0,
+            CAM.1
+        ));
+        // Diagonal within radius: hypot(1500, 1500) < 2200.
+        assert!(keep_event_for_player(
+            &spatial_soundcue(CAM.0 + 1500.0, CAM.1 + 1500.0),
+            CAM.0,
+            CAM.1
+        ));
+        // ParticleBurst / FloatingText just inside the radius.
+        assert!(keep_event_for_player(
+            &GameEventDto::ParticleBurst {
+                x: CAM.0 - 2199.0,
+                y: CAM.1,
+                particle: "leaves".into(),
+                count: 8,
+                color: "#2ecc71".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+        assert!(keep_event_for_player(
+            &GameEventDto::FloatingText {
+                x: CAM.0,
+                y: CAM.1 + 2199.0,
+                text: "+5".into(),
+                color: "#fff".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+    }
+
+    #[test]
+    fn spatial_events_beyond_radius_are_culled() {
+        // 2210 > 2200: culled.
+        assert!(!keep_event_for_player(
+            &spatial_soundcue(CAM.0 + 2210.0, CAM.1),
+            CAM.0,
+            CAM.1
+        ));
+        // Diagonal beyond radius: hypot(2000, 2000) > 2200.
+        assert!(!keep_event_for_player(
+            &GameEventDto::ParticleBurst {
+                x: CAM.0 - 2000.0,
+                y: CAM.1 - 2000.0,
+                particle: "wood_chips".into(),
+                count: 6,
+                color: "#8B4513".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+        assert!(!keep_event_for_player(
+            &GameEventDto::FloatingText {
+                x: CAM.0,
+                y: CAM.1 - 99999.0,
+                text: "x".into(),
+                color: "#fff".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+    }
+
+    #[test]
+    fn global_events_are_always_kept() {
+        // Global (position-less) SoundCue.
+        assert!(keep_event_for_player(
+            &GameEventDto::SoundCue {
+                cue: "upgrade".into(),
+                x: None,
+                y: None,
+            },
+            CAM.0,
+            CAM.1
+        ));
+        // SoundCue with only x set (partial position) still global: kept.
+        assert!(keep_event_for_player(
+            &GameEventDto::SoundCue {
+                cue: "bounty".into(),
+                x: Some(99999.0),
+                y: None,
+            },
+            CAM.0,
+            CAM.1
+        ));
+        // KillFeed, ClimateBanner, BossAlert: always kept.
+        assert!(keep_event_for_player(
+            &GameEventDto::KillFeed {
+                killer: "A".into(),
+                victim: "B".into(),
+                cause: "chop".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+        assert!(keep_event_for_player(
+            &GameEventDto::ClimateBanner {
+                event: ClimateEvent::AcidRain,
+                message: "acid rain".into(),
+            },
+            CAM.0,
+            CAM.1
+        ));
+        assert!(keep_event_for_player(
+            &GameEventDto::BossAlert {
+                kind: EntityKind::MegaLumberjack,
+                x: 0.0,
+                y: 0.0,
+            },
+            CAM.0,
+            CAM.1
+        ));
+    }
 }

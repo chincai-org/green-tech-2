@@ -18,6 +18,10 @@ export class AudioEngine {
     this._noiseBuf = null;
     this._step = 0;
     this.ducked = false; // one master-gain duck at a time (04 §4.5.2)
+    // Spatial listener position (world units) for distance/pan attenuation.
+    this.listenerX = 0;
+    this.listenerY = 0;
+    this._spatialOut = null; // temporary cue-local gain/pan chain while playCue runs
     // Persisted mute toggle (Loop 8): "1" = muted, anything else = audible.
     this.muted = false;
     try { this.muted = localStorage.getItem("gt2_muted") === "1"; } catch (_) { /* storage blocked */ }
@@ -80,6 +84,12 @@ export class AudioEngine {
     return this.ctx ? this.ctx.currentTime : 0;
   }
 
+  /** Update the world-space listener position used for cue panning/attenuation. */
+  setListener(x, y) {
+    this.listenerX = x;
+    this.listenerY = y;
+  }
+
   _osc(type, freq, start, dur, gain, freqEnd = null) {
     if (!this.ctx || !this.enabled) return;
     const o = this.ctx.createOscillator();
@@ -89,7 +99,7 @@ export class AudioEngine {
     if (freqEnd != null) o.frequency.exponentialRampToValueAtTime(Math.max(1, freqEnd), start + dur);
     g.gain.setValueAtTime(gain, start);
     g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(this._spatialOut || this.master);
     o.start(start);
     o.stop(start + dur + 0.02);
   }
@@ -104,7 +114,7 @@ export class AudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gain, start);
     g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this._spatialOut || this.master);
     // Random offset into the shared 0.5s buffer keeps each cue varied.
     const offset = Math.random() * Math.max(0, 0.5 - dur);
     src.start(start, offset, dur);
@@ -125,7 +135,7 @@ export class AudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gain, start);
     g.gain.exponentialRampToValueAtTime(0.001, start + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this._spatialOut || this.master);
     const offset = Math.random() * Math.max(0, 0.5 - dur);
     src.start(start, offset, dur);
     src.stop(start + dur);
@@ -148,11 +158,39 @@ export class AudioEngine {
     setTimeout(() => { this.ducked = false; }, dur * 1000);
   }
 
-  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve, boss, turret. */
-  playCue(cue) {
+  /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability,
+   *  evolve, boss, turret, class abilities. Optional world-space (x, y) enables
+   *  distance attenuation + stereo panning relative to the listener. */
+  playCue(cue, x = null, y = null) {
     T.recordAudioCue(cue);
     if (this.muted) { T.recordAudioDropped(); return; }
     if (!this.ctx || !this.enabled || this.ctx.state !== "running") { T.recordAudioDropped(); return; }
+    // Spatial routing: temporary GainNode(distance) -> StereoPanner(pan) -> master.
+    if (x != null && y != null && Number.isFinite(x) && Number.isFinite(y)) {
+      const NEAR_DIST = 200;
+      const MAX_HEAR_DIST = 1450;
+      const dist = Math.hypot(x - this.listenerX, y - this.listenerY);
+      if (dist > MAX_HEAR_DIST) { T.recordAudioDropped(); return; } // out of earshot
+      const t01 = Math.max(0, Math.min(1, (dist - NEAR_DIST) / (MAX_HEAR_DIST - NEAR_DIST)));
+      const gainMul = Math.pow(1 - t01, 1.85);
+      const pan = Math.max(-0.85, Math.min(0.85, (x - this.listenerX) / 680));
+      const g = this.ctx.createGain();
+      g.gain.value = gainMul;
+      let tail = g;
+      let panner = null;
+      if (typeof this.ctx.createStereoPanner === "function") {
+        panner = this.ctx.createStereoPanner();
+        panner.pan.value = pan;
+        g.connect(panner);
+        tail = panner;
+      }
+      tail.connect(this.master);
+      this._spatialOut = g;
+      // Detach the temporary chain once every scheduled voice has finished.
+      setTimeout(() => {
+        try { g.disconnect(); if (panner) panner.disconnect(); } catch (_) { /* already gone */ }
+      }, 2600);
+    }
     const t = this._now();
     switch (cue) {
       case "chop":
@@ -303,9 +341,60 @@ export class AudioEngine {
         this._osc("triangle", 392, t, 0.18, 0.20, 261.63);
         this._noise(t, 0.08, 0.18, 1200);
         break;
+      // -- Class-evolution ability cues (crisp, distinct synth identities) --
+      case "thorn_lance": // organic whoosh + trailing chime
+        this._noiseBP(t, 0.18, 0.45, 2600, 2.5, 500);
+        this._osc("triangle", 240, t, 0.16, 0.22, 720);
+        this._noiseBP(t + 0.02, 0.05, 0.2, 6000, 10);
+        this._osc("sine", 1318.5, t + 0.14, 0.22, 0.16, 1567.98);
+        break;
+      case "arc_bolt": // electric zap + sputtering crackle
+        this._osc("sawtooth", 3200, t, 0.08, 0.24, 200);
+        this._osc("square", 1800, t + 0.02, 0.06, 0.12, 900);
+        for (let i = 0; i < 3; i++)
+          this._noiseBP(t + 0.05 + i * 0.03, 0.04, 0.30 - i * 0.08, 5200 - i * 1200, 16);
+        break;
+      case "chakram": { // fast spinning blade whirr: detune-LFO'd saw + airy band noise
+        const out = this._spatialOut || this.master;
+        const o = this.ctx.createOscillator();
+        o.type = "sawtooth";
+        o.frequency.setValueAtTime(520, t);
+        const lfo = this.ctx.createOscillator();
+        lfo.frequency.value = 34; // spin rate
+        const lfoG = this.ctx.createGain();
+        lfoG.gain.value = 260;
+        lfo.connect(lfoG).connect(o.frequency);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.22, t);
+        g.gain.linearRampToValueAtTime(0.22, t + 0.24);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+        o.connect(g).connect(out);
+        o.start(t); o.stop(t + 0.5);
+        lfo.start(t); lfo.stop(t + 0.5);
+        this._noiseBP(t, 0.4, 0.2, 3000, 4, 900);
+        break;
+      }
+      case "scorch": // fiery burst + lingering sizzle
+        this._noise(t, 0.3, 0.5, 900);
+        this._osc("sawtooth", 160, t, 0.2, 0.15, 70);
+        this._noiseBP(t + 0.05, 0.45, 0.3, 3600, 6, 1200);
+        break;
+      case "slam": // deep bass thud + expanding shockwave
+        this._osc("sine", 60, t, 0.4, 0.5, 28);
+        this._noise(t, 0.12, 0.5, 500);
+        this._noiseBP(t + 0.05, 0.35, 0.35, 300, 2, 2400);
+        this.duck(0.22, 120);
+        break;
+      case "power_core": // bright ascending power-up arpeggio + sparkle
+        [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+          this._osc("triangle", f, t + i * 0.07, 0.24, 0.22));
+        this._osc("sine", 2093.0, t + 0.40, 0.5, 0.12);
+        this._noiseBP(t + 0.35, 0.08, 0.18, 7000, 12);
+        break;
       default:
         break;
     }
+    this._spatialOut = null;
   }
 
   /** Footstep loop while the local player moves (original footstep.mp3). */

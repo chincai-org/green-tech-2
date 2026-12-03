@@ -14,6 +14,10 @@ pub struct WaveDirector {
     pub time_secs: f32,
     /// Counts of live lumberjack-faction entities by kind.
     pub counts: [u32; 5],
+    /// Live Pyro-Sawyers (tracked separately; capped).
+    pub active_pyros: usize,
+    /// Live Shield Harvesters (tracked separately; capped).
+    pub active_harvesters: usize,
     /// Seconds until the next periodic CEO spawn check.
     pub next_ceo_check: f32,
     /// Mega-Lumberjack wave in progress.
@@ -37,6 +41,8 @@ impl WaveDirector {
         WaveDirector {
             time_secs: 0.0,
             counts: [0; 5],
+            active_pyros: 0,
+            active_harvesters: 0,
             next_ceo_check: 240.0, // "every 4 minutes" (DESIGN.md §5.2)
             mega_wave_active: false,
         }
@@ -44,6 +50,8 @@ impl WaveDirector {
 
     pub fn count(&self, kind: EntityKind) -> u32 {
         match kind {
+            EntityKind::PyroSawyer => self.active_pyros as u32,
+            EntityKind::ShieldHarvester => self.active_harvesters as u32,
             EntityKind::RegularLumberjack => self.counts[LJ_REGULAR],
             EntityKind::ChainsawBrute => self.counts[LJ_BRUTE],
             EntityKind::BulldozerMech => self.counts[LJ_BULLDOZER],
@@ -77,6 +85,20 @@ impl WaveDirector {
         // Bulldozer Mechs: match time > 5m OR carbon > 700.
         if (self.time_secs > 300.0 || carbon > 700.0) && self.counts[LJ_BULLDOZER] < 3 {
             spawns.push(EntityKind::BulldozerMech);
+        }
+
+        // Pyro-Sawyers: match time > 90s OR carbon > 450, up to cap.
+        if (self.time_secs > 90.0 || carbon > 450.0)
+            && self.active_pyros < MAX_PYRO_SAWYERS
+        {
+            spawns.push(EntityKind::PyroSawyer);
+        }
+
+        // Shield Harvesters: match time > 180s OR carbon > 600, up to cap.
+        if (self.time_secs > 180.0 || carbon > 600.0)
+            && self.active_harvesters < MAX_SHIELD_HARVESTERS
+        {
+            spawns.push(EntityKind::ShieldHarvester);
         }
 
         // CEO Polluter Boss: Acid Rain (>= 23.5C) or every 4 minutes.
@@ -113,6 +135,18 @@ impl WaveDirector {
     }
 
     pub fn observe_count(&mut self, kind: EntityKind, delta: i32) {
+        match kind {
+            EntityKind::PyroSawyer => {
+                self.active_pyros = (self.active_pyros as i64 + delta as i64)
+                    .clamp(0, i64::from(u32::MAX)) as usize;
+            }
+            EntityKind::ShieldHarvester => {
+                self.active_harvesters = (self.active_harvesters as i64 + delta as i64)
+                    .clamp(0, i64::from(u32::MAX)) as usize;
+            }
+            EntityKind::PowerCore(_) | EntityKind::Cryptid(_) => return,
+            _ => {}
+        }
         let slot = match kind {
             EntityKind::RegularLumberjack => LJ_REGULAR,
             EntityKind::ChainsawBrute => LJ_BRUTE,
@@ -167,6 +201,55 @@ pub fn spawn_position(rng: &mut Rng) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pyros_and_harvesters_spawn_at_thresholds() {
+        let mut rng = Rng::new(19);
+        let director = WaveDirector::new();
+        // Early / low carbon: neither new tier spawns.
+        let early = director.desired_spawns(400.0, 18.0, &mut rng);
+        assert!(!early.contains(&EntityKind::PyroSawyer));
+        assert!(!early.contains(&EntityKind::ShieldHarvester));
+
+        // Carbon > 450 but < 600: PyroSawyer only.
+        let mid = director.desired_spawns(500.0, 18.0, &mut rng);
+        assert!(mid.contains(&EntityKind::PyroSawyer));
+        assert!(!mid.contains(&EntityKind::ShieldHarvester));
+
+        // Carbon > 600: both tiers.
+        let late = director.desired_spawns(700.0, 18.0, &mut rng);
+        assert!(late.contains(&EntityKind::PyroSawyer));
+        assert!(late.contains(&EntityKind::ShieldHarvester));
+    }
+
+    #[test]
+    fn pyro_and_harvester_counts_observe_and_cap() {
+        let mut director = WaveDirector::new();
+        assert_eq!(director.count(EntityKind::PyroSawyer), 0);
+        assert_eq!(director.count(EntityKind::ShieldHarvester), 0);
+        for _ in 0..(MAX_PYRO_SAWYERS + 1) {
+            director.observe_count(EntityKind::PyroSawyer, 1);
+        }
+        for _ in 0..(MAX_SHIELD_HARVESTERS + 1) {
+            director.observe_count(EntityKind::ShieldHarvester, 1);
+        }
+        let mut rng = Rng::new(23);
+        // At/over cap: no further spawns even above thresholds.
+        let spawns = director.desired_spawns(900.0, 27.0, &mut rng);
+        assert!(!spawns.contains(&EntityKind::PyroSawyer));
+        assert!(!spawns.contains(&EntityKind::ShieldHarvester));
+        // Removals free the slots again.
+        director.observe_count(EntityKind::PyroSawyer, -2);
+        director.observe_count(EntityKind::ShieldHarvester, -2);
+        let spawns = director.desired_spawns(900.0, 27.0, &mut rng);
+        assert!(spawns.contains(&EntityKind::PyroSawyer));
+        assert!(spawns.contains(&EntityKind::ShieldHarvester));
+        // Counts never go below zero.
+        director.observe_count(EntityKind::PyroSawyer, -99);
+        director.observe_count(EntityKind::ShieldHarvester, -99);
+        assert_eq!(director.count(EntityKind::PyroSawyer), 0);
+        assert_eq!(director.count(EntityKind::ShieldHarvester), 0);
+    }
 
     #[test]
     fn regular_target_escalates_and_caps() {

@@ -1172,9 +1172,13 @@ pub enum EntityKind {
     BulldozerMech,
     CeoPolluterBoss,
     MegaLumberjack,
+    PyroSawyer,
+    ShieldHarvester,
     // Neutral / environment
     Rock,
     OvergrowthPatch,
+    /// Dropped power-up core pickup (one of the 3 kinds).
+    PowerCore(PowerCoreKind),
     /// Roaming neutral cryptid (`03` §3). Non-blocking, non-Lumberjack,
     /// non-boss; ownership-free; not a valid structure target.
     Cryptid(CryptidKind),
@@ -1191,6 +1195,8 @@ impl EntityKind {
                 | EntityKind::BulldozerMech
                 | EntityKind::CeoPolluterBoss
                 | EntityKind::MegaLumberjack
+                | EntityKind::PyroSawyer
+                | EntityKind::ShieldHarvester
         )
     }
 
@@ -1224,6 +1230,14 @@ impl EntityKind {
             _ => None,
         }
     }
+}
+
+/// Power Core pickup kinds dropped by the boss-faction harvesters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerCoreKind {
+    Overdrive,
+    ShieldCell,
+    TeslaCharge,
 }
 
 /// Rival Sprout AI bot personalities (`DESIGN.md` §5.1).
@@ -1372,6 +1386,15 @@ pub struct SelfHudState {
     /// Stored charges, `1..=3` (Perun's Lightning Jar HUD pips; else 0).
     #[serde(default)]
     pub relic_charges: u8,
+    /// Secondary power (right-click) cooldown seconds remaining.
+    #[serde(default)]
+    pub secondary_cooldown_remaining: f32,
+    /// Secondary power full cooldown in seconds.
+    #[serde(default)]
+    pub secondary_max_cooldown: f32,
+    /// Overdrive buff seconds remaining (0 = inactive).
+    #[serde(default)]
+    pub overdrive_secs_remaining: f32,
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -1486,6 +1509,11 @@ pub enum ProjectileKind {
     SeedDart,    // Raider/Stalker ranged primary attack
     SmogGlob,    // CEO Polluter 55 ranged smog attack
     FlameWave,   // Mega-Lumberjack flame trail
+    ScorchBolt,  // Pyro-Sawyer fiery bolt
+    BossSawblade, // Boss-faction spinning sawblade
+    ThornLance,  // Bramble-thorn lance
+    ArcBolt,     // Chain-lightning arc bolt
+    GaleChakram, // Gale chakram disc
 }
 
 /// Juice events emitted alongside a `Snapshot` (floating text, particles, cues).
@@ -1510,6 +1538,11 @@ pub enum GameEventDto {
     /// WebAudio synthesis cue id (chop, plant, laser, upgrade, bounty, thunder).
     SoundCue {
         cue: String,
+        /// Optional world position for spatialized/panned playback.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y: Option<f32>,
     },
     /// Kill feed line: `killer` eliminated `victim` (victim -> killer bounty).
     KillFeed {
@@ -1754,6 +1787,8 @@ pub enum ClientMsg {
     /// Respond to a pending secret hybrid offer (`03` §4.2 rule 1):
     /// accept = transform, decline = final for the match.
     AcceptHybridEvo { accept: bool },
+    /// Secondary power (right-click) aimed at a world position.
+    UseSecondaryPower { world_x: f32, world_y: f32 },
 }
 
 // ---------------------------------------------------------------------------
@@ -2268,6 +2303,9 @@ mod tests {
             combo_window_secs: 3.4,
             hybrid_offer: None,
             relic_charges: 2,
+            secondary_cooldown_remaining: 1.25,
+            secondary_max_cooldown: 8.0,
+            overdrive_secs_remaining: 6.5,
         }
     }
 
@@ -2495,6 +2533,10 @@ mod tests {
             ClientMsg::BreakBargain,
             ClientMsg::AcceptHybridEvo { accept: true },
             ClientMsg::AcceptHybridEvo { accept: false },
+            ClientMsg::UseSecondaryPower {
+                world_x: 2048.0,
+                world_y: -1024.5,
+            },
         ]
     }
 
@@ -2669,7 +2711,11 @@ mod tests {
                 count: 12,
                 color: "#8B4513".to_string(),
             },
-            GameEventDto::SoundCue { cue: "chop".into() },
+            GameEventDto::SoundCue {
+                cue: "chop".into(),
+                x: None,
+                y: None,
+            },
             GameEventDto::KillFeed {
                 killer: "A".to_string(),
                 victim: "B".to_string(),
@@ -3760,6 +3806,128 @@ mod tests {
             impulse_events: 5,
             flow: true,
         });
+    }
+
+    /// New boss-faction entities, PowerCore pickups, new projectile kinds,
+    /// `UseSecondaryPower`, the extended `SoundCue`, and the new
+    /// `SelfHudState` secondary-power fields all round-trip through both
+    /// serializations and stay backward-compatible on the wire.
+    #[test]
+    fn test_power_core_and_secondary_power_variants() {
+        // PowerCoreKind round-trips.
+        for kind in [
+            PowerCoreKind::Overdrive,
+            PowerCoreKind::ShieldCell,
+            PowerCoreKind::TeslaCharge,
+        ] {
+            roundtrip_both(&kind);
+        }
+
+        // New Lumberjack-faction entities are recognized as such; the
+        // PowerCore pickup is a neutral entity, not a faction unit.
+        assert!(EntityKind::PyroSawyer.is_lumberjack_faction());
+        assert!(EntityKind::ShieldHarvester.is_lumberjack_faction());
+        assert!(!EntityKind::PowerCore(PowerCoreKind::Overdrive).is_lumberjack_faction());
+        roundtrip_both(&EntityKind::PyroSawyer);
+        roundtrip_both(&EntityKind::ShieldHarvester);
+        roundtrip_both(&EntityKind::PowerCore(PowerCoreKind::ShieldCell));
+
+        // New projectile kinds round-trip (through a ProjectileDto).
+        for kind in [
+            ProjectileKind::ScorchBolt,
+            ProjectileKind::BossSawblade,
+            ProjectileKind::ThornLance,
+            ProjectileKind::ArcBolt,
+            ProjectileKind::GaleChakram,
+        ] {
+            roundtrip_both(&ProjectileDto {
+                id: 901,
+                owner_id: 7,
+                kind,
+                x: 512.0,
+                y: 1024.0,
+                vx: 600.0,
+                vy: -120.0,
+                color: "#ff6a00".to_string(),
+                radius: 4.5,
+            });
+        }
+
+        // SoundCue with an optional world position round-trips and omits the
+        // absent coordinates on the wire (legacy payload stays parseable).
+        let cue_with_pos = GameEventDto::SoundCue {
+            cue: "laser".into(),
+            x: Some(640.5),
+            y: Some(-128.25),
+        };
+        roundtrip_both(&cue_with_pos);
+        let json = serde_json::to_value(&cue_with_pos).unwrap();
+        assert_eq!(json["x"], 640.5);
+        assert_eq!(json["y"], -128.25);
+        let cue_without_pos = GameEventDto::SoundCue {
+            cue: "chop".into(),
+            x: None,
+            y: None,
+        };
+        roundtrip_both(&cue_without_pos);
+        let json = serde_json::to_value(&cue_without_pos).unwrap();
+        assert!(json.get("x").is_none());
+        assert!(json.get("y").is_none());
+        let legacy: GameEventDto =
+            serde_json::from_str(r#"{"type": "sound_cue", "cue": "plant"}"#)
+                .expect("legacy sound cue");
+        assert_eq!(
+            legacy,
+            GameEventDto::SoundCue {
+                cue: "plant".into(),
+                x: None,
+                y: None
+            }
+        );
+
+        // UseSecondaryPower round-trips.
+        roundtrip_both(&ClientMsg::UseSecondaryPower {
+            world_x: 1024.0,
+            world_y: 2048.0,
+        });
+
+        // A legacy HUD payload without the new secondary-power fields still
+        // deserializes with zeroed defaults, and the full HUD round-trips.
+        let hud_json = r#"{
+            "player_id": 7,
+            "entity_id": 42,
+            "display_name": "Eco Hero",
+            "hp": 120,
+            "max_hp": 160,
+            "energy": 88,
+            "max_energy": 100,
+            "wood": 50,
+            "biomass": 20,
+            "carbon_credits": 250,
+            "xp": 1180,
+            "level": 5,
+            "next_level_xp": 4500,
+            "sprout_class": "Warden",
+            "unlocked_pips": {"grove": 1, "law": 0, "tech": 2},
+            "ability_cooldown_remaining": 3.5,
+            "ability_max_cooldown": 14.0,
+            "hotbar_cooldowns": [0.0, 0.5, 0.0, 0.25, 1.2],
+            "equipped_cosmetics": {
+                "skin": "skin_default",
+                "tree": "tree_default",
+                "drone": "drone_default",
+                "kill": "kill_default",
+                "emote": "emote_wave"
+            },
+            "active_bounty": null,
+            "supporter_badge": true,
+            "relic_charges": 0
+        }"#;
+        let hud: SelfHudState = serde_json::from_str(hud_json).expect("legacy hud");
+        assert_eq!(hud.secondary_cooldown_remaining, 0.0);
+        assert_eq!(hud.secondary_max_cooldown, 0.0);
+        assert_eq!(hud.overdrive_secs_remaining, 0.0);
+        roundtrip_both(&hud);
     }
 
     /// Almanac / trophy / boss-theatre DTOs round-trip and the category

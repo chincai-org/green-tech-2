@@ -33,18 +33,18 @@ img { display: block; max-width: 100%; }
 #game-canvas { position: absolute; inset: 0; width: 100vw; height: 100vh; display: block; background: #1c6340; }
 .hidden { display: none !important; }
 
-/* -- Hotbar (bottom-center): 6 x 66px slots + 4px gaps = 416px -> x 432..848 at 1280x720
-   (x 296..712 at 1024x768). Slot width 64->66px plus tighter badge/label
-   typography gives `GUARD 2·P` / `WALL 4·R` labels headroom so the hotkey
-   badge (top-right) never touches the slot label (top-left), while the
-   hotbar stays ≥16px clear of #combo-badge and 200px+ clear of .health-bars
-   and #side-box-container at both 1280x720 and 1024x768. -- */
+/* -- Hotbar (bottom-center): 7 x 56px slots + 4px gaps = 416px -> x 432..848 at 1280x720
+   (x 296..712 at 1024x768). Same reserved 416px footprint as the legacy
+   6 x 66px bar, so zero bounding-box overlap with .health-bars,
+   #side-box-container and #combo-badge is preserved verbatim at BOTH
+   1280x720 and 1024x768. -- */
 .inventory-container { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: auto; }
-.inventory-box { position: relative; padding: 5px; border: none; transition: transform 0.1s ease; width: 66px; pointer-events: auto; }
-.ability-slot { position: relative; padding: 5px; transition: transform 0.1s ease; width: 66px; border: 1px solid rgba(110, 231, 183, 0.55); border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); background: rgba(7, 18, 12, 0.55); }
+.inventory-box { position: relative; padding: 5px; border: none; transition: transform 0.1s ease; width: 56px; pointer-events: auto; }
+.ability-slot { position: relative; padding: 5px; transition: transform 0.1s ease; width: 56px; border: 1px solid rgba(110, 231, 183, 0.55); border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); background: rgba(7, 18, 12, 0.55); }
 .ability-slot:hover { transform: scale(1.2); }
 .ability-icon-box { text-align: center; }
 .ability-icon-box .class-emoji { font-size: clamp(1.5rem, 4vh, 2.5rem); display: inline-block; line-height: 1.4; }
+#secondary-slot .ability-icon-box .class-emoji { font-size: clamp(1.1rem, 3vh, 1.6rem); }
 .image-box { background: linear-gradient(180deg, rgba(11, 28, 19, 0.88), rgba(7, 18, 12, 0.92)); border: 1px solid rgba(110, 231, 183, 0.22); padding: 0.5rem; width: 100%; }
 .icon-box svg { display: block; width: 100%; height: auto; }
 .inventory-box:hover, .inventory-box.selected { transform: scale(1.2); }
@@ -54,6 +54,16 @@ img { display: block; max-width: 100%; }
 .slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.03em; color: #d9fbe9; text-shadow: 0 1px 2px #000, 0 0 6px rgba(110, 231, 183, 0.5); pointer-events: none; white-space: nowrap; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
 .inventory-box.unaffordable { opacity: 0.58; filter: saturate(0.75); }
+/* Secondary [R] power slot: [R] POWER twin of the SKILL slot, sharing the
+   compact .ability-slot chrome. Trimmed cost-tag padding keeps the lineage
+   label inside the 56px slot box (pseudo-elements are not audited). */
+#secondary-slot .cost-tag { font-size: 0.56rem; padding: 1px 3px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#secondary-slot .slot-label { font-size: 0.54rem; }
+/* Overdrive buff pill inside .health-bars (bottom-left): electric-gold strip
+   under the XP bar, shown only while overdrive_secs_remaining > 0. The pill
+   is a child of .health-bars, so the audited container box never grows. */
+#overdrive-indicator { margin-block: 4px 2px; text-align: center; font-size: 0.68rem; font-weight: bold; color: #ffd700; background: hsla(43, 100%, 45%, 0.18); border: 1px solid rgba(255, 215, 0, 0.55); border-radius: 100vh; padding: 2px 8px; text-shadow: 0 1px 2px #000; animation: overdrive-breathe 0.7s ease-in-out infinite; }
+@keyframes overdrive-breathe { 0%, 100% { box-shadow: 0 0 4px rgba(255, 215, 0, 0.25); } 50% { box-shadow: 0 0 14px rgba(255, 215, 0, 0.55); } }
 /* -- Hotbar / SKILL hover tooltips: rich dark-emerald card popped ABOVE the
    slot (bottom-center bar sits at the screen floor, so up is the only free
    direction). Pseudo-element => not a DOM box: never audited for HUD

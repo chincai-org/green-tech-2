@@ -9,7 +9,7 @@ const IMG_PATHS = { tree: "assets/img/tree.png", lumberjack: "assets/img/lumberj
 const SPROUT_IMGS = { Front: "sproutFront", Back: "sproutBack", Left: "sproutLeft", Right: "sproutRight" };
 const CLIMATE_TINTS = { GaiaBloom: "rgba(160,255,170,0.10)", Cool: null, SmogHaze: "rgba(90,90,80,0.16)", AcidRain: "rgba(140,200,60,0.14)", MegaLumberjackBoss: "rgba(120,60,0,0.12)", ClimateCatastrophe: "rgba(200,60,20,0.22)" };
 // Lumberjack faction visuals: [scale, tint, aura].
-const LJ = { RegularLumberjack: [1, "#808080", null], ChainsawBrute: [1.35, "#a0522d", "#ff8c00"], BulldozerMech: [1.7, "#4a4a5a", "#ff4500"], CeoPolluterBoss: [2.1, "#1a1a2e", "#a020f0"], MegaLumberjack: [2.8, "#3a3a3a", "#ff0000"] };
+const LJ = { RegularLumberjack: [1, "#808080", null], ChainsawBrute: [1.35, "#a0522d", "#ff8c00"], BulldozerMech: [1.7, "#4a4a5a", "#ff4500"], CeoPolluterBoss: [2.1, "#1a1a2e", "#a020f0"], MegaLumberjack: [2.8, "#3a3a3a", "#ff0000"], PyroSawyer: [1.15, "#e25822", "#ff4500"], ShieldHarvester: [1.5, "#4a7089", "#38b6ff"] };
 const STRUCT = { PoliceStation: { color: "#ff0000", badge: "P" }, SwatBarracks: { color: "#00008b", badge: "S" }, EcoRangerOutpost: { color: "#0e7c66", badge: "E" }, SolarPanel: { color: "#f1c40f" }, WindCapacitor: { color: "#ecf0f1" }, VineWall: { color: "#2e8b57" }, PoisonThornWall: { color: "#8a2be2" }, EcoTurret: { color: "#40E0D0" }, SeedMortar: { color: "#228b22" }, Rock: { color: "#808080" }, OvergrowthPatch: { color: "#1e7a4a" } };
 // Entities that permanently block new placement on a tile (Rocks, bushes,
 // and every built structure). Trees are special-cased: Slot 1 on your own
@@ -32,7 +32,13 @@ const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, Gold
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
 const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
-const ORDER = { Rock: 0, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6 };
+const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6 };
+// PowerCore pickup palettes: orb/glow/ring per PowerCoreKind (gold / cyan / violet).
+const CORE_STYLE = {
+  Overdrive: { orb: "#ffd700", glow: "rgba(255,215,0,0.30)", ring: "#ffd700" },
+  ShieldCell: { orb: "#00e5ff", glow: "rgba(0,229,255,0.28)", ring: "#00e5ff" },
+  TeslaCharge: { orb: "#a020f0", glow: "rgba(160,32,240,0.30)", ring: "#c860ff" },
+};
 const GHOST_LABELS = ["1: Sapling (2🪵)", "2: Police Station (50🪵)", "3: Solar Panel (25🪵 10🌿)", "4: Vine Wall (12🪵 4🌿)", "5: Eco-Turret (70🪵 30🌿)"];
 const SWING_MS = 300, HIT_FLASH_MS = 160, BUILD_RANGE = 896, HOME_ARROW_DIST = 70, THREAT_ARROW_DIST = 60, HOME_OFFSCREEN = 450, THREAT_RANGE = 900;
 // -- Living-world render tables (03 §6 / 04; Erratum #5) ---------------------
@@ -321,7 +327,7 @@ export class Renderer {
       if (e.dashing) this._dashFx(ctx, e, s, now);
       if (e.shield_hp > 0) this._shieldRing(ctx, s, now);
       if (e.rooted) this._rootRing(ctx, s, now);
-      if (e.kind === "Sprout" || e.kind === "PoliceOfficer" || e.kind === "Tree" || String(e.kind).includes("Lumberjack")) {
+      if (e.kind === "Sprout" || e.kind === "PoliceOfficer" || e.kind === "Tree" || String(e.kind).includes("Lumberjack") || e.kind === "PyroSawyer" || e.kind === "ShieldHarvester") {
         const sr = (e.kind === "MegaLumberjack" || e.kind === "CeoPolluterBoss") ? 30 : e.kind === "Tree" ? 24 : 18;
         ctx.fillStyle = "rgba(0,0,0,0.28)";
         ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, sr, sr * 0.42, 0, 0, 6.284); ctx.fill();
@@ -329,7 +335,9 @@ export class Renderer {
       ctx.save();
       if (e.invisible) ctx.globalAlpha = 0.38; // camouflage: ghosted sprite
       const cryptid = e.kind?.Cryptid; // EntityKind::Cryptid(k) wire form
+      const core = e.kind?.PowerCore; // EntityKind::PowerCore(k) wire form
       if (cryptid) this._cryptid(ctx, e, s, cryptid, now);
+      else if (core) this._powerCore(ctx, e, s, core, now);
       else switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
@@ -338,19 +346,19 @@ export class Renderer {
         case "WindCapacitor": this._wind(ctx, e, s); break;
         case "Rock": this._rock(ctx, s); break;
         case "OvergrowthPatch": this._overgrowth(ctx, e, s); break;
-        case "RegularLumberjack": case "ChainsawBrute": case "BulldozerMech": case "CeoPolluterBoss": case "MegaLumberjack": this._lumberjack(ctx, e, s, now); break;
+        case "RegularLumberjack": case "ChainsawBrute": case "BulldozerMech": case "CeoPolluterBoss": case "MegaLumberjack": case "PyroSawyer": case "ShieldHarvester": this._lumberjack(ctx, e, s, now); break;
         default: this._structure(ctx, e, s, state); break; }
       ctx.restore();
       if (flashing) this._queueAura(s.x, s.y, 30, "rgba(255,255,255,0.4)");
       const damaged = e.max_hp > 0 && e.hp < e.max_hp;
-      if (e.max_hp > 0 && (damaged || e.kind === "Sprout" || String(e.kind).includes("Lumberjack")))
+      if (e.max_hp > 0 && (damaged || e.kind === "Sprout" || String(e.kind).includes("Lumberjack") || e.kind === "PyroSawyer" || e.kind === "ShieldHarvester"))
         this._hpBar(ctx, s, e.hp / e.max_hp, e.shield_hp > 0 ? e.shield_hp : null,
           damaged && BLOCKING_KINDS.has(e.kind)); // siege bar for damaged structures
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
-  /** Sort/draw key: Cryptid(k) collapses to "Cryptid" for the ORDER table. */
-  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind; }
+  /** Sort/draw key: Cryptid(k)/PowerCore(k) collapse for the ORDER table. */
+  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind; }
   _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
     const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
@@ -519,7 +527,8 @@ export class Renderer {
       ctx.translate(s.x + Math.cos(this.aimAngle) * (size * 0.95), s.y + Math.sin(this.aimAngle) * (size * 0.95)); ctx.rotate(this.aimAngle);
       ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-4, -7); ctx.lineTo(-1, 0); ctx.lineTo(-4, 7); ctx.closePath();
       ctx.fillStyle = "rgba(255,215,0,0.9)"; ctx.fill(); ctx.restore();
-      if (this.swingTimer > 0) this._swingArc(ctx, s); }
+      if (this.swingTimer > 0) this._swingArc(ctx, s);
+      if ((state?.self_state?.overdrive_secs_remaining ?? 0) > 0) this._overdriveAura(ctx, s, size, now0(), state.self_state.overdrive_secs_remaining); }
     if (skin === "skin_daisy") this._queueAura(s.x, s.y, 30, "rgba(255,255,200,0.35)");
     if (skin === "skin_solar_knight") this._queueAura(s.x, s.y, 32, "rgba(0,229,255,0.3)");
     if (skin === "skin_gaia_avatar") this._queueAura(s.x, s.y, 36, "rgba(80,255,120,0.35)");
@@ -618,6 +627,35 @@ export class Renderer {
     }
     ctx.restore();
   }
+  /** Overdrive Power Core buff (local player): golden speed aura —
+   *  racing chevron ring + additive gold glow + speed-line sparks. */
+  _overdriveAura(ctx, s, size, now, secsLeft) {
+    const t = now * 0.001, pulse = 0.6 + 0.4 * Math.abs(Math.sin(t * 6.0));
+    this._queueAura(s.x, s.y, size * 0.62 * (0.9 + 0.1 * pulse), `rgba(255,215,0,${(0.28 * pulse).toFixed(2)})`);
+    ctx.save();
+    // racing chevrons: 3 gold arcs orbiting the body
+    ctx.strokeStyle = `rgba(255,215,0,${(0.8 * pulse).toFixed(2)})`;
+    ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 10 * pulse;
+    for (let i = 0; i < 3; i++) { const a = t * 5.2 + (i / 3) * 6.284;
+      ctx.beginPath(); ctx.arc(s.x, s.y, size * 0.58, a, a + 0.7); ctx.stroke(); }
+    // speed-line sparks racing outward
+    const dir = 6.284 * ((t * 0.7) % 1.0); // rotating emission point
+    for (let i = 0; i < 3; i++) {
+      const a = dir + i * 2.09, d = size * (0.5 + 0.18 * ((t * 2.0 + i) % 1.0));
+      ctx.globalAlpha = 0.8 * Math.max(0, 1 - d / (size * 0.7));
+      ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d);
+      ctx.lineTo(s.x + Math.cos(a) * (d + 8), s.y + Math.sin(a) * (d + 8)); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    // compact countdown tag above the sprite
+    const txt = `⚡ ${Math.max(0, secsLeft).toFixed(1)}s`;
+    ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+    ctx.strokeText(txt, s.x, s.y - size * 0.56 - 26);
+    ctx.fillStyle = "#ffd700"; ctx.fillText(txt, s.x, s.y - size * 0.56 - 26);
+    ctx.restore(); }
   _swingArc(ctx, s) { // Animated melee slash arc + leaf-blade/axe sweeping toward the swing angle.
     const prog = 1 - this.swingTimer / SWING_MS, a = this.swingAngle, from = a - 1.1 + prog * 2.2, lead = from + 0.9;
     ctx.save(); ctx.lineCap = "round";
@@ -806,6 +844,8 @@ export class Renderer {
       this._bossCrown(ctx, s, size, now, e.kind); }
     else if (e.kind === "BulldozerMech") this._mechTreads(ctx, s, size, now);
     else if (e.kind === "ChainsawBrute") this._sawGleam(ctx, s, size, now);
+    else if (e.kind === "PyroSawyer") this._pyroSawyer(ctx, s, size, now);
+    else if (e.kind === "ShieldHarvester") this._shieldHarvester(ctx, e, s, size, now);
     if (e.label) { ctx.save(); ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
       ctx.fillStyle = "#ff6b6b"; ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
       ctx.strokeText(e.label, s.x, s.y - size / 2 - 10); ctx.fillText(e.label, s.x, s.y - size / 2 - 10); ctx.restore(); } }
@@ -846,6 +886,99 @@ export class Renderer {
       ctx.fillStyle = "#8e9aa6"; ctx.fillRect(bx, y + 2, 5, h - 4);
       ctx.fillStyle = "#c9d4de"; ctx.fillRect(bx, y + 2, 5, 2); }
     ctx.restore(); }
+  _pyroSawyer(ctx, s, size, now) { // Pyro-Sawyer: glowing fuel tank on the back, flame nozzle + ember glow
+    const t = now * 0.001, flicker = 0.7 + 0.3 * Math.abs(Math.sin(t * 9.0));
+    // Back-mounted fuel tank: crimson capsule with pulsing orange fill glass.
+    ctx.save();
+    ctx.translate(s.x - size * 0.22, s.y - size * 0.16);
+    ctx.fillStyle = "#7a1f0a"; ctx.strokeStyle = "#3a0d04"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(-size * 0.14, -size * 0.26, size * 0.28, size * 0.52, size * 0.1); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = `rgba(255,69,0,${(0.55 * flicker).toFixed(2)})`; // fuel glass
+    ctx.beginPath(); ctx.roundRect(-size * 0.1, -size * 0.22 + size * 0.26 * (1 - flicker), size * 0.2, size * 0.44 * flicker, 3); ctx.fill();
+    ctx.shadowColor = "#ff4500"; ctx.shadowBlur = 10 * flicker;
+    ctx.strokeStyle = "#ff7b25"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(-size * 0.14, -size * 0.26, size * 0.28, size * 0.52, size * 0.1); ctx.stroke();
+    ctx.restore();
+    // Front flame nozzle: short steel barrel breathing an ember cone.
+    ctx.save();
+    ctx.translate(s.x + size * 0.34, s.y - size * 0.06);
+    ctx.fillStyle = "#2e3d4d"; ctx.strokeStyle = "#141a20"; ctx.lineWidth = 2;
+    ctx.fillRect(-size * 0.08, -size * 0.07, size * 0.16, size * 0.14);
+    ctx.strokeRect(-size * 0.08, -size * 0.07, size * 0.16, size * 0.14);
+    const flameLen = size * (0.18 + 0.12 * flicker);
+    const grad = ctx.createLinearGradient(size * 0.08, 0, size * 0.08 + flameLen, 0);
+    grad.addColorStop(0, `rgba(255,215,0,${(0.9 * flicker).toFixed(2)})`);
+    grad.addColorStop(0.55, `rgba(255,105,0,${(0.65 * flicker).toFixed(2)})`);
+    grad.addColorStop(1, "rgba(200,40,10,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.moveTo(size * 0.08, -size * 0.05); ctx.lineTo(size * 0.08 + flameLen, -size * 0.02 * flicker);
+    ctx.lineTo(size * 0.08 + flameLen, size * 0.02 * flicker); ctx.lineTo(size * 0.08, size * 0.05); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    // Ember glow at the feet: drifting sparks rising from the nozzle side.
+    for (let i = 0; i < 4; i++) {
+      const ph = t * 4.0 + i * 1.7;
+      const ex = s.x + size * 0.34 + Math.sin(ph) * size * 0.1, ey = s.y - size * 0.06 - ((ph % 2.0) / 2.0) * size * 0.4;
+      ctx.globalAlpha = 0.55 * (1 - (ph % 2.0) / 2.0);
+      ctx.fillStyle = i % 2 ? "#ffd700" : "#ff7b25";
+      ctx.beginPath(); ctx.arc(ex, ey, 2, 0, 6.284); ctx.fill(); }
+    ctx.globalAlpha = 1; }
+  _shieldHarvester(ctx, e, s, size, now) { // Shield Harvester: steel-blue exo-frame + glowing cyan riot shield arc
+    const t = now * 0.001;
+    // Heavy exo-frame: steel-blue shoulder plates + leg braces over the sprite.
+    ctx.save();
+    ctx.strokeStyle = "#38b6ff"; ctx.lineWidth = Math.max(2, size * 0.045); ctx.globalAlpha = 0.85;
+    for (const dx of [-1, 1]) { // shoulder pauldrons
+      ctx.fillStyle = "#4a7089"; ctx.strokeStyle = "#22303e"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(s.x + dx * size * 0.26 - size * 0.12, s.y - size * 0.34, size * 0.24, size * 0.2, 4); ctx.fill(); ctx.stroke(); }
+    ctx.strokeStyle = "#4a7089"; ctx.lineWidth = Math.max(2, size * 0.04); // leg brace rails
+    for (const dx of [-0.18, 0.18]) {
+      ctx.beginPath(); ctx.moveTo(s.x + dx * size, s.y + size * 0.1); ctx.lineTo(s.x + dx * size * 1.05, s.y + size * 0.34); ctx.stroke(); }
+    ctx.restore();
+    // Front riot shield: glowing cyan-blue arc, only while shield_hp > 0.
+    if (e.shield_hp > 0) {
+      const pulse = 0.6 + 0.4 * Math.abs(Math.sin(t * 3.2));
+      const r = size * 0.62;
+      ctx.save();
+      ctx.translate(s.x, s.y - size * 0.05);
+      ctx.strokeStyle = `rgba(0,229,255,${(0.85 * pulse).toFixed(2)})`;
+      ctx.lineWidth = Math.max(3, size * 0.07); ctx.lineCap = "round";
+      ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 12 * pulse;
+      ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.stroke(); // frontal arc facing right
+      ctx.globalAlpha = 0.16 * pulse; ctx.fillStyle = "#00e5ff";
+      ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      this._queueAura(s.x, s.y, size * 0.5, `rgba(0,229,255,${(0.16 * pulse).toFixed(2)})`); } }
+  _powerCore(ctx, e, s, coreKind, now) { // Power Core pickup: pulsing crystal orb + rotating ring + compact label
+    const st = CORE_STYLE[coreKind] || CORE_STYLE.Overdrive;
+    const t = now * 0.001, pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 3.6));
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 12, 14, 5, 0, 0, 6.284); ctx.fill();
+    // Rotating ring: two arcs spinning in opposite directions.
+    ctx.save();
+    ctx.strokeStyle = st.ring; ctx.lineWidth = 2; ctx.shadowColor = st.ring; ctx.shadowBlur = 6 * pulse;
+    const a0 = t * 2.4;
+    ctx.beginPath(); ctx.arc(s.x, s.y - 6, 17, a0, a0 + 2.1); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s.x, s.y - 6, 17, a0 + 3.14, a0 + 3.14 + 2.1); ctx.stroke();
+    ctx.restore();
+    // Pulsing crystal orb: faceted rhombus core in a glowing halo.
+    this._queueAura(s.x, s.y - 6, 16 * pulse, st.glow);
+    ctx.save();
+    ctx.translate(s.x, s.y - 6);
+    ctx.fillStyle = st.orb; ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 1.5;
+    ctx.shadowColor = st.orb; ctx.shadowBlur = 10 * pulse;
+    ctx.beginPath();
+    ctx.moveTo(0, -10 * pulse - 2); ctx.lineTo(6, 0); ctx.lineTo(0, 10 * pulse + 2); ctx.lineTo(-6, 0); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.7)"; // facet highlight
+    ctx.beginPath(); ctx.moveTo(0, -10 * pulse - 2); ctx.lineTo(6, 0); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    // Compact label above the orb.
+    if (e.label) {
+      ctx.save(); ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(e.label, s.x, s.y - 34);
+      ctx.fillStyle = st.orb; ctx.fillText(e.label, s.x, s.y - 34); ctx.restore(); } }
   _sawGleam(ctx, s, size, now) { // ChainsawBrute: spinning orange saw blade with sweeping gleam
     const r = size * 0.32, x = s.x + size * 0.38, y = s.y - size * 0.18, spin = now * 0.02;
     ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
@@ -1146,6 +1279,11 @@ export class Renderer {
         case "MortarShell": this._mortarShell(ctx, s, dir, r); break;
         case "SmogGlob": this._smogGlob(ctx, s, r); break;
         case "FlameWave": this._flameOrb(ctx, s, r); break;
+        case "ScorchBolt": this._scorchBolt(ctx, s, dir, r, now0()); break;
+        case "BossSawblade": this._bossSawblade(ctx, s, dir, r, now0()); break;
+        case "ThornLance": this._thornLance(ctx, s, dir, r); break;
+        case "ArcBolt": this._arcBolt(ctx, s, dir, r, now0()); break;
+        case "GaleChakram": this._galeChakram(ctx, s, dir, r, now0()); break;
         default: this._tracer(ctx, s, dir, r, p.color || "#ffff00"); break; } } }
   _tracer(ctx, s, dir, r, color) { // legacy 5-segment tracer trail + bullet head (fallback)
     for (let i = 0; i < 5; i++) {
@@ -1196,6 +1334,125 @@ export class Renderer {
     for (let i = 0; i < 3; i++) { const a = performance.now() * 0.01 + i * 2.1, d = r * 0.9;
       ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d, r * 0.5, 0, 6.284); ctx.fill(); }
     ctx.fillStyle = "#fff3b0"; ctx.beginPath(); ctx.arc(s.x, s.y, r * 0.55, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+  _scorchBolt(ctx, s, dir, r, now) { // Pyro-Sawyer ScorchBolt: fiery ember orb with a smoldering trail
+    const t = now * 0.001;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    // smoldering trail puffs behind the bolt
+    for (let i = 1; i <= 3; i++) {
+      const d = i * r * 2.2;
+      ctx.globalAlpha = 0.4 * (1 - i / 4) * (0.7 + 0.3 * Math.sin(t * 20 + i));
+      ctx.fillStyle = i % 2 ? "#ff7b25" : "#803018";
+      ctx.beginPath(); ctx.arc(-d, 0, r * (1.4 - i * 0.3), 0, 6.284); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    // fiery ember core: red-hot rim + yellow-white center
+    ctx.shadowColor = "#ff4500"; ctx.shadowBlur = 14;
+    ctx.fillStyle = "rgba(255,69,0,0.9)"; ctx.beginPath(); ctx.arc(0, 0, r * 1.7, 0, 6.284); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#ffd700"; ctx.beginPath(); ctx.arc(0, 0, r * 1.05, 0, 6.284); ctx.fill();
+    ctx.fillStyle = "#fff3b0"; ctx.beginPath(); ctx.arc(r * 0.3, 0, r * 0.55, 0, 6.284); ctx.fill();
+    // flickering ember tips
+    for (let i = 0; i < 3; i++) {
+      const a = t * 14 + i * 2.09, d = r * 1.1;
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 22 + i);
+      ctx.fillStyle = "#ff7b25";
+      ctx.beginPath(); ctx.arc(Math.cos(a) * d, Math.sin(a) * d, r * 0.45, 0, 6.284); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.restore(); }
+  _bossSawblade(ctx, s, dir, r, now) { // Boss-faction sawblade: red-hot spinning toothed disc
+    const spin = now * 0.02, R = r * 2.6;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir); // motion streaks
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = "#ff4500"; ctx.lineWidth = 2; ctx.lineCap = "round";
+    for (const dy of [-r, r]) { ctx.beginPath(); ctx.moveTo(-R * 1.1, dy); ctx.lineTo(-R * 0.4, dy); ctx.stroke(); }
+    ctx.globalAlpha = 1; ctx.restore();
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(spin);
+    // red-hot glow behind the blade
+    ctx.shadowColor = "#ff2040"; ctx.shadowBlur = 12;
+    ctx.fillStyle = "rgba(255,32,64,0.35)"; ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.284); ctx.fill();
+    ctx.shadowBlur = 0;
+    // toothed steel blade
+    ctx.fillStyle = "#c0c0c0"; ctx.strokeStyle = "#7a1f0a"; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { // teeth
+      const a0 = (i / 10) * 6.284, a1 = a0 + 0.314, a2 = a0 + 0.628;
+      ctx.lineTo(Math.cos(a0) * R, Math.sin(a0) * R);
+      ctx.lineTo(Math.cos(a1) * R * 0.8, Math.sin(a1) * R * 0.8);
+      ctx.lineTo(Math.cos(a2) * R, Math.sin(a2) * R); }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // heat shimmer rim + glowing hub
+    ctx.strokeStyle = "rgba(255,105,0,0.8)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.86, 0, 6.284); ctx.stroke();
+    ctx.fillStyle = "#ff2040"; ctx.shadowColor = "#ff2040"; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.22, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+  _thornLance(ctx, s, dir, r) { // Guardian-line Thorn Lance: emerald piercing spear with barbed head
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    const L = r * 6;
+    // shaft: layered green vine segments
+    ctx.fillStyle = "#2e8b57"; ctx.strokeStyle = "#1b5e3b"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(-L * 0.7, -r * 0.55, L * 0.9, r * 1.1, r * 0.55); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#7cfc00"; ctx.lineWidth = 1; // vine wraps
+    for (let i = 0; i < 4; i++) { const wx = -L * 0.6 + i * L * 0.24;
+      ctx.beginPath(); ctx.moveTo(wx, -r * 0.5); ctx.quadraticCurveTo(wx + r * 0.4, 0, wx, r * 0.5); ctx.stroke(); }
+    // piercing head: emerald barbed tip
+    ctx.fillStyle = "#7cfc00"; ctx.shadowColor = "#7cfc00"; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.moveTo(L * 0.35, 0); ctx.lineTo(r * 0.8, -r * 1.1); ctx.lineTo(r * 0.2, 0); ctx.lineTo(r * 0.8, r * 1.1); ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    // trailing leaf motes
+    ctx.globalAlpha = 0.5; ctx.fillStyle = "#9fff9f";
+    for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(-L * 0.7 - i * r * 1.4, (i % 2 ? -1 : 1) * r * 0.6, r * 0.4, 0, 6.284); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.restore(); }
+  _arcBolt(ctx, s, dir, r, now) { // Bio-line Arc Bolt: crackling electric bolt with jittering forks
+    const t = now * 0.001, len = r * 5;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    // crackling forked trail behind the bolt (jitter via closed-form sin)
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = "rgba(0,229,255,0.85)"; ctx.lineWidth = r * 0.9; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(r, 0);
+    for (let i = 1; i <= 4; i++) {
+      const q = i / 4, jx = -len * q, jy = Math.sin(t * 45 + i * 2.7) * r * 0.9;
+      ctx.lineTo(jx, jy); }
+    ctx.stroke();
+    // thin white-hot core
+    ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.lineWidth = Math.max(1, r * 0.35);
+    ctx.beginPath(); ctx.moveTo(r * 0.8, 0);
+    for (let i = 1; i <= 3; i++) {
+      const q = i / 3, jx = -len * 0.7 * q, jy = Math.cos(t * 52 + i * 3.1) * r * 0.5;
+      ctx.lineTo(jx, jy); }
+    ctx.stroke();
+    // side forks snapping off the main trail
+    ctx.strokeStyle = "rgba(0,229,255,0.6)"; ctx.lineWidth = Math.max(1, r * 0.3);
+    for (let i = 0; i < 2; i++) {
+      const fx = -len * (0.25 + i * 0.35), fy = Math.sin(t * 45 + i * 4.2) * r * 0.9;
+      ctx.beginPath(); ctx.moveTo(fx, fy);
+      ctx.lineTo(fx - r * 1.4, fy + (i % 2 ? -1 : 1) * r * 1.6); ctx.stroke(); }
+    // leading head: electric orb
+    ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 12;
+    ctx.fillStyle = "#00e5ff"; ctx.beginPath(); ctx.arc(0, 0, r * 1.3, 0, 6.284); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(r * 0.2, 0, r * 0.6, 0, 6.284); ctx.fill();
+    ctx.restore(); }
+  _galeChakram(ctx, s, dir, r, now) { // Stalker-line Gale Chakram: spinning cyan/emerald boomerang disc
+    const spin = now * 0.024, R = r * 2.2;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(dir);
+    // motion ghost ring: faint disc trail along the flight line
+    ctx.globalAlpha = 0.3; ctx.strokeStyle = "#b0e0e6"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-R * 1.3, 0); ctx.lineTo(-R * 0.4, 0); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.restore();
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(spin);
+    // outer cyan ring
+    ctx.strokeStyle = "#b0e0e6"; ctx.lineWidth = r * 0.9; ctx.lineCap = "round";
+    ctx.shadowColor = "#b0e0e6"; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.284); ctx.stroke();
+    ctx.shadowBlur = 0;
+    // emerald notched blades (3-fold boomerang)
+    ctx.fillStyle = "#2e8b57"; ctx.strokeStyle = "#7cfc00"; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i++) { const a = (i / 3) * 6.284;
+      ctx.save(); ctx.rotate(a);
+      ctx.beginPath(); ctx.moveTo(R * 0.55, 0); ctx.lineTo(R * 1.25, -r * 0.55); ctx.lineTo(R * 1.25, r * 0.55); ctx.closePath();
+      ctx.fill(); ctx.stroke(); ctx.restore(); }
+    // spinning hub
+    ctx.fillStyle = "#b0e0e6"; ctx.shadowColor = "#b0e0e6"; ctx.shadowBlur = 6;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.3, 0, 6.284); ctx.fill();
     ctx.restore(); }
   _ghost(ctx, ghost, state) {
     // Build preview: dashed 480px-range style rings, hovered-tile validity

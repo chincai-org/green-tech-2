@@ -64,6 +64,26 @@ use rng::{Fnv1a, Rng};
 // World
 // ===========================================================================
 
+/// One per-tick targeting cache entry: the id and owner of an entity in a
+/// targeting category. Positions are resolved from the live entity on use
+/// (so mid-tick movement and deaths are seen exactly like the old
+/// full-arena scans); `owner` is `None` for owner-less entities (trees
+/// without a planter, etc.).
+#[derive(Clone, Copy)]
+struct TargetEntry {
+    id: EntityId,
+    owner: Option<PlayerId>,
+}
+
+impl TargetEntry {
+    fn from_entity(e: &Entity) -> Self {
+        TargetEntry {
+            id: e.id,
+            owner: e.body.owner(),
+        }
+    }
+}
+
 /// The authoritative game world: one flat entity slot-arena, deterministic
 /// ordered player maps, the climate state, the Lumberjack wave director, and
 /// cumulative telemetry.
@@ -82,6 +102,8 @@ pub struct World {
     /// Live projectiles (spawned by structures/officers/lumberjacks).
     projectiles: Vec<Projectile>,
     next_projectile_id: EntityId,
+    /// Live Power Core pickups on the ground (0 = skip the pickup scan).
+    power_cores_live: u32,
     /// Spatial tile occupancy grid (rebuilt each tick).
     pub grid: SpatialGrid,
     pub climate: Climate,
@@ -105,6 +127,19 @@ pub struct World {
     /// `step`) so structure/officer/bot targeting is O(live_lumberjacks),
     /// not a full entity-arena scan per caller.
     lumberjack_cache: Vec<(f32, f32)>,
+    /// Per-tick caches of Lumberjack targeting categories (rebuilt once at
+    /// the top of `step`): Trees, structures, Sprouts, and Police Officers.
+    /// `step_lumberjacks` and the turret/officer targeting searches scan
+    /// these small per-category lists, keeping them O(caller x category)
+    /// instead of O(caller x all_entities) while preserving the exact
+    /// id-ordered, nearest-wins tie-break of the old full-arena scans.
+    tree_cache: Vec<TargetEntry>,
+    structure_cache: Vec<TargetEntry>,
+    sprout_cache: Vec<TargetEntry>,
+    officer_cache: Vec<TargetEntry>,
+    /// Scratch buffer reused by grid radius queries in per-entity loops so
+    /// hot paths (turret targeting, officer retargeting, Shield Harvester
+    /// slam checks) do not allocate a fresh `Vec` per entity per tick.
     /// Per-second cache of each player's solar aura energy bonus (rebuilt in
     /// `step` at 1 Hz) so sprout energy regen is O(1) per sprout per tick.
     cached_solar_bonus: BTreeMap<PlayerId, f32>,
@@ -189,6 +224,7 @@ impl World {
             bots: BTreeMap::new(),
             projectiles: Vec::new(),
             next_projectile_id: 1,
+            power_cores_live: 0,
             grid: SpatialGrid::new(),
             climate: Climate::new(),
             director: WaveDirector::new(),
@@ -200,6 +236,10 @@ impl World {
             respawn_timers: BTreeMap::new(),
             last_death_pos: BTreeMap::new(),
             lumberjack_cache: Vec::new(),
+            tree_cache: Vec::new(),
+            structure_cache: Vec::new(),
+            sprout_cache: Vec::new(),
+            officer_cache: Vec::new(),
             cached_solar_bonus: BTreeMap::new(),
             chain_ledger: chains::ChainLedger::default(),
             relic_drops: relics::RelicDrops::default(),
@@ -552,6 +592,8 @@ impl World {
             bloom_charge_at: None,
             parry_until: None,
             parry_lockout_until: None,
+            secondary_cooldown: 0.0,
+            overdrive_secs: 0.0,
         };
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
         // Spawn protection: 150 HP shield so nearby bots/turrets cannot
@@ -741,6 +783,8 @@ impl World {
                 });
                 self.pending_events.push(GameEventDto::SoundCue {
                     cue: "upgrade".into(),
+                    x: Some(cx),
+                    y: Some(cy),
                 });
             }
             if let Some(p) = self.player_mut(player_id) {
@@ -819,6 +863,7 @@ impl World {
                 slot,
                 action_timer: 0.0,
                 spawned_officers: 0,
+                overclock_secs: 0.0,
             },
         );
         if let Some(p) = self.player_mut(player_id) {
@@ -854,8 +899,16 @@ impl World {
             boss_summoned: false,
             charge_target: None,
             ranged_cooldown: 2.0,
+            slam_windup: 0.0,
+            saw_barrage_cd: 0.0,
         };
         let id = self.alloc_entity(kind, x, y, hp, body);
+        // Shield Harvesters spawn with their namesake energy shield.
+        if kind == EntityKind::ShieldHarvester {
+            if let Some(e) = self.entity_mut(id) {
+                e.shield = SHIELD_HARVESTER_SHIELD;
+            }
+        }
         self.director.observe_count(kind, 1);
         if kind.is_boss() {
             self.pending_events.push(GameEventDto::BossAlert { kind, x, y });
@@ -1403,6 +1456,8 @@ impl World {
                     bloom_charge_at,
                     parry_until,
                     parry_lockout_until,
+                    secondary_cooldown,
+                    overdrive_secs,
                     ..
                 } => {
                     h.write_u64(0);
@@ -1468,6 +1523,9 @@ impl World {
                     if let Some(u) = parry_lockout_until {
                         h.write_u64(*u);
                     }
+                    // Secondary power + Overdrive (new evolution loop).
+                    h.write_f32(*secondary_cooldown);
+                    h.write_f32(*overdrive_secs);
                 }
                 EntityBody::Tree {
                     owner,
@@ -1501,12 +1559,14 @@ impl World {
                     slot,
                     action_timer,
                     spawned_officers,
+                    overclock_secs,
                 } => {
                     h.write_u64(2);
                     h.write_u64(*owner);
                     h.write_u64(*slot as u64);
                     h.write_f32(*action_timer);
                     h.write_u64(*spawned_officers as u64);
+                    h.write_f32(*overclock_secs);
                 }
                 EntityBody::PoliceOfficer {
                     owner,
@@ -1527,6 +1587,8 @@ impl World {
                     attack_cooldown,
                     boss_summoned,
                     ranged_cooldown,
+                    slam_windup,
+                    saw_barrage_cd,
                     ..
                 } => {
                     h.write_u64(4);
@@ -1537,12 +1599,19 @@ impl World {
                     h.write_f32(*attack_cooldown);
                     h.write_bool(*boss_summoned);
                     h.write_f32(*ranged_cooldown);
+                    h.write_f32(*slam_windup);
+                    h.write_f32(*saw_barrage_cd);
                 }
                 EntityBody::Rock {} => h.write_u64(5),
                 EntityBody::OvergrowthPatch {} => h.write_u64(6),
                 EntityBody::Cryptid { kind } => {
                     h.write_u64(7);
                     h.write_u64(*kind as u64);
+                }
+                EntityBody::PowerCore { kind, ttl } => {
+                    h.write_u64(8);
+                    h.write_u64(*kind as u64);
+                    h.write_f32(*ttl);
                 }
             }
             // Boss phase machine (04 Part 2): phase + channel + stagger.

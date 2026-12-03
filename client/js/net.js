@@ -212,6 +212,10 @@ export class NetClient {
     this._send({ type: "use_ability", world_x, world_y });
   }
 
+  sendUseSecondaryPower(world_x, world_y) {
+    this._send({ type: "use_secondary_power", world_x, world_y });
+  }
+
   sendBuyTechPip(branch) {
     // Accept either a 0..2 branch index or "Grove" | "Law" | "Tech".
     const resolved = typeof branch === "number"

@@ -231,6 +231,10 @@ pub enum EntityBody {
         parry_until: Option<u64>,
         /// Parry success lockout (`02` §2.2).
         parry_lockout_until: Option<u64>,
+        /// Secondary power (right-click) cooldown seconds remaining.
+        secondary_cooldown: f32,
+        /// Overdrive buff seconds remaining (0 = inactive).
+        overdrive_secs: f32,
     },
     Tree {
         owner: Option<PlayerId>,
@@ -253,6 +257,8 @@ pub enum EntityBody {
         action_timer: f32,
         /// Officers alive attributed to a station.
         spawned_officers: u8,
+        /// Overclock fire-rate boost seconds remaining (0 = inactive).
+        overclock_secs: f32,
     },
     PoliceOfficer {
         owner: PlayerId,
@@ -273,6 +279,10 @@ pub enum EntityBody {
         charge_target: Option<(f32, f32)>,
         /// Flame-trail / smog ranged attack cadence.
         ranged_cooldown: f32,
+        /// Shield Harvester slam windup seconds remaining (0 = ready).
+        slam_windup: f32,
+        /// Pyro-Sawyer saw-barrage cadence seconds remaining.
+        saw_barrage_cd: f32,
     },
     Rock {},
     OvergrowthPatch {},
@@ -280,6 +290,12 @@ pub enum EntityBody {
     /// the lifecycle state keyed by entity id).
     Cryptid {
         kind: green_tech_protocol::CryptidKind,
+    },
+    /// Dropped Power Core pickup (one of the 3 kinds; `ttl` seconds until
+    /// despawn).
+    PowerCore {
+        kind: green_tech_protocol::PowerCoreKind,
+        ttl: f32,
     },
 }
 
@@ -369,6 +385,9 @@ pub(crate) fn kind_hash(kind: EntityKind) -> u64 {
         EntityKind::MegaLumberjack => 16,
         EntityKind::Rock => 17,
         EntityKind::OvergrowthPatch => 18,
+        EntityKind::PyroSawyer => 19,
+        EntityKind::ShieldHarvester => 20,
+        EntityKind::PowerCore(k) => 1100 + (k as u64),
     }
 }
 

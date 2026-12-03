@@ -333,6 +333,62 @@ pub const MEGA_HP: u16 = 4800;
 pub const MEGA_SPEED: f32 = 100.0;
 pub const MEGA_DAMAGE: u16 = 65;
 pub const MEGA_EMISSION_PER_SEC: f32 = 20.0;
+/// Pyro-Sawyer (mid-tier boss-faction flanker with a fiery bolt).
+pub const PYRO_SAWYER_HP: u16 = 260;
+pub const PYRO_SAWYER_SPEED: f32 = 155.0;
+pub const PYRO_SAWYER_DAMAGE: u16 = 22;
+pub const PYRO_SAWYER_RANGE: f32 = 340.0;
+pub const PYRO_SAWYER_XP: u32 = 55;
+pub const PYRO_SAWYER_CREDITS: u32 = 18;
+pub const MAX_PYRO_SAWYERS: usize = 4;
+/// Pyro-Sawyer emission rate (between a Brute and a Bulldozer).
+pub const PYRO_SAWYER_EMISSION_PER_SEC: f32 = 4.0;
+/// Shield Harvester (boss-faction tank with a slam AoE and shield).
+pub const SHIELD_HARVESTER_HP: u16 = 520;
+pub const SHIELD_HARVESTER_SHIELD: u16 = 180;
+pub const SHIELD_HARVESTER_SPEED: f32 = 115.0;
+pub const SHIELD_HARVESTER_DAMAGE: u16 = 28;
+pub const SHIELD_HARVESTER_SLAM_RADIUS: f32 = 145.0;
+pub const SHIELD_HARVESTER_XP: u32 = 85;
+pub const SHIELD_HARVESTER_CREDITS: u32 = 28;
+pub const MAX_SHIELD_HARVESTERS: usize = 3;
+/// Shield Harvester emission rate (heavy industrial harvester).
+pub const SHIELD_HARVESTER_EMISSION_PER_SEC: f32 = 8.0;
+
+// ---------------------------------------------------------------------------
+// Secondary powers, Overdrive & Power Cores
+// ---------------------------------------------------------------------------
+
+/// Secondary power (right-click) cooldown (seconds).
+pub const SECONDARY_POWER_COOLDOWN_SECS: f32 = 7.0;
+/// Secondary power energy cost.
+pub const SECONDARY_POWER_ENERGY_COST: u8 = 20;
+/// Overdrive buff duration (seconds) from an Overdrive Power Core.
+pub const OVERDRIVE_DURATION_SECS: f32 = 8.0;
+/// Power Core pickup lifetime before despawn (seconds).
+pub const POWER_CORE_TTL_SECS: f32 = 25.0;
+/// Power Core pickup magnet/collect radius (world units).
+pub const POWER_CORE_PICKUP_RADIUS: f32 = 42.0;
+
+// ---------------------------------------------------------------------------
+// New boss-faction / evolution projectile damage & speed
+// ---------------------------------------------------------------------------
+
+/// Pyro-Sawyer Scorch Bolt.
+pub const SCORCH_BOLT_DAMAGE: u16 = 24;
+pub const SCORCH_BOLT_SPEED: f32 = 420.0;
+/// Boss-faction spinning sawblade.
+pub const BOSS_SAWBLADE_DAMAGE: u16 = 34;
+pub const BOSS_SAWBLADE_SPEED: f32 = 360.0;
+/// Bramble-thorn lance.
+pub const THORN_LANCE_DAMAGE: u16 = 55;
+pub const THORN_LANCE_SPEED: f32 = 620.0;
+/// Chain-lightning arc bolt.
+pub const ARC_BOLT_DAMAGE: u16 = 45;
+pub const ARC_BOLT_SPEED: f32 = 680.0;
+/// Gale chakram disc.
+pub const GALE_CHAKRAM_DAMAGE: u16 = 48;
+pub const GALE_CHAKRAM_SPEED: f32 = 540.0;
 
 /// Lumberjack body collision radius.
 pub const LUMBERJACK_RADIUS: f32 = TILE_SIZE * 0.45;
@@ -438,6 +494,8 @@ pub fn lumberjack_drop(kind: green_tech_protocol::EntityKind) -> (u16, u16, u32)
         EntityKind::BulldozerMech => (75, 35, 90),
         EntityKind::CeoPolluterBoss => (150, 80, 220),
         EntityKind::MegaLumberjack => (250, 140, 400),
+        EntityKind::PyroSawyer => (25, 12, PYRO_SAWYER_CREDITS),
+        EntityKind::ShieldHarvester => (45, 22, SHIELD_HARVESTER_CREDITS),
         _ => (0, 0, 0),
     }
 }
@@ -461,6 +519,8 @@ pub fn lumberjack_emission_per_sec(kind: green_tech_protocol::EntityKind) -> f32
         EntityKind::BulldozerMech => BULLDOZER_EMISSION_PER_SEC,
         EntityKind::CeoPolluterBoss => CEO_EMISSION_PER_SEC,
         EntityKind::MegaLumberjack => MEGA_EMISSION_PER_SEC,
+        EntityKind::PyroSawyer => PYRO_SAWYER_EMISSION_PER_SEC,
+        EntityKind::ShieldHarvester => SHIELD_HARVESTER_EMISSION_PER_SEC,
         _ => 0.0,
     }
 }
@@ -473,6 +533,8 @@ pub fn lumberjack_kill_xp(kind: green_tech_protocol::EntityKind) -> u32 {
         EntityKind::ChainsawBrute => XP_KILL_BRUTE,
         EntityKind::BulldozerMech => XP_KILL_BULLDOZER,
         EntityKind::CeoPolluterBoss | EntityKind::MegaLumberjack => XP_KILL_BOSS,
+        EntityKind::PyroSawyer => PYRO_SAWYER_XP,
+        EntityKind::ShieldHarvester => SHIELD_HARVESTER_XP,
         _ => 0,
     }
 }
@@ -486,6 +548,8 @@ pub fn lumberjack_attack(kind: green_tech_protocol::EntityKind) -> (u16, f32) {
         EntityKind::BulldozerMech => (BULLDOZER_DAMAGE, BULLDOZER_ATTACK_SECS),
         EntityKind::CeoPolluterBoss => (CEO_MELEE_DAMAGE, 1.0),
         EntityKind::MegaLumberjack => (MEGA_DAMAGE, 1.0),
+        EntityKind::PyroSawyer => (PYRO_SAWYER_DAMAGE, 1.2),
+        EntityKind::ShieldHarvester => (SHIELD_HARVESTER_DAMAGE, 1.4),
         _ => (0, 1.0),
     }
 }
@@ -499,6 +563,8 @@ pub fn lumberjack_hp(kind: green_tech_protocol::EntityKind) -> u16 {
         EntityKind::BulldozerMech => BULLDOZER_HP,
         EntityKind::CeoPolluterBoss => CEO_HP,
         EntityKind::MegaLumberjack => MEGA_HP,
+        EntityKind::PyroSawyer => PYRO_SAWYER_HP,
+        EntityKind::ShieldHarvester => SHIELD_HARVESTER_HP,
         _ => 0,
     }
 }
@@ -512,6 +578,8 @@ pub fn lumberjack_speed(kind: green_tech_protocol::EntityKind) -> f32 {
         EntityKind::BulldozerMech => BULLDOZER_SPEED,
         EntityKind::CeoPolluterBoss => CEO_SPEED,
         EntityKind::MegaLumberjack => MEGA_SPEED,
+        EntityKind::PyroSawyer => PYRO_SAWYER_SPEED,
+        EntityKind::ShieldHarvester => SHIELD_HARVESTER_SPEED,
         _ => 0.0,
     }
 }

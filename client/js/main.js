@@ -17,8 +17,9 @@ import { T } from "./telemetry.js?v=5";
 const TICK_SEND_HZ = 30;
 const PING_MS = 2000;
 const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
-// Keys 1-5 + legacy T (slot 0), P (slot 1), R (slot 3) from reference/green-tech.
-const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1, KeyR: 3 };
+// Keys 1-5 + legacy T (slot 0), P (slot 1) from reference/green-tech. KeyR is
+// intentionally unmapped: key auto-repeat while holding R must not select a slot.
+const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1 };
 // Must exactly match crates/sim/src/config.rs (WALK_SPEED: 180.0, SPRINT_SPEED: 320.0).
 const SPRINT_SPEED = 320, WALK_SPEED = 180;
 // Sprint speed bonuses, matching crates/sim/src/config.rs:
@@ -63,6 +64,7 @@ class Game {
       onSelectEvolution: (c) => this._onEvolve(c),
       onPlaceBounty: (p) => { T.recordAction("bountySent", { target: p }); this.net.sendPlaceBounty(p); },
       onToggleMenu: () => this.modals.toggle(),
+      onUseSecondaryPower: () => this.useSecondaryPower(),
     });
     this.minimap = new Minimap("minimap-canvas");
     this.modals = new ModalController(this.net, () => this.onProfileUpdated());
@@ -206,25 +208,47 @@ class Game {
     }
   }
 
+  /** Camera-distance falloff (0..1) for juice scaling: full 1.0 within
+   *  200 px of the camera, smoothstep-decayed to 0.0 at `maxDist`.
+   *  Coordinate-less events (x/y null/undefined) count as on-camera (1.0). */
+  _proximity(x, y, maxDist = 1400) {
+    if (x == null || y == null) return 1.0;
+    const d = Math.hypot(x - this.camera.x, y - this.camera.y);
+    if (d <= 200) return 1.0;
+    if (d >= maxDist) return 0.0;
+    const t = (d - 200) / (maxDist - 200);
+    return 1.0 - t * t * (3 - 2 * t); // smoothstep
+  }
+
   _gameEvent(ev) {
     if (!ev) return;
     T.recordEvent(ev.type);
     switch (ev.type) {
-      case "floating_text": this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff"); break;
-      case "particle_burst":
-        this.particles.addBurst(ev.x, ev.y, ev.particle, ev.count || 8, ev.color);
+      case "floating_text":
+        // Off-camera text is invisible clutter: cull beyond 1600 px.
+        if (ev.x != null && ev.y != null &&
+            Math.hypot(ev.x - this.camera.x, ev.y - this.camera.y) > 1600) break;
+        this.particles.addFloatingText(ev.x, ev.y, ev.text, ev.color || "#ffffff"); break;
+      case "particle_burst": {
+        // Off-camera bursts are skipped entirely; near-camera bursts keep
+        // full juice, distant theatre is scaled down by proximity falloff.
+        if (ev.x != null && ev.y != null &&
+            Math.hypot(ev.x - this.camera.x, ev.y - this.camera.y) > 1800) break;
+        const prox = this._proximity(ev.x, ev.y, 1300);
+        const scaled = Math.max(1, Math.round((ev.count || 8) * (0.25 + 0.75 * prox)));
+        this.particles.addBurst(ev.x, ev.y, ev.particle, scaled, ev.color);
         { // scale screen shake to burst size: crisp melee, heavy Titan Stomp
           const c = ev.count || 8;
-          if (c >= 20) this.particles.triggerShake(7, 0.25);
-          else if (c >= 8) this.particles.triggerShake(3, 0.12); }
-        break;
-      case "sound_cue": this.audio.playCue(ev.cue); break;
+          if (c >= 20) this.particles.triggerShake(7 * prox, 0.25);
+          else if (c >= 8) this.particles.triggerShake(3 * prox, 0.12); }
+        break; }
+      case "sound_cue": this.audio.playCue(ev.cue, ev.x ?? null, ev.y ?? null); break;
       case "kill_feed":
         // Own kills (Sprouts and lumberjack-faction victims, DESIGN.md §5.2 names).
         if (this.selfState && ev.killer === this.selfState.display_name) this.kills++;
         T.recordLog("kill_feed", { killer: ev.killer, victim: ev.victim, cause: ev.cause });
         this.hud.pushEvent({ type: "kill", killer: ev.killer, victim: ev.victim, cause: ev.cause });
-        this.particles.triggerShake(3, 0.12); break;
+        break;
       case "climate_banner":
         T.recordLog("climate_banner", { event: ev.event, message: ev.message });
         this.hud.pushEvent({ type: "climate", message: ev.message, event: ev.event });
@@ -234,7 +258,8 @@ class Game {
         T.recordLog("boss_alert", { kind: ev.kind, x: ev.x, y: ev.y });
         this.audio.playCue("boss_alert");
         this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
-        this.particles.triggerShake(10, 0.5); break;
+        // Boss theatre stays imposing even far away, but ramps up close.
+        this.particles.triggerShake(10 * (0.25 + 0.75 * this._proximity(ev.x, ev.y, 1800)), 0.5); break;
       case "emote_bubble":
         T.recordLog("emote_bubble", { player_id: ev.player_id, emote_id: ev.emote_id });
         this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
@@ -251,25 +276,27 @@ class Game {
         break;
       case "parry_landed":
         this.renderer.addParry(ev.x, ev.y);
-        this.audio.playCue("parry");
+        this.audio.playCue("parry", ev.x, ev.y);
         this.hitStop(3); // 50 ms — the crunch window
-        this.punchTo(ev.x, ev.y, 6);
+        this.punchTo(ev.x, ev.y, 6 * this._proximity(ev.x, ev.y, 1300));
         this.particles.addBurst(ev.x, ev.y, "spark", 8, "#ffffff", 220);
         break;
       case "wall_slam":
         this.audio.playCue("domino");
         this.hitStop(4);
-        this.punchTo(ev.x, ev.y, 8);
-        this.particles.triggerShake(7, 0.25);
+        const slamProx = this._proximity(ev.x, ev.y, 1300);
+        this.punchTo(ev.x, ev.y, 8 * slamProx);
+        this.particles.triggerShake(7 * slamProx, 0.25);
         this.particles.addFloatingText(ev.x ?? this.camera.x, ev.y ?? this.camera.y, "SLAM!", "#ffd700");
         break;
       case "domino_telegraph":
         this.renderer.addDomino(ev.x, ev.y, ev.dir_x, ev.dir_y, ev.stage);
-        this.audio.playCue("domino");
+        this.audio.playCue("domino", ev.x, ev.y);
         break;
       case "domino_crush":
+        this.audio.playCue("domino", ev.x, ev.y);
         this.hitStop(2);
-        this.particles.triggerShake(4, 0.15);
+        this.particles.triggerShake(4 * this._proximity(ev.x, ev.y, 1300), 0.15);
         this.particles.addBurst(ev.x, ev.y, "wood", 10, "#7c521d", 240);
         this.particles.addBurst(ev.x, ev.y, "leaf", 6, "#2e8b57", 160);
         break;
@@ -288,7 +315,7 @@ class Game {
         this.particles.addBurst(ev.x, ev.y, "spark", 6, "#ffd700", 160);
         break;
       case "relic_dropped":
-        this.audio.playCue("relic_drop");
+        this.audio.playCue("relic_drop", ev.x, ev.y);
         this.particles.addBurst(ev.x, ev.y, "spark", 4, "#ffd700", 120);
         break;
       case "relic_proc":
@@ -319,8 +346,8 @@ class Game {
       // -- Loop 4: boss theatre & interactive events (04) ------------------------
       case "boss_phase_change":
         this.renderer.addBossPhase(ev.x, ev.y, ev.new_phase);
-        this.audio.playCue("boss"); this.hitStop(3);
-        this.particles.triggerShake(10, 0.5);
+        this.audio.playCue("boss", ev.x, ev.y); this.hitStop(3);
+        this.particles.triggerShake(10 * (0.25 + 0.75 * this._proximity(ev.x, ev.y, 1800)), 0.5);
         this.particles.addBurst(ev.x, ev.y, "spark", 12, "#ffd700", 240);
         break;
       case "boss_bark":
@@ -370,7 +397,7 @@ class Game {
    *  contact/flee/despawn; cue + toast on first sighting. */
   _cryptidEvent(ev) {
     if (ev.phase === 0) {
-      this.audio.playCue("cryptid");
+      this.audio.playCue("cryptid", ev.x, ev.y);
       const idx = CRYPTID_INDEX[ev.kind];
       if (idx != null) { const t = this.almanac.discoveryToastText(`cryptid_${String(idx + 1).padStart(2, "0")}`); if (t) this.toast.push(t); }
       this.particles.addBurst(ev.x, ev.y, "spore", 6, "#40e0d0", 100);
@@ -396,6 +423,7 @@ class Game {
   /** Directional camera punch (04 §4.5.3): fixed offset decaying over 180 ms
    *  toward the event — additive to the symmetric shake, render-space only. */
   punchTo(x, y, px = 6) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return; // NaN-safe camera punch
     const dx = x - this.camera.x, dy = y - this.camera.y;
     const mag = Math.hypot(dx, dy) || 1;
     this.punch = { dx: (dx / mag) * px, dy: (dy / mag) * px, life: 0.18 };
@@ -455,6 +483,13 @@ class Game {
     if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame(). E always chops/attacks.
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
+      return; }
+    // Secondary power (05): fire at the cursor via the mouse's last known
+    // world coordinates; the typing guard above + this open-modal guard keep
+    // the key inert while any UI overlay owns the screen.
+    if (e.code === "KeyR" && !e.repeat) {
+      if (this.modals.modal != null && !this.modals.modal.classList.contains("hidden")) return;
+      this.useSecondaryPower();
       return; }
     // Relic verb (03 §1.0 / 05 §4.2): Q and G are BOTH bound — tap = drop,
     // hold 2.0 s = Break the Bargain. Q is the canonical spec binding; G is
@@ -542,6 +577,15 @@ class Game {
       this.camera.x + Math.cos((i / 12) * Math.PI * 2) * 80,
       this.camera.y + Math.sin((i / 12) * Math.PI * 2) * 80, "pollen", 1, "#7cf7a5", 90);
   }
+  /** Fire the secondary power at the cursor (KeyR) using the current mouse
+   *  world coordinates, freshly computed via screenToWorld. */
+  useSecondaryPower() {
+    if (this.isDead()) return;
+    const w = this.renderer.screenToWorld(this.mouse.x, this.mouse.y);
+    T.recordAction("secondaryPowerSent", { x: Math.round(w.x), y: Math.round(w.y) });
+    this.net.sendUseSecondaryPower(w.x, w.y);
+  }
+
   /** Evolve juice: petal burst, rising chime, kill-feed announcement. */
   _onEvolve(choice) {
     T.counters.evolutionsChosen++;
@@ -598,6 +642,8 @@ class Game {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     T.recordFrame(dt * 1000);
+    // Keep the spatial audio listener pinned to the camera every frame.
+    this.audio?.setListener?.(this.camera.x, this.camera.y);
     // Hit-stop (04 §4.5): freeze VISUAL time only. Snapshots keep buffering;
     // prediction and input sending continue on real dt (rubber-band gate safe).
     let juiceDt = dt;

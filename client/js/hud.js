@@ -22,7 +22,7 @@ const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 // Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
 const PIP_COSTS = [40, 80, 140];
 // Controls line with <kbd> keycap styling (client/style.css #controls-guide kbd).
-const CONTROLS_LINE = "<kbd>WASD</kbd> · <kbd>Shift</kbd> Sprint · <kbd>Click</kbd>/<kbd>E</kbd> Chop · <kbd>1–5</kbd> Build · <kbd>Space</kbd> Skill · <kbd>G</kbd> Relic · <kbd>B</kbd> Store";
+const CONTROLS_LINE = "<kbd>WASD</kbd> · <kbd>Shift</kbd> Sprint · <kbd>Click</kbd>/<kbd>E</kbd> Chop · <kbd>1–5</kbd> Build · <kbd>Space</kbd> Skill · <kbd>R</kbd> Power · <kbd>G</kbd> Relic · <kbd>B</kbd> Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 // Clean display names per boss kind (matches crates/sim step.rs
 // lumberjack_display_name) used when the snapshot label is absent.
@@ -49,6 +49,28 @@ const SKILL_TIPS = {
   Raider: "🗡️ Raider — Razor Dash (25⚡ · 8s CD)\n3× speed dash dealing 45 damage through every target on the line. Raider also gains +15% sprint speed and ranged Seed Darts.",
   Stalker: "🐾 Woodland Stalker — Razor Dash (25⚡ · 8s CD)\nThe 45-damage dash on the hunter body: dual Seed Darts on primary and +25% damage to structures & bountied players.",
   ApexStalker: "⚡ Apex Stalker — Razor Dash++ (25⚡ · 8s CD)\nThe 45-damage dash plus 3s of camouflage on activation. Primary fires a 3-round Seed Burst (80 melee)." };
+// Lineage secondary powers ([R], crates/sim step.rs perform_use_secondary_power):
+// Guardian line -> Thorn Lance, Bio line -> Arc Bolt, Stalker line -> Gale
+// Chakram. Sproutling shares the Guardian-line Thorn Lance.
+const SECONDARY_POWERS = {
+  Sproutling: { name: "Thorn Lance", emoji: "🌿" },
+  Warden: { name: "Thorn Lance", emoji: "🌿" },
+  GroveWarden: { name: "Thorn Lance", emoji: "🌿" },
+  GaiaTitan: { name: "Thorn Lance", emoji: "🌿" },
+  BioEngineer: { name: "Arc Bolt", emoji: "⚡" },
+  BioArchitect: { name: "Arc Bolt", emoji: "⚡" },
+  EcoMogul: { name: "Arc Bolt", emoji: "⚡" },
+  Raider: { name: "Gale Chakram", emoji: "🌪" },
+  Stalker: { name: "Gale Chakram", emoji: "🌪" },
+  ApexStalker: { name: "Gale Chakram", emoji: "🌪" },
+};
+// Secondary-power hover tooltip (bottom POWER slot): effect summary per
+// lineage projectile (SECONDARY_POWER_ENERGY_COST 20 / 7s cooldown).
+const SECONDARY_TIPS = {
+  "Thorn Lance": "🌿 POWER — Thorn Lance (20⚡ · 7s CD)\nGuardian-line [R]: piercing root-lance that roots enemies 1.5s and heals nearby friendly trees/structures +25 HP.",
+  "Arc Bolt": "⚡ POWER — Arc Bolt (20⚡ · 7s CD)\nBio-line [R]: chain lightning to up to 3 nearby enemies that also overclocks your turrets/stations (+fire rate).",
+  "Gale Chakram": "🌪 POWER — Gale Chakram (20⚡ · 7s CD)\nStalker-line [R]: returning boomerang disc that hits on both passes and grants 1.5s of Overdrive speed.",
+};
 const el = (id) => document.getElementById(id);
 
 // Kill-feed wit layer (04 §3.4 CAUSE_VERB): client-side presentational PRNG
@@ -63,6 +85,9 @@ const CAUSE_VERB = {
   Fever: ["overcooked", "audited by the weather"],
   Whirlpool: ["drowned the ledger of", "filed under water"],
   Sirin: ["sang the last note for", "silenced"],
+  harvester_slam: ["shockwave-slammed", "flattened under the harvester"],
+  PyroSawyer: ["scorch-bolted", "incinerated by the Pyro-Sawyer"],
+  ShieldHarvester: ["harvested", "shields-downed by the Shield Harvester"],
 };
 
 // P1 XSS fix: escape untrusted strings (display names, kill-feed) before innerHTML.
@@ -76,10 +101,10 @@ function escapeHtml(str) {
 function tempToColor(tempC) { const t = Math.max(0, Math.min(1, (tempC - 14) / 16)); return `hsl(${(210 - t * 202).toFixed(0)}, 80%, 45%)`; }
 
 export class HudController {
-  constructor({ onSelectSlot, onUseAbility, onBuyTechPip, onSelectEvolution, onPlaceBounty, onToggleMenu }) {
+  constructor({ onSelectSlot, onUseAbility, onBuyTechPip, onSelectEvolution, onPlaceBounty, onToggleMenu, onUseSecondaryPower }) {
     this.onSelectSlot = onSelectSlot; this.onUseAbility = onUseAbility;
     this.onBuyTechPip = onBuyTechPip; this.onSelectEvolution = onSelectEvolution;
-    this.onPlaceBounty = onPlaceBounty;
+    this.onPlaceBounty = onPlaceBounty; this.onUseSecondaryPower = onUseSecondaryPower;
     this.onToggleMenu = onToggleMenu; this.selectedSlot = null; this._climateBannerTimer = null;
     this._catastropheBanner = false;
     this._shownEvoLevel = null;
@@ -107,6 +132,10 @@ export class HudController {
       const target = el(id);
       if (target) { target.style.cursor = "pointer"; target.addEventListener("click", () => this.onUseAbility?.()); }
     }
+    // [R] POWER slot mirrors the SKILL slot: click fires the secondary
+    // power at the last known cursor position via onUseSecondaryPower.
+    const secondary = el("secondary-slot");
+    if (secondary) { secondary.style.cursor = "pointer"; secondary.addEventListener("click", () => this.onUseSecondaryPower?.()); }
     // Side-box collapse toggle (open by default like the original).
     const sideBox = el("side-box-container");
     sideBox.classList.add("open");
@@ -191,6 +220,15 @@ export class HudController {
     const xpBar = el("xp-bar");
     xpBar.dataset.number = `Lv.${selfState.level} (${selfState.xp}/${selfState.next_level_xp} XP)`;
     xpBar.dataset.label = this._className(selfState); xpBar.style.setProperty("--width", xpPct.toFixed(1));
+    // Overdrive Power Core buff: electric-gold pill under the XP bar while
+    // the golden speed aura is active (hidden otherwise).
+    const overdrive = el("overdrive-indicator");
+    if (overdrive) {
+      const od = selfState.overdrive_secs_remaining ?? 0;
+      if (od > 0) { const txt = `⚡ OVERDRIVE ${od.toFixed(1)}s`;
+        if (overdrive.textContent !== txt) overdrive.textContent = txt;
+        overdrive.classList.remove("hidden"); }
+      else overdrive.classList.add("hidden"); }
     this._updateHotbar(selfState);
     this._updateControlsGuide(selfState);
     this._updatePips(selfState.unlocked_pips, selfState.carbon_credits);
@@ -282,6 +320,41 @@ export class HudController {
         if (label && label.textContent !== slotNames[i]) label.textContent = slotNames[i];
       }
     }
+    this._updateSecondary(selfState);
+  }
+
+  /** [R] POWER slot (hud.js lineage secondary power): cooldown sweep from
+   *  `secondary_cooldown_remaining` / `secondary_max_cooldown` and the
+   *  lineage-specific label (Thorn Lance / Arc Bolt / Gale Chakram). */
+  _updateSecondary(selfState) {
+    const slot = el("secondary-slot");
+    if (!slot) return;
+    const power = SECONDARY_POWERS[this._className(selfState)] ?? SECONDARY_POWERS.Sproutling;
+    const icon = el("secondary-icon");
+    if (icon && icon.textContent !== power.emoji) icon.textContent = power.emoji;
+    const badge = el("secondary-badge");
+    const remaining = selfState.secondary_cooldown_remaining ?? 0;
+    const max = Math.max(0.1, selfState.secondary_max_cooldown ?? 7);
+    const ready = remaining <= 0;
+    if (badge) {
+      const text = ready ? power.name : `${power.name} ${Math.max(0, remaining).toFixed(1)}s`;
+      if (badge.textContent !== text) badge.textContent = text;
+      badge.classList.toggle("ready", ready);
+      badge.classList.toggle("on-cooldown", !ready);
+    }
+    let sweep = slot.querySelector(".cooldown-sweep");
+    if (!sweep) { sweep = document.createElement("div"); sweep.className = "cooldown-sweep"; slot.appendChild(sweep); }
+    if (remaining > 0) {
+      // Sweep drains top-down as the cooldown recovers (same visual as
+      // the hotbar slots: clip rises from cd*20% to 0 at full recovery).
+      const pct = Math.min(100, (remaining / max) * 100);
+      sweep.style.background = "hsla(0, 0%, 0%, 0.55)";
+      sweep.style.clipPath = `inset(0 0 ${pct.toFixed(1)}% 0)`;
+    } else { sweep.style.background = "none"; sweep.style.clipPath = "none"; }
+    slot.classList.toggle("ready", ready);
+    slot.classList.toggle("on-cooldown", !ready);
+    const tip = SECONDARY_TIPS[power.name] ?? SECONDARY_TIPS["Thorn Lance"];
+    if (slot.dataset.tip !== tip) slot.dataset.tip = tip;
   }
 
   _updatePips(pips, carbonCredits) {
@@ -489,4 +562,4 @@ export class HudController {
     if (box) box.classList.toggle("selected", slot === this.selectedSlot); }
 }
 
-export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor, SKILL_TIPS };
+export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor, SKILL_TIPS, SECONDARY_POWERS };
