@@ -78,7 +78,9 @@ export class HudController {
     for (const row of document.querySelectorAll(".small-image-container[data-branch]")) {
       row.style.cursor = "pointer";
       const tip = BRANCH_TIPS[row.dataset.branch];
-      if (tip) { row.title = tip; row.dataset.tip = tip; } // native + CSS ::after tooltip
+      // data-tip drives the rich CSS ::after tooltip; the static `title` in
+      // index.html (GROVE/LAW/TECH pip summaries) stays authoritative.
+      if (tip) row.dataset.tip = tip;
       row.addEventListener("click", () => this.onBuyTechPip?.(row.dataset.branch));
     }
     // Class ability card: activate by click as well as the Space hotkey.
@@ -220,7 +222,25 @@ export class HudController {
     if (cached.label !== label) { bar.dataset.label = label; cached.label = label; }
     if (cached.width !== width) { bar.style.setProperty("--width", width); cached.width = width; } }
 
+  // Base wood/biomass costs per hotbar slot (DESIGN.md §3.1 build costs).
+  // The Bio line (BioEngineer/BioArchitect) gets a -20% discount
+  // (mirrors crates/sim build_cost BIO_BUILD_COST_FACTOR 0.8).
+  static HOTBAR_COSTS = [
+    { wood: 2, biomass: 0 },   // 0: Sapling
+    { wood: 50, biomass: 0 },  // 1: Police Station
+    { wood: 25, biomass: 10 }, // 2: Solar Capacitor
+    { wood: 12, biomass: 4 },  // 3: Vine Wall
+    { wood: 70, biomass: 30 }, // 4: Eco-Turret / Seed Mortar
+  ];
   _updateHotbar(selfState) {
+    const cls = this._className(selfState);
+    const bioDiscount = cls === "BioEngineer" || cls === "BioArchitect";
+    const pips = selfState.unlocked_pips ?? { grove: 0, law: 0, tech: 0 };
+    const law = pips.law ?? 0, tech = pips.tech ?? 0;
+    // Dynamic slot names when unlocked pips upgrade the structure.
+    const slotNames = [null,
+      law >= 3 ? "RNGR" : law >= 1 ? "SWAT" : "GUARD",
+      null, tech >= 2 ? "THORN" : "WALL", tech >= 3 ? "MORTAR" : "TURRET"];
     for (let i = 0; i < 5; i++) {
       const box = document.querySelector(`.inventory-box[data-slot="${i}"]`);
       if (!box) continue;
@@ -231,6 +251,17 @@ export class HudController {
         sweep.style.background = "hsla(0, 0%, 0%, 0.55)";
         sweep.style.clipPath = `inset(0 0 ${Math.min(100, cd * 20)}% 0)`;
       } else { sweep.style.background = "none"; sweep.style.clipPath = "none"; }
+      // Affordability: gray out the slot when resources fall short.
+      const cost = HudController.HOTBAR_COSTS[i];
+      const reqWood = bioDiscount ? Math.round(cost.wood * 0.8) : cost.wood;
+      const reqBio = bioDiscount ? Math.round(cost.biomass * 0.8) : cost.biomass;
+      box.classList.toggle("unaffordable",
+        (selfState.wood ?? 0) < reqWood || (selfState.biomass ?? 0) < reqBio);
+      // Upgraded slot label — write to DOM only when the text changes.
+      if (slotNames[i] != null) {
+        const label = box.querySelector(".slot-label");
+        if (label && label.textContent !== slotNames[i]) label.textContent = slotNames[i];
+      }
     }
   }
 

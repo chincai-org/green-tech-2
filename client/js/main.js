@@ -117,7 +117,8 @@ class Game {
       case "radar_and_leaderboard":
         window.__GT2.lastRadar = { minimap_points: msg.minimap_points || [], t: performance.now() };
         this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
-        this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
+        this.minimap.update(msg.minimap_points || [], this.selfState, this.climate,
+        this.isDead() ? null : this.snapshots.latestSelfPos());
         break;
       case "evolution_available":
         this.hud.showEvolutionPrompt(msg.level, msg.options || []);

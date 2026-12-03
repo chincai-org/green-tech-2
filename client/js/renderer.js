@@ -237,8 +237,10 @@ export class Renderer {
         default: this._structure(ctx, e, s, state); break; }
       ctx.restore();
       if (flashing) this._queueAura(s.x, s.y, 30, "rgba(255,255,255,0.4)");
-      if (e.max_hp > 0 && (e.hp < e.max_hp || e.kind === "Sprout" || String(e.kind).includes("Lumberjack")))
-        this._hpBar(ctx, s, e.hp / e.max_hp, e.shield_hp > 0 ? e.shield_hp : null);
+      const damaged = e.max_hp > 0 && e.hp < e.max_hp;
+      if (e.max_hp > 0 && (damaged || e.kind === "Sprout" || String(e.kind).includes("Lumberjack")))
+        this._hpBar(ctx, s, e.hp / e.max_hp, e.shield_hp > 0 ? e.shield_hp : null,
+          damaged && BLOCKING_KINDS.has(e.kind)); // siege bar for damaged structures
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
@@ -516,7 +518,7 @@ export class Renderer {
     if (e.kind === "PoliceStation" || e.kind === "SwatBarracks" || e.kind === "EcoRangerOutpost")
       this._station(ctx, s, e.kind === "PoliceStation" ? "#2e3d4d" : e.kind === "SwatBarracks" ? "#1b2a4a" : "#144d3e", st.badge);
     else if (e.kind === "EcoTurret" || e.kind === "SeedMortar")
-      this._turret(ctx, s, e.angle || 0, e.kind === "EcoTurret" ? "#40E0D0" : "#50e07a");
+      this._turret(ctx, s, e.angle || 0, e.kind === "EcoTurret" ? "#40E0D0" : "#50e07a", e.kind === "SeedMortar");
     else if (e.kind === "WindCapacitor") this._wind(ctx, e, s);
     else if (e.kind === "VineWall" || e.kind === "PoisonThornWall") this._vineWall(ctx, s, e.kind === "VineWall");
     else { ctx.fillStyle = st.color; ctx.fillRect(s.x - 24, s.y - 24, 48, 48); // generic square fallback
@@ -538,19 +540,35 @@ export class Renderer {
     if (badge) { ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(s.x, s.y - 6, 9, 0, 6.284); ctx.fill();
       ctx.fillStyle = base; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(badge, s.x, s.y - 5); ctx.textBaseline = "alphabetic"; } }
-  _turret(ctx, s, angle, ring) { // octagonal armored base, rotating dual barrels
-    const R = 22, now = performance.now();
+  _turret(ctx, s, angle, ring, isMortar = false) { // octagonal armored base, rotating dual barrels
+    const R = isMortar ? 24 : 22, now = performance.now();
     ctx.translate(s.x, s.y); ctx.rotate(angle);
-    ctx.strokeStyle = ring; ctx.lineWidth = 3; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.003));
+    ctx.strokeStyle = ring; ctx.lineWidth = isMortar ? 4 : 3; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.003));
     ctx.beginPath(); ctx.arc(0, 0, R + 4, 0, 6.284); ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.fillStyle = "#2e3d4d"; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = 2; // octagon plate
+    // Heavier dark-emerald octagonal plate for the mortar, steel-blue for the turret.
+    ctx.fillStyle = isMortar ? "#0f3d2e" : "#2e3d4d"; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = isMortar ? 3 : 2;
     ctx.beginPath();
     for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.284 + 0.3927, p = i === 0 ? "moveTo" : "lineTo"; ctx[p](Math.cos(a) * R, Math.sin(a) * R); }
     ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#1b2a4a"; ctx.fillRect(4, -4, 26, 3); ctx.fillRect(4, 1, 26, 3); // dual barrels
-    ctx.fillStyle = "#ffd700"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 5; // golden core cap
-    ctx.beginPath(); ctx.arc(0, 0, 9.6, 0, 6.284); ctx.fill(); ctx.shadowBlur = 0;
-    ctx.fillStyle = "#fff8d0"; ctx.beginPath(); ctx.arc(-2, -2, 4.2, 0, 6.284); ctx.fill(); }
+    if (isMortar) {
+      // Twin gold stabilizer fins bracing the heavy mortar barrel.
+      ctx.fillStyle = "#b8860b"; ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 1.5;
+      for (const fy of [-13, 13]) { ctx.beginPath(); ctx.moveTo(2, fy - 5); ctx.lineTo(16, fy); ctx.lineTo(2, fy + 5); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+      // Thick mortar barrel with a dark muzzle cup (recoil pulse when firing).
+      const recoil = 2 * Math.abs(Math.sin(now * 0.003));
+      ctx.fillStyle = "#1b4d38"; ctx.fillRect(4 - recoil, -6, 30, 12);
+      ctx.strokeStyle = "#0a2418"; ctx.lineWidth = 2; ctx.strokeRect(4 - recoil, -6, 30, 12);
+      ctx.fillStyle = "#0a2418"; ctx.fillRect(26 - recoil, -7.5, 8, 15); // muzzle cup
+      ctx.fillStyle = "#50e07a"; ctx.shadowColor = "#50e07a"; ctx.shadowBlur = 6; // emerald charge core
+      ctx.beginPath(); ctx.arc(0, 0, 9.6, 0, 6.284); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = "#c5ffd9"; ctx.beginPath(); ctx.arc(-2, -2, 4.2, 0, 6.284); ctx.fill();
+    } else {
+      ctx.fillStyle = "#1b2a4a"; ctx.fillRect(4, -4, 26, 3); ctx.fillRect(4, 1, 26, 3); // dual barrels
+      ctx.fillStyle = "#ffd700"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 5; // golden core cap
+      ctx.beginPath(); ctx.arc(0, 0, 9.6, 0, 6.284); ctx.fill(); ctx.shadowBlur = 0;
+      ctx.fillStyle = "#fff8d0"; ctx.beginPath(); ctx.arc(-2, -2, 4.2, 0, 6.284); ctx.fill();
+    }
+  }
   _vineWall(ctx, s, isVine) { // organic hedge barrier with thorns
     ctx.fillStyle = isVine ? "#1e6b3c" : "#4a154b"; ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.roundRect(s.x - 24, s.y - 18, 48, 38, 17); ctx.fill(); ctx.stroke();
@@ -1045,10 +1063,22 @@ export class Renderer {
     for (const e of state.entities) if (e.id !== self.id && (e.kind === "Tree" || e.kind === "OvergrowthPatch" || String(e.kind).includes("Lumberjack"))) { const d = Math.hypot(e.x - self.x, e.y - self.y); if (d < bestD) { best = e; bestD = d; } }
     if (!best) return; const s = this.worldToScreen(best.x, best.y, shake);
     ctx.save(); ctx.setLineDash([8, 6]); ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(255,215,0,0.55)"; ctx.beginPath(); ctx.arc(s.x, s.y, 28, 0, 6.284); ctx.stroke(); ctx.restore(); }
-  _hpBar(ctx, s, frac, shield) {
-    const w = 44, h = 5, x = s.x - w / 2, y = s.y + 28;
-    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = `hsl(${Math.max(0, Math.min(120, Math.round(frac * 120)))},80%,45%)`; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h); // dynamic hsl
+  /** HP bar. `siege` (damaged BLOCKING_KINDS structure) draws a wider, taller
+   *  bar with a hard dark backing and an amber→red fill so turret-vs-building
+   *  sieges read clearly; everything else keeps the legacy green dynamic-hsl bar. */
+  _hpBar(ctx, s, frac, shield, siege = false) {
+    const w = siege ? 54 : 44, h = siege ? 7 : 5, x = s.x - w / 2, y = s.y + 28;
+    if (siege) { // dark armored backing + crisp border
+      ctx.fillStyle = "rgba(0,0,0,0.75)"; ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+      ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1;
+      ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+      ctx.fillStyle = "rgba(30,20,10,0.9)"; ctx.fillRect(x, y, w, h); // empty track
+      ctx.fillStyle = `hsl(${Math.round(Math.max(0, Math.min(1, frac)) * 45)},100%,50%)`; // amber (full) → red (low)
+      ctx.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
+    } else {
+      ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+      ctx.fillStyle = `hsl(${Math.max(0, Math.min(120, Math.round(frac * 120)))},80%,45%)`; ctx.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h); // dynamic hsl
+    }
     if (shield != null && shield > 0) { ctx.fillStyle = "#40E0D0"; ctx.fillRect(x, y - 4, w, 2); } }
   _dot(ctx, s, color, dx) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(s.x + dx, s.y + 34, 3, 0, 6.284); ctx.fill(); }
   _aura(ctx, x, y, r, rgba) { ctx.save(); ctx.fillStyle = rgba; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.284); ctx.fill(); ctx.restore(); }

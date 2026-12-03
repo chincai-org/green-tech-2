@@ -1567,6 +1567,37 @@ impl World {
         self.metrics.projectiles_fired += 1;
     }
 
+    /// Removes a structure killed by a projectile (Seed Mortar siege):
+    /// world removal + wood-chip burst, and `+10` Wood salvage for the
+    /// attacker when the shot was not Lumberjack-faction (siege reward).
+    fn on_structure_destroyed_by_projectile(
+        &mut self,
+        sid: EntityId,
+        attacker: PlayerId,
+        hostile: bool,
+    ) {
+        let (x, y) = self.entity(sid).map(|e| (e.x, e.y)).unwrap_or((0.0, 0.0));
+        self.remove_entity(sid);
+        self.pending_events.push(GameEventDto::ParticleBurst {
+            x,
+            y,
+            particle: "wood_chip".into(),
+            count: 10,
+            color: "#fbbf24".into(),
+        });
+        if !hostile {
+            if let Some(pl) = self.players.get_mut(&attacker) {
+                pl.wood = pl.wood.saturating_add(10);
+            }
+            self.pending_events.push(GameEventDto::FloatingText {
+                x,
+                y: y - 16.0,
+                text: "+10\u{1fab5} SIEGE!".into(),
+                color: "#fbbf24".into(),
+            });
+        }
+    }
+
     /// Steps all projectiles one `DT` and resolves impacts.
     fn step_projectiles(&mut self) {
         let mut dead: Vec<usize> = Vec::new();
@@ -1656,6 +1687,8 @@ impl World {
                             self.kill_sprout(tid, Some(p.owner), "projectile");
                         } else if killed && kind == EntityKind::PoliceOfficer {
                             self.remove_police_officer(tid);
+                        } else if killed && kind.is_structure() {
+                            self.on_structure_destroyed_by_projectile(tid, p.owner, p.hostile);
                         }
                     }
                 }
@@ -1700,6 +1733,12 @@ impl World {
                     .unwrap_or(false)
                 {
                     self.remove_police_officer(id);
+                } else if self
+                    .entity(id)
+                    .map(|e| e.kind.is_structure())
+                    .unwrap_or(false)
+                {
+                    self.on_structure_destroyed_by_projectile(id, p.owner, p.hostile);
                 } else {
                     self.remove_entity(id);
                 }

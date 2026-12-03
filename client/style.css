@@ -53,6 +53,8 @@ img { display: block; max-width: 100%; }
 .cost-tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); background: rgba(6, 14, 10, 0.88); color: #ffe9b8; font-size: 0.65rem; padding: 1px 7px; border-radius: 5px; border: 1px solid rgba(255, 215, 0, 0.28); white-space: nowrap; text-shadow: 0 1px 2px #000; }
 .slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.03em; color: #d9fbe9; text-shadow: 0 1px 2px #000, 0 0 6px rgba(110, 231, 183, 0.5); pointer-events: none; white-space: nowrap; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
+.inventory-box.unaffordable { opacity: 0.58; filter: saturate(0.75); }
+.inventory-box.unaffordable .slot-cost, .inventory-box.unaffordable .cost-tag { color: #fca5a5; }
 
 /* -- Zero-tutorial intro card: shown once per browser (gt2_intro_seen) -- */
 #intro-card { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(410px, 90vw); background: var(--gt-glass); border: 1px solid rgba(110, 231, 183, 0.4); border-radius: 16px; padding: 18px 22px; color: var(--gt-text); z-index: 25; box-shadow: 0 0 28px rgba(110, 231, 183, 0.14), 0 14px 44px rgba(0, 0, 0, 0.8); transition: opacity 0.45s ease; }

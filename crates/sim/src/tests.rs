@@ -1945,6 +1945,135 @@ fn test_turret_destroys_enemy_building() {
     );
 }
 
+/// A Seed Mortar's AoE blast must destroy an enemy SolarPanel AND remove
+/// it from the world (`world.entity(id)` becomes `None`), awarding the
+/// attacker siege juice (+10 Wood salvage + wood_chip burst).
+#[test]
+fn test_seed_mortar_aoe_destroys_enemy_building() {
+    use crate::config::{DT, SEED_MORTAR_RANGE_TILES, SOLAR_PANEL_HP};
+    use green_tech_protocol::{EntityKind, ProjectileKind, TILE_SIZE};
+
+    // Mortar chassis = Slot5Turret with TECH pip 3.
+    let mut w = World::new(0x5EED);
+    let (pid1, eid1) = w.add_human_player(
+        "MortarSieger".into(),
+        0,
+        UnlockedPipsDto { grove: 0, law: 0, tech: 3 },
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid1).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let (p1x, p1y) = w.entity(eid1).map(|e| (e.x, e.y)).unwrap();
+    let (t1x, t1y) = crate::grid::tile_of(p1x, p1y);
+
+    // Player 1's Seed Mortar on a free tile near their sprout.
+    let (mx, my) = w.find_free_tile_near(t1x, t1y, 4).expect("mortar tile");
+    let mortar_id = w
+        .spawn_structure(pid1, HotbarSlot::Slot5Turret, mx, my)
+        .expect("seed mortar placed");
+    assert_eq!(w.entity(mortar_id).unwrap().kind, EntityKind::SeedMortar);
+    let (msx, msy) = w.entity(mortar_id).map(|e| (e.x, e.y)).unwrap();
+
+    // Player 2 joins and builds a SolarPanel (220 HP) within the mortar's
+    // 16-tile range; SEED_MORTAR_DAMAGE = 45 needs ceil(220/45) = 5 hits.
+    let (pid2, _eid2) = w.add_human_player(
+        "PanelOwner".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid2).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let eid2 = w.player(pid2).unwrap().entity_id.expect("player 2 sprout");
+    let panel_tx = mx + 4;
+    let panel_ty = my;
+    let (wx, wy) = crate::grid::tile_center(panel_tx, panel_ty);
+    if let Some(e) = w.entity_mut(eid2) {
+        e.x = wx;
+        e.y = wy;
+    }
+    let panel_tile = w
+        .find_buildable_tile_near(panel_tx, panel_ty, 2)
+        .or_else(|| w.find_free_tile_near(panel_tx, panel_ty, 2))
+        .expect("panel tile");
+    let panel_id = w
+        .spawn_structure(pid2, HotbarSlot::Slot3SolarPanel, panel_tile.0, panel_tile.1)
+        .expect("enemy solar panel placed");
+    assert_eq!(w.entity(panel_id).unwrap().kind, EntityKind::SolarPanel);
+    assert_eq!(w.entity(panel_id).unwrap().max_hp, SOLAR_PANEL_HP);
+    let (psx, psy) = w.entity(panel_id).map(|e| (e.x, e.y)).unwrap();
+    assert!(
+        dist_f32(msx, msy, psx, psy) <= TILE_SIZE * SEED_MORTAR_RANGE_TILES,
+        "panel must be inside mortar range ({} > {})",
+        dist_f32(msx, msy, psx, psy),
+        TILE_SIZE * SEED_MORTAR_RANGE_TILES
+    );
+    // The panel is 4 tiles from the mortar so the AoE splash (2-tile
+    // radius from the impact point) also lands on it once shells start
+    // connecting, not just the direct-hit branch.
+
+    let wood_before = w.player(pid1).unwrap().wood;
+    let mut saw_mortar_shell = false;
+    let mut saw_siege_salvage = false;
+    // ~25 seconds at 30 TPS: mortar fires every 1.2s for 45 damage;
+    // 5 kills needs ~6 shells ≈ 7.2s, so 25s is a wide margin.
+    let ticks = (25.0 / DT) as usize;
+    for _ in 0..ticks {
+        let events = w.step(&[]);
+        if w
+            .projectiles
+            .iter()
+            .any(|p| p.kind == ProjectileKind::MortarShell)
+        {
+            saw_mortar_shell = true;
+        }
+        for ev in &events.events {
+            if let green_tech_protocol::GameEventDto::FloatingText { text, .. } = ev {
+                if text.contains("SIEGE") {
+                    saw_siege_salvage = true;
+                }
+            }
+        }
+        // Keep both sprouts far away: the mortar must keep prefering the
+        // enemy building (no closer enemy sprout/lumberjack).
+        if let Some(e) = w.entity_mut(eid2) {
+            e.x = (psx + TILE_SIZE * 20.0).min(crate::config::WORLD_SIZE - 10.0);
+            e.y = psy;
+        }
+        if let Some(e) = w.entity_mut(eid1) {
+            e.x = (msx - TILE_SIZE * 20.0).max(10.0);
+            e.y = msy;
+        }
+        if w.entity(panel_id).is_none() {
+            break;
+        }
+    }
+
+    assert!(saw_mortar_shell, "Seed Mortar should fire MortarShell projectiles");
+    assert!(
+        w.entity(panel_id).is_none(),
+        "enemy SolarPanel must be REMOVED from the world by the mortar AoE (SeedMortar AoE structure-destruction bug), hp left = {}",
+        w.entity(panel_id).map(|e| e.hp).unwrap_or(0)
+    );
+    assert!(
+        saw_siege_salvage,
+        "siege salvage floating text (+10 SIEGE!) should be emitted for the attacker"
+    );
+    let wood_after = w.player(pid1).unwrap().wood;
+    assert!(
+        wood_after >= wood_before.saturating_add(10) || wood_after == crate::config::WOOD_CAP,
+        "attacker should gain +10 Wood siege salvage per destroyed building (before={wood_before}, after={wood_after})"
+    );
+}
+
 /// Squared-safe euclidean distance helper for tests.
 fn dist_f32(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
