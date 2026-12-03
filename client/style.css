@@ -149,14 +149,15 @@ img { display: block; max-width: 100%; }
 /* Evolution celebration line: subtle emerald/gold glow. */
 .kill-feed .feed-line.kf-evo { color: #7dffa8; border-color: rgba(255, 215, 0, 0.45); background: rgba(27, 94, 59, 0.72); text-shadow: 0 1px 2px #000; }
 .kill-feed .feed-line.kf-evo b { color: #ffd700; }
-.boss-hp-banner { position: absolute; top: 6.5vh; left: 50%; transform: translateX(-50%); width: min(40rem, 70vw); z-index: 7; text-align: center; pointer-events: none; }
+.boss-hp-banner { position: absolute; top: 6.5vh; left: 50%; transform: translateX(-50%); width: min(40rem, 70vw); z-index: 7; text-align: center; pointer-events: none !important; }
 .boss-hp-name { color: #ff4757; font-weight: bold; text-shadow: 0 0 6px #000; margin-bottom: 4px; }
 .boss-hp-track { height: 14px; background: hsla(0, 0%, 0%, 0.7); border: 1px solid #ff4757; border-radius: 100vh; overflow: hidden; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7); }
 .boss-hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff4757, #ffa502); transition: width 0.2s linear; }
 .climate-banner { position: absolute; top: 12.5vh; left: 50%; transform: translateX(-50%); background: rgba(11, 28, 19, 0.85); border: 1px solid rgba(255, 215, 0, 0.7); border-radius: 100vh; color: #ffd700; font-weight: bold; padding: 8px 18px; text-align: center; z-index: 7; animation: climate-pop 0.5s ease; max-width: 80vw; pointer-events: none; backdrop-filter: blur(6px); box-shadow: 0 0 18px rgba(255, 215, 0, 0.2), 0 6px 18px rgba(0, 0, 0, 0.5); }
 
-/* Death overlay: centered while the server respawns the local Sprout. */
-#death-banner { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: linear-gradient(165deg, rgba(26, 10, 12, 0.92), rgba(15, 7, 9, 0.95)); border: 1px solid rgba(255, 71, 87, 0.6); border-radius: 14px; padding: 18px 32px; color: #fff; text-align: center; pointer-events: none; z-index: 15; box-shadow: 0 0 30px rgba(255, 71, 87, 0.22), 0 14px 44px rgba(0, 0, 0, 0.75); }
+/* Death overlay: centered while the server respawns the local Sprout.
+   pointer-events: none — overlays must never swallow canvas clicks. */
+#death-banner { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: linear-gradient(165deg, rgba(26, 10, 12, 0.92), rgba(15, 7, 9, 0.95)); border: 1px solid rgba(255, 71, 87, 0.6); border-radius: 14px; padding: 18px 32px; color: #fff; text-align: center; pointer-events: none !important; z-index: 15; box-shadow: 0 0 30px rgba(255, 71, 87, 0.22), 0 14px 44px rgba(0, 0, 0, 0.75); }
 #death-banner .death-title { font-size: 1.6rem; font-weight: bold; color: #ff6b81; text-shadow: 0 0 8px rgba(255, 71, 87, 0.6); letter-spacing: 0.04em; }
 #death-banner .death-sub { font-size: 0.85rem; color: #dcdde1; margin-top: 6px; text-shadow: 0 1px 2px #000; }
 @keyframes climate-pop { from { opacity: 0; transform: translate(-50%, -1rem) scale(0.9); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
@@ -202,17 +203,36 @@ img { display: block; max-width: 100%; }
 .evo-card .evo-hint { color: #ffd700; font-style: italic; }
 .evo-card .evo-key { color: #8fd4b0; font-weight: bold; }
 .store-content { width: min(52rem, 92vw); }
-.modal-header { display: flex; align-items: center; justify-content: space-between; }
-.store-close { background: rgba(255, 255, 255, 0.06); color: #d9fbe9; border: 1px solid rgba(110, 231, 183, 0.28); border-radius: 8px; width: 2rem; height: 2rem; cursor: pointer; font-size: 1rem; transition: background 0.15s, border-color 0.15s; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid rgba(110, 231, 183, 0.2); }
+.modal-title { display: flex; flex-direction: column; gap: 2px; }
+.modal-title h2 { margin: 0; font-size: 1.15rem; }
+.hub-subtitle { color: var(--gt-text-dim); font-size: 0.68rem; letter-spacing: 0.05em; }
+.modal-header-right { display: flex; align-items: center; gap: 10px; }
+/* Live wallet credits pill: balance always visible while browsing Store/Locker. */
+.wallet-pill { color: #ffd700; font-weight: bold; font-size: 0.78rem; background: hsla(0, 0%, 0%, 0.5); border: 1px solid rgba(255, 215, 0, 0.45); border-radius: 100vh; padding: 4px 14px; white-space: nowrap; text-shadow: 0 1px 2px #000; }
+.store-close { background: rgba(255, 255, 255, 0.06); color: #d9fbe9; border: 1px solid rgba(110, 231, 183, 0.28); border-radius: 8px; width: 2rem; height: 2rem; cursor: pointer; font-size: 1rem; transition: background 0.15s, border-color 0.15s; flex: 0 0 auto; }
 .store-close:hover { background: rgba(255, 71, 87, 0.25); border-color: rgba(255, 71, 87, 0.6); color: #ffb3ba; }
-.tab-bar { display: flex; gap: 6px; margin-block: 1rem; flex-wrap: wrap; }
+.tab-bar { display: flex; gap: 6px; margin-block: 0.9rem; flex-wrap: wrap; }
 .tab-btn { border: 1px solid rgba(110, 231, 183, 0.22); border-radius: 100vh; padding: 6px 14px; background: rgba(255, 255, 255, 0.05); color: #b8d6c8; cursor: pointer; font-size: 0.78rem; transition: background 0.15s, border-color 0.15s, color 0.15s; }
 .tab-btn:hover { border-color: rgba(110, 231, 183, 0.5); color: #d9fbe9; }
 .tab-btn.active { background: linear-gradient(135deg, rgba(46, 204, 113, 0.92), rgba(27, 94, 59, 0.92)); border-color: #7dffa8; color: #fff; font-weight: bold; box-shadow: 0 0 14px rgba(46, 204, 113, 0.35); }
 .tab-page { display: none; background: rgba(4, 12, 8, 0.55); border: 1px solid rgba(110, 231, 183, 0.16); border-radius: 10px; padding: 1rem; min-height: 14rem; }
 .tab-page.active { display: block; }
-.account-info { font-size: 0.85rem; margin-bottom: 1rem; line-height: 1.7; color: var(--gt-text-dim); }
+
+/* -- Account tab: identity row + 4-stat summary grid -- */
+.account-info { font-size: 0.85rem; margin-bottom: 1rem; color: var(--gt-text-dim); }
 .account-info strong { color: #fff; }
+.account-identity { display: flex; align-items: center; gap: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(110, 231, 183, 0.2); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+.account-avatar { font-size: 1.8rem; line-height: 1; }
+.account-name { color: #fff; font-size: 1rem; }
+.account-name strong { text-shadow: 0 1px 2px #000; }
+.account-type { color: var(--gt-text-dim); font-size: 0.74rem; margin-top: 2px; }
+.account-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.stat-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; background: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.2); border-radius: 10px; padding: 10px 6px; }
+.stat-cell .stat-value { color: #ffd700; font-weight: bold; font-size: 1rem; text-shadow: 0 1px 2px #000; }
+.stat-cell .stat-label { color: var(--gt-text-dim); font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.account-pass { margin-top: 8px; color: var(--gt-emerald-soft); font-size: 0.72rem; }
+@media (max-width: 640px) { .account-stats { grid-template-columns: repeat(2, 1fr); } }
 .auth-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn { border: 1px solid transparent; border-radius: 8px; color: #fff; padding: 8px 14px; cursor: pointer; font-size: 0.8rem; font-weight: bold; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
 .btn-google { background: #4285f4; }
@@ -225,10 +245,11 @@ img { display: block; max-width: 100%; }
 .mock-login-fields input::placeholder { color: #6b8a79; }
 .card-select { margin-bottom: 1rem; font-size: 0.8rem; color: var(--gt-text-dim); }
 .card-select select { padding: 5px 10px; border-radius: 8px; margin-left: 6px; border: 1px solid rgba(110, 231, 183, 0.28); background: rgba(0, 0, 0, 0.45); color: var(--gt-text); }
-.sku-grid, .locker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 10px; }
-.sku-card, .locker-card { background: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.2); border-radius: 10px; padding: 10px; font-size: 0.75rem; color: var(--gt-text-dim); transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s; }
+.sku-grid, .locker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 12px; }
+.sku-card, .locker-card { background: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.2); border-radius: 10px; padding: 12px; font-size: 0.75rem; color: var(--gt-text-dim); display: flex; flex-direction: column; transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s; }
 .sku-card:hover, .locker-card:hover { border-color: rgba(110, 231, 183, 0.5); box-shadow: 0 0 16px rgba(110, 231, 183, 0.12); transform: translateY(-2px); }
 .sku-card h4, .locker-card h4 { color: var(--gt-emerald-soft); margin-bottom: 4px; font-size: 0.85rem; text-shadow: 0 1px 2px #000; }
+.sku-card .btn-buy, .locker-card .btn-equip { margin-top: auto; }
 .sku-cat { display: inline-block; vertical-align: middle; margin-left: 6px; font-size: 0.58rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #7dd3a8; background: rgba(46, 204, 113, 0.16); border: 1px solid rgba(110, 231, 183, 0.32); border-radius: 100vh; padding: 1px 8px; white-space: nowrap; }
 .sku-card .sku-desc, .locker-card .sku-desc { color: #a9c4b6; min-height: 2.6em; }
 .sku-card .sku-price { margin-block: 6px; font-weight: bold; color: #ffd700; text-shadow: 0 1px 2px #000; }
@@ -238,13 +259,25 @@ img { display: block; max-width: 100%; }
 .btn-equip.equipped { border-color: #ffd700; color: #ffd700; }
 .btn-equip:disabled { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.15); color: #8aa596; cursor: default; opacity: 0.7; }
 .battlepass-header { font-weight: bold; color: var(--gt-emerald-soft); margin-bottom: 0.8rem; text-shadow: 0 1px 2px #000; }
-.battlepass-tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; }
-.bp-tier { background: linear-gradient(165deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 10px; padding: 8px; font-size: 0.72rem; color: var(--gt-text-dim); }
-.bp-tier .tier-no { color: #ffd700; font-weight: bold; background: rgba(27, 58, 38, 0.9); border: 1px solid rgba(255, 215, 0, 0.35); border-radius: 5px; padding: 1px 7px; display: inline-block; margin-bottom: 4px; }
+.battlepass-tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 10px; }
+.bp-tier { background: linear-gradient(165deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 10px; padding: 10px; font-size: 0.72rem; color: var(--gt-text-dim); display: flex; flex-direction: column; }
+.bp-tier .tier-no { color: #ffd700; font-weight: bold; background: rgba(27, 58, 38, 0.9); border: 1px solid rgba(255, 215, 0, 0.35); border-radius: 5px; padding: 1px 7px; display: inline-block; margin-bottom: 4px; width: max-content; }
 .btn-claim { margin-top: 6px; background: linear-gradient(180deg, #2e8b57, #1b5e3b); color: #fff; border: 1px solid rgba(110, 231, 183, 0.45); border-radius: 8px; padding: 4px 8px; cursor: pointer; font-size: 0.7rem; width: 100%; }
 .btn-claim:hover { filter: brightness(1.25); }
 .btn-claim:disabled { opacity: 0.4; cursor: default; }
 .store-toast { position: fixed; bottom: 10rem; left: 50%; transform: translateX(-50%); background: rgba(11, 28, 19, 0.94); color: #ffd700; border: 1px solid rgba(255, 215, 0, 0.55); border-radius: 100vh; padding: 8px 18px; z-index: 30; font-size: 0.8rem; box-shadow: 0 0 20px rgba(255, 215, 0, 0.2), 0 8px 24px rgba(0, 0, 0, 0.6); text-shadow: 0 1px 2px #000; }
+
+/* -- 📖 How to Play guide tab: 5 crisp visual cards -- */
+.guide-intro { color: var(--gt-text-dim); font-size: 0.8rem; margin-bottom: 0.8rem; }
+.guide-intro kbd { display: inline-block; background: rgba(110, 231, 183, 0.1); border: 1px solid rgba(110, 231, 183, 0.32); border-bottom: 2px solid rgba(110, 231, 183, 0.4); border-radius: 4px; padding: 0 4px; font: 700 0.7rem/1.4 ui-monospace, 'Cascadia Mono', monospace; color: #d9fbe9; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 12px; }
+.guide-card { background: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.22); border-radius: 12px; padding: 14px; transition: border-color 0.15s, box-shadow 0.15s; }
+.guide-card:hover { border-color: rgba(110, 231, 183, 0.5); box-shadow: 0 0 16px rgba(110, 231, 183, 0.12); }
+.guide-card .guide-glyph { font-size: 1.7rem; line-height: 1.1; margin-bottom: 6px; filter: drop-shadow(0 0 8px rgba(110, 231, 183, 0.35)); }
+.guide-card h3 { color: var(--gt-emerald-soft); font-size: 0.9rem; margin-bottom: 5px; text-shadow: 0 1px 2px #000; }
+.guide-card p { color: var(--gt-text-dim); font-size: 0.74rem; line-height: 1.5; }
+.guide-card p b { color: #ffe9b8; }
+.guide-card p kbd { display: inline-block; background: rgba(110, 231, 183, 0.1); border: 1px solid rgba(110, 231, 183, 0.32); border-bottom: 2px solid rgba(110, 231, 183, 0.4); border-radius: 4px; padding: 0 4px; font: 700 0.68rem/1.4 ui-monospace, 'Cascadia Mono', monospace; color: #d9fbe9; }
 
 /* =================================================================
    Living-world HUD (04 §4.1–§4.3) — #combo-badge / #relic-slot /

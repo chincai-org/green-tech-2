@@ -13,6 +13,7 @@ use green_tech_protocol::PlayerId;
 use green_tech_protocol::ServerMsg;
 use green_tech_protocol::SproutClass;
 use green_tech_protocol::UnlockedPipsDto;
+use green_tech_protocol::ProfileDto;
 use green_tech_protocol::GRID_HEIGHT;
 use green_tech_protocol::GRID_WIDTH;
 use green_tech_protocol::TICK_RATE;
@@ -349,7 +350,10 @@ fn world_player_summary(state: &AppState, player_id: PlayerId) -> (u32, Unlocked
 }
 
 /// Persists updated `credits` / `unlocked_pips` for a linked account when a
-/// wallet mutation actually changed them.
+/// wallet mutation actually changed them. Pips are merged per-branch with
+/// the account's stored value (max of both) so the in-match death reset
+/// (`kill_sprout` clears `unlocked_pips`) can never wipe already-persisted
+/// account pips back to default.
 fn persist_if_changed(state: &AppState, player_id: PlayerId, before: (u32, UnlockedPipsDto)) {
     let uid = state
         .player_to_user
@@ -359,20 +363,41 @@ fn persist_if_changed(state: &AppState, player_id: PlayerId, before: (u32, Unloc
     let Some(uid) = uid else { return };
     let after = world_player_summary(state, player_id);
     if after.0 != before.0 || after.1 != before.1 {
-        let _ = state.db.set_user_credits_and_pips(uid, after.0, &after.1);
+        let stored = state.db.get_profile(uid).ok();
+        let pips = merge_pips(stored.as_ref(), &after.1);
+        let _ = state.db.set_user_credits_and_pips(uid, after.0, &pips);
     }
 }
 
-/// Saves the player's latest credits, pips, and xp on disconnect.
+/// Per-branch max of the account's stored pips and the live in-match pips.
+fn merge_pips(stored: Option<&ProfileDto>, live: &UnlockedPipsDto) -> UnlockedPipsDto {
+    match stored {
+        Some(profile) => UnlockedPipsDto {
+            grove: profile.unlocked_pips.grove.max(live.grove),
+            law: profile.unlocked_pips.law.max(live.law),
+            tech: profile.unlocked_pips.tech.max(live.tech),
+        },
+        None => live.clone(),
+    }
+}
+
+/// Saves the player's latest credits, pips, and xp on disconnect. Lifetime
+/// XP / eco-score use the run's peak (`xp.max(peak_xp)`): death resets
+/// in-match `xp`/`eco_score`, so the peaks keep the run's best values, and
+/// pips are merged per-branch with the stored account value (see
+/// [`merge_pips`]) so a death before disconnect never wipes account assets.
 fn persist_player_progress(state: &AppState, user_id: i64, player_id: PlayerId) {
     if let Ok(world) = state.world.lock() {
         if let Some(p) = world.player(player_id) {
             let credits = p.credits.max(0.0) as u32;
-            let eco = p.eco_score;
-            let pips = p.unlocked_pips.clone();
+            let xp = p.xp.max(p.peak_xp);
+            let eco = p.eco_score.max(p.peak_eco_score);
+            let live_pips = p.unlocked_pips.clone();
+            let stored = state.db.get_profile(user_id).ok();
+            let pips = merge_pips(stored.as_ref(), &live_pips);
             let _ = state
                 .db
-                .set_user_credits_pips_and_xp(user_id, credits, &pips, p.xp, eco);
+                .set_user_credits_pips_and_xp(user_id, credits, &pips, xp, eco);
         }
     }
 }

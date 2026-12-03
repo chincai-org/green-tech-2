@@ -194,8 +194,9 @@ mod tests {
         c.tree_died();
         c.tree_died();
         c.integrate_second();
-        // 0.5 + 1.5 + 4.0 = 6.0 (tree deaths ADD carbon: dead trees rot).
-        assert!((c.carbon - 6.0).abs() < 1e-4);
+        // 0.5 + 10.0 + 4.0 = 14.5 (tree deaths ADD carbon: dead trees rot;
+        // base emission is 10.0/s per the balance fix).
+        assert!((c.carbon - 14.5).abs() < 1e-4);
     }
 
     #[test]

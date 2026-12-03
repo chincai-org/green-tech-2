@@ -47,6 +47,7 @@ export class ModalController {
   renderAll() {
     this.renderAccountBadge();
     this.renderAccountTab();
+    this.renderWalletPill();
     this.renderStore();
     this.renderLocker();
     this.renderBattlePass();
@@ -68,6 +69,14 @@ export class ModalController {
     badge.textContent = `${tag} ${user.display_name} · ${profile?.carbon_credits ?? 0} ⚗`;
   }
 
+  /** Live wallet pill in the modal header: balance always visible in Store/Locker. */
+  renderWalletPill() {
+    const pill = el("hub-wallet-pill");
+    if (!pill) return;
+    const credits = this.net.profile?.carbon_credits ?? 0;
+    pill.textContent = `⚗ ${credits} Credits`;
+  }
+
   renderAccountTab() {
     const info = el("account-info");
     if (!info) return;
@@ -76,18 +85,26 @@ export class ModalController {
       info.innerHTML = "<em>Not signed in. Play as Guest to start instantly.</em>";
       return;
     }
-    const esc = (s) => String(s ?? "")
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const type = user.is_guest ? "🌱 Guest session" : "🔵 Google account";
+    const statusLine = [
+      profile.supporter_pass ? "👑 Supporter Pass active" : "",
+      profile.battle_pass_premium ? "🎖 Battle Pass premium" : "",
+    ].filter(Boolean).join(" · ");
     info.innerHTML = `
-      <div><strong>${esc(user.display_name)}</strong> — ${type}</div>
-      <div>${user.email ? `📧 ${esc(user.email)}` : ""}</div>
-      <div>⚗ Carbon Credits: <strong>${profile.carbon_credits}</strong>
-        · XP (lifetime): ${profile.lifetime_xp}</div>
-      <div>Matches: ${profile.matches_played} · Best Eco Score: ${profile.high_eco_score}</div>
-      <div>${profile.supporter_pass ? "👑 Supporter Pass active" : ""}
-        ${profile.battle_pass_premium ? "· 🎖 Battle Pass premium" : ""}</div>`;
+      <div class="account-identity">
+        <div class="account-avatar">${user.is_guest ? "🌱" : "🔵"}</div>
+        <div>
+          <div class="account-name"><strong>${esc(user.display_name)}</strong></div>
+          <div class="account-type">${type}${user.email ? ` · 📧 ${esc(user.email)}` : ""}</div>
+        </div>
+      </div>
+      <div class="account-stats">
+        <div class="stat-cell"><span class="stat-value">⚗ ${profile.carbon_credits}</span><span class="stat-label">Carbon Credits</span></div>
+        <div class="stat-cell"><span class="stat-value">${profile.lifetime_xp}</span><span class="stat-label">Lifetime XP</span></div>
+        <div class="stat-cell"><span class="stat-value">${profile.matches_played}</span><span class="stat-label">Matches</span></div>
+        <div class="stat-cell"><span class="stat-value">${profile.high_eco_score}</span><span class="stat-label">Best Eco Score</span></div>
+      </div>
+      ${statusLine ? `<div class="account-pass">${esc(statusLine)}</div>` : ""}`;
     if (el("btn-guest-login")) {
       el("btn-guest-login").style.display = user.is_guest ? "none" : "inline-block";
     }
@@ -188,14 +205,26 @@ export class ModalController {
 
   _wireTabs() {
     for (const btn of document.querySelectorAll(".tab-btn")) {
-      btn.addEventListener("click", () => {
-        for (const b of document.querySelectorAll(".tab-btn")) b.classList.toggle("active", b === btn);
-        for (const p of document.querySelectorAll(".tab-page")) {
-          p.classList.toggle("active", p.dataset.tab === btn.dataset.tab);
-        }
-        if (btn.dataset.tab === "almanac") this.almanac?.render?.().catch(() => {}); // live refetch on tab open
-      });
+      btn.addEventListener("click", () => this._activateTab(btn.dataset.tab));
     }
+  }
+
+  /** Activate a tab page by data-tab name (tab clicks and openTab share it). */
+  _activateTab(name) {
+    for (const b of document.querySelectorAll(".tab-btn")) {
+      b.classList.toggle("active", b.dataset.tab === name);
+    }
+    for (const p of document.querySelectorAll(".tab-page")) {
+      p.classList.toggle("active", p.dataset.tab === name);
+    }
+    if (name === "almanac") this.almanac?.render?.().catch(() => {}); // live refetch on tab open
+  }
+
+  /** Open the Hub Menu directly on a given tab (e.g. "guide" from the H hotkey). */
+  openTab(name) {
+    this.renderAll();
+    this._activateTab(name);
+    this.modal?.classList.remove("hidden");
   }
 
   _wireActions() {

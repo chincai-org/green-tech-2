@@ -7,6 +7,7 @@ use green_tech_protocol::{
     ClientMsg, HotbarSlot, SproutClass, TechBranch, TreeStage, UnlockedPipsDto,
 };
 
+use crate::config::{HUMAN_START_BIOMASS, HUMAN_START_WOOD};
 use crate::World;
 
 // ---------------------------------------------------------------------------
@@ -150,6 +151,7 @@ fn test_bot_arena_3000_ticks_balance() {
 
 #[test]
 fn test_tree_lifecycle_and_climate_events() {
+    use crate::config::BASE_CARBON_EMISSION_PER_SEC;
     let mut w = World::new(777);
     // A human player with GROVE pips for the full stage ladder.
     let (pid, eid) = w.add_human_player(
@@ -231,14 +233,16 @@ fn test_tree_lifecycle_and_climate_events() {
         "young tree should mature"
     );
 
-    // The Mature tree sequesters carbon (negative rate contribution).
+    // Wild trees no longer sequester at full rate (balance fix): the
+    // mechanism-level regression assertion lives in
+    // `test_wild_tree_sequestration_does_not_crash_carbon` below. Here the
+    // player's owned Mature tree (offset -1.2/s) pulls against the ~10/s
+    // base rate, so the meter stays in a gentle band over 2 s.
     let carbon_before = w.climate.carbon;
     for _ in 0..60 {
         w.step(&[]);
     }
-    // With 240+ wild trees sequestering, carbon falls versus a no-tree
-    // world; assert the meter moved and stays bounded.
-    assert!(w.climate.carbon <= carbon_before + 2.0 + 1.0);
+    assert!(w.climate.carbon <= carbon_before + 2.0 * BASE_CARBON_EMISSION_PER_SEC + 5.0);
 
     // Upgrade the Mature tree into a Golden Eco-Shrine via Slot 1
     // (owner has GROVE pip 3; requires 120 wood + 60 biomass per DESIGN.md §3.1).
@@ -298,6 +302,41 @@ fn test_tree_lifecycle_and_climate_events() {
     let expected = 14.0 + 16.0 * (c.carbon / 1000.0);
     assert!((c.temp_target() - expected).abs() < 1e-4);
     assert!(c.temperature >= 14.0 && c.temperature <= 30.0);
+}
+
+/// Wild (unowned) trees must not crash global carbon: pre-fix, 750 wild
+/// trees sequestered ~600 carbon/s vs ~5/s of sources and pinned the meter
+/// at 0 in under a second, freezing the climate event ladder. Post-fix,
+/// only owned trees sequester fully; wild trees contribute a negligible
+/// natural equilibrium rate while the raised 10/s base emission plus the
+/// starting Lumberjacks gently raise the meter.
+#[test]
+fn test_wild_tree_sequestration_does_not_crash_carbon() {
+    use crate::config::{BASE_CARBON_EMISSION_PER_SEC, INITIAL_WILD_TREE_COUNT};
+    let mut w = World::new(0xBEEF);
+    let wild_trees = w
+        .entities_iter()
+        .filter(|e| e.kind == green_tech_protocol::EntityKind::Tree)
+        .filter(|e| matches!(&e.body, crate::EntityBody::Tree { owner: None, .. }))
+        .count();
+    assert!(
+        wild_trees >= INITIAL_WILD_TREE_COUNT as usize / 2,
+        "expected a dense initial wild forest, found {wild_trees}"
+    );
+    // 1.5 seconds: enough for the pre-fix ~600/s sequestration to hit 0
+    // from 500, but the bots have not planted meaningful owned trees yet.
+    let carbon_at_start = w.climate.carbon;
+    for _ in 0..45 {
+        w.step(&[]);
+    }
+    assert!(
+        w.climate.carbon > carbon_at_start,
+        "carbon must rise with the {} base emission while wild trees stay
+         near equilibrium; was {carbon_at_start}, now {}",
+        BASE_CARBON_EMISSION_PER_SEC,
+        w.climate.carbon
+    );
+    assert!(w.climate.net_rate > 0.0, "net rate must stay positive pre-planting");
 }
 
 // ---------------------------------------------------------------------------
@@ -476,7 +515,11 @@ fn test_human_death_and_respawn_lifecycle() {
     let (pid, eid) = w.add_human_player(
         "Mortal".into(),
         150,
-        UnlockedPipsDto::default(),
+        UnlockedPipsDto {
+            grove: 2,
+            law: 1,
+            tech: 0,
+        },
         green_tech_protocol::EquippedCosmeticsDto::default(),
         false,
     );
@@ -485,9 +528,66 @@ fn test_human_death_and_respawn_lifecycle() {
         (e.x, e.y)
     };
 
+    // Give the player mid-match progression + assets: XP/level, an evolved
+    // class, tech pips, credits, cosmetics, kills, and high eco score.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = 1_200;
+        p.level = 6;
+        p.sprout_class = SproutClass::GroveWarden;
+        p.credits = 420.0;
+        p.kills = 7;
+        p.eco_score = 900;
+        p.wood = 500;
+        p.biomass = 300;
+        p.cosmetics = green_tech_protocol::EquippedCosmeticsDto {
+            skin: "verdant".into(),
+            ..Default::default()
+        };
+    }
+    // An owned structure and an owned tree must be cleaned up / unowned.
+    let (tx, ty) = w.entity(eid).map(|e| e.tile()).unwrap();
+    let (stx, sty) = w.find_free_tile_near(tx, ty, 4).expect("free tile");
+    let station = w
+        .spawn_structure(pid, HotbarSlot::Slot2PoliceStation, stx, sty)
+        .expect("station placed");
+    let (tr_x, tr_y) = w.find_free_tile_near(tx, ty, 6).expect("free tree tile");
+    let tree = w
+        .spawn_sapling(Some(pid), tr_x, tr_y)
+        .expect("owned sapling planted");
+
     // Kill the human player directly.
     w.kill_sprout(eid, None, "test");
     assert!(w.player(pid).unwrap().entity_id.is_none());
+
+    // --- Death reset: in-match progress wiped --------------------------
+    {
+        let p = w.player(pid).unwrap();
+        assert_eq!(p.xp, 0, "xp must reset on death");
+        assert_eq!(p.level, 1, "level must reset on death");
+        assert_eq!(p.sprout_class, SproutClass::Sproutling, "class must reset");
+        assert_eq!(p.pending_evolution, None);
+        assert_eq!(p.unlocked_pips, UnlockedPipsDto::default(), "pips reset");
+        assert_eq!(p.wood, HUMAN_START_WOOD, "wood resets to human start");
+        assert_eq!(p.biomass, HUMAN_START_BIOMASS, "biomass resets");
+        assert_eq!(p.eco_score, 0, "eco score resets");
+        // --- Lifetime stats & assets preserved --------------------------
+        assert!(p.peak_xp >= 1_200, "peak_xp keeps the run's best (got {})", p.peak_xp);
+        assert_eq!(p.peak_eco_score, 900, "peak_eco_score keeps the best");
+        assert_eq!(p.credits, 420.0, "credits survive death");
+        assert_eq!(p.kills, 7, "kills survive death");
+        assert_eq!(p.deaths, 1, "deaths increment");
+        assert_eq!(
+            p.cosmetics.skin, "verdant",
+            "cosmetics survive death"
+        );
+    }
+    // Owned world entities are cleaned up: station removed, tree unowned.
+    assert!(w.entity(station).is_none(), "owned station removed on death");
+    match w.entity(tree).map(|e| &e.body) {
+        Some(crate::EntityBody::Tree { owner: None, .. }) => {}
+        other => panic!("owned tree must revert to wild on death, got {other:?}"),
+    }
 
     // Dead snapshot must keep entity_id == 0, hp == 0, and stay centered near death_x/y.
     let dead_snap = w
@@ -512,7 +612,28 @@ fn test_human_death_and_respawn_lifecycle() {
         .entity_id
         .expect("human player should respawn after RESPAWN_SECS");
     assert_ne!(new_eid, eid);
-    assert!(w.entity(new_eid).unwrap().hp > 0);
+    let respawned = w.entity(new_eid).unwrap();
+    assert!(respawned.hp > 0);
+    // Respawn protection: 150 HP spawn shield (same policy as join).
+    assert_eq!(respawned.shield, 150, "respawn grants spawn shield");
+    match &respawned.body {
+        crate::EntityBody::Sprout {
+            melee_cooldown,
+            ability_cooldown,
+            hotbar_cooldowns,
+            sprout_class,
+            level,
+            ..
+        } => {
+            assert_eq!(*melee_cooldown, 0.0);
+            assert_eq!(*ability_cooldown, 0.0);
+            assert_eq!(*hotbar_cooldowns, [0.0; 5]);
+            // The body spawns from the reset player state.
+            assert_eq!(*sprout_class, SproutClass::Sproutling);
+            assert_eq!(*level, 1);
+        }
+        other => panic!("expected Sprout body, got {other:?}"),
+    }
     assert!(!w.last_death_pos.contains_key(&pid));
 }
 
@@ -1754,16 +1875,14 @@ fn test_deferred_evolution_rearms_next_gate() {
 /// Turrets are uncapped for every class: a player can place 6+ Eco-Turrets
 /// (and 6+ more with the Bio-Architect class) without ever hitting a cap.
 #[test]
-fn test_turret_no_cap() {
-    use crate::config::structure_cap;
+fn test_turret_cap() {
+    use crate::config::{structure_cap, TURRET_CAP_BASE, TURRET_CAP_BIO};
     use green_tech_protocol::EntityKind;
 
-    // Policy check: the cap is u8::MAX for every class, turret or otherwise.
+    // Policy check: turret caps are 6 (base) / 10 (Bio Architect/Mogul).
     for class in [
         SproutClass::Sproutling,
         SproutClass::BioEngineer,
-        SproutClass::BioArchitect,
-        SproutClass::EcoMogul,
         SproutClass::Warden,
         SproutClass::GroveWarden,
         SproutClass::GaiaTitan,
@@ -1773,8 +1892,15 @@ fn test_turret_no_cap() {
     ] {
         assert_eq!(
             structure_cap(class, HotbarSlot::Slot5Turret),
-            u8::MAX,
-            "{class:?} must have unlimited turrets"
+            TURRET_CAP_BASE,
+            "{class:?} must be capped at {TURRET_CAP_BASE}"
+        );
+    }
+    for class in [SproutClass::BioArchitect, SproutClass::EcoMogul] {
+        assert_eq!(
+            structure_cap(class, HotbarSlot::Slot5Turret),
+            TURRET_CAP_BIO,
+            "{class:?} must be capped at {TURRET_CAP_BIO}"
         );
     }
 
@@ -1807,23 +1933,34 @@ fn test_turret_no_cap() {
                 {
                     continue;
                 }
-                if let Ok(id) = w.spawn_structure(pid, HotbarSlot::Slot5Turret, cx as u16, cy as u16)
-                {
-                    assert_eq!(w.entity(id).unwrap().kind, EntityKind::EcoTurret);
-                    placed += 1;
-                    if placed >= 6 {
+                match w.spawn_structure(pid, HotbarSlot::Slot5Turret, cx as u16, cy as u16) {
+                    Ok(id) => {
+                        assert_eq!(w.entity(id).unwrap().kind, EntityKind::EcoTurret);
+                        placed += 1;
+                        if placed >= TURRET_CAP_BASE as usize {
+                            break 'search;
+                        }
+                        for _ in 0..13 {
+                            w.step(&[]);
+                        }
+                    }
+                    Err("cap_reached") => {
+                        // Cap hit exactly at TURRET_CAP_BASE: the balance fix
+                        // holds.
+                        assert_eq!(
+                            placed, TURRET_CAP_BASE as usize,
+                            "cap_reached after {placed} placements"
+                        );
                         break 'search;
                     }
-                    for _ in 0..13 {
-                        w.step(&[]);
-                    }
+                    Err(_) => {}
                 }
             }
         }
     }
-    assert!(
-        placed >= 6,
-        "expected to place 6+ Eco-Turrets with no cap, placed {placed}"
+    assert_eq!(
+        placed, TURRET_CAP_BASE as usize,
+        "expected exactly {TURRET_CAP_BASE} Eco-Turrets, placed {placed}"
     );
     let turret_count = w
         .entities_iter()
@@ -1832,9 +1969,9 @@ fn test_turret_no_cap() {
                 && matches!(&e.body, crate::EntityBody::Structure { owner, .. } if *owner == pid)
         })
         .count();
-    assert!(
-        turret_count >= 6,
-        "world should hold 6+ owned turrets, found {turret_count}"
+    assert_eq!(
+        turret_count, TURRET_CAP_BASE as usize,
+        "world should hold exactly {TURRET_CAP_BASE} owned turrets, found {turret_count}"
     );
 }
 

@@ -10,7 +10,8 @@
 use green_tech_protocol::{
     xp_for_level, BotPersonality, ClientMsg, Direction, EntityId, EntityKind, EntitySnapshotDto,
     GameEventDto, HotbarSlot, LeaderboardEntryDto, MinimapPointDto, PlayerId, ProjectileDto,
-    ProjectileKind, ServerMsg, SproutClass, TreeStage, EVOLUTION_LEVELS, TILE_SIZE,
+    ProjectileKind, ServerMsg, SproutClass, TreeStage, UnlockedPipsDto, EVOLUTION_LEVELS,
+    TILE_SIZE,
 };
 
 use crate::config::*;
@@ -1423,8 +1424,33 @@ impl World {
 
         if let Some(p) = self.players.get_mut(&victim_pid) {
             p.deaths += 1;
+            // Record the run's high-water marks BEFORE resetting: the
+            // account layer persists `xp.max(peak_xp)` / eco_score peaks so
+            // a death right before disconnect never loses the run's best.
+            p.peak_xp = p.peak_xp.max(p.xp);
+            p.peak_eco_score = p.peak_eco_score.max(p.eco_score);
+            // Death resets in-match progression (level, class, tech pips,
+            // resources, combat meters) — a fresh Sproutling run on respawn.
+            // Lifetime/account assets are preserved: `credits`, `cosmetics`,
+            // `supporter_badge`, `kills`, `deaths`, and the peak marks above.
+            p.xp = 0;
+            p.level = 1;
+            p.sprout_class = SproutClass::Sproutling;
+            p.pending_evolution = None;
+            p.unlocked_pips = UnlockedPipsDto::default();
+            p.wood = if p.is_bot { START_WOOD } else { HUMAN_START_WOOD };
+            p.biomass = if p.is_bot { START_BIOMASS } else { HUMAN_START_BIOMASS };
+            p.combo = chains::ComboChainState::default();
+            p.heat = chains::PlayerHeat::default();
+            p.eco_score = 0;
             p.entity_id = None;
         }
+        // A queued evolution prompt for the victim is moot post-reset.
+        self.pending_evolutions.retain(|&pid| pid != victim_pid);
+        // The victim's owned world assets die with them: structures and
+        // officers are removed, owned trees revert to wild (same policy as
+        // `remove_human_player`'s `cleanup_player_entities`).
+        self.cleanup_player_entities(victim_pid);
         self.respawn_timers
             .insert(victim_pid, RESPAWN_SECS + self.rng.next_f32() * 2.0);
         self.metrics.sprout_kills += 1;
@@ -1809,8 +1835,9 @@ impl World {
                 .collect()
         };
         for pid in respawn_ready {
-            self.respawn_timers.remove(&pid);
             if let Some(eid) = self.spawn_sprout(pid) {
+                // Spawn succeeded: retire the timer.
+                self.respawn_timers.remove(&pid);
                 // Respawn juice: leaf burst + banner at the new spawn point.
                 let (x, y) = self
                     .entity(eid)
@@ -1829,6 +1856,12 @@ impl World {
                     text: "\u{1f331} RESPAWNED!".into(),
                     color: "#7dffa8".into(),
                 });
+            } else {
+                // No free spawn tile right now: retry in half a second so a
+                // player can never get stuck permanently dead.
+                if let Some(t) = self.respawn_timers.get_mut(&pid) {
+                    *t = 0.5;
+                }
             }
         }
 
@@ -3510,7 +3543,16 @@ impl World {
 
             // Sequestration feeds climate and pays the owner (skip for Shrine,
             // which pays its fixed SHRINE_CREDITS_PER_SEC instead of double-dipping).
+            // Full sequestration applies only to OWNED trees; wild trees
+            // contribute a negligible natural equilibrium rate instead —
+            // otherwise 750 wild trees sequester ~600 carbon/s and pin the
+            // global meter at 0, freezing the whole climate event ladder.
             if offset < 0.0 {
+                let rate = if owner.is_some() {
+                    offset
+                } else {
+                    WILD_TREE_SEQUESTRATION_PER_SEC
+                };
                 // The Great Planting (04 §2.3.6 hook 2): Saplings planted
                 // during the Catastrophe window sequester at 3×. Owned
                 // Saplings only (planted trees carry their planter's intent).
@@ -3521,7 +3563,7 @@ impl World {
                 } else {
                     1.0
                 };
-                self.climate.add_rate(offset * planting_mult * DT);
+                self.climate.add_rate(rate * planting_mult * DT);
                 if stage_before != TreeStage::GoldenEcoShrine {
                     if let Some(owner) = owner {
                         if let Some(p) = self.players.get_mut(&owner) {

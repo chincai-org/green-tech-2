@@ -332,6 +332,8 @@ impl World {
                 kills: 0,
                 deaths: 0,
                 eco_score: 0,
+                peak_xp: 0,
+                peak_eco_score: 0,
                 pending_evolution: None,
                 last_input: PlayerInputCmd {
                     player_id,
@@ -551,6 +553,12 @@ impl World {
             parry_lockout_until: None,
         };
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
+        // Spawn protection: 150 HP shield so nearby bots/turrets cannot
+        // spawn-kill a (re)spawned Sprout before they take their first step
+        // (same policy as `add_human_player`).
+        if let Some(e) = self.entity_mut(id) {
+            e.shield = 150;
+        }
         if let Some(p) = self.players.get_mut(&player_id) {
             p.entity_id = Some(id);
             // Fresh spawn: full energy and a clean input state so a respawned

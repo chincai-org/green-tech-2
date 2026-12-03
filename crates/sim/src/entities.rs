@@ -68,6 +68,11 @@ pub struct Player {
     pub kills: u32,
     pub deaths: u32,
     pub eco_score: u32,
+    /// Lifetime in-match high-water marks: the max `xp` / `eco_score` the
+    /// player reached before dying. Death resets `xp`/`eco_score`, so these
+    /// peaks carry the run's best values to the account persistence layer.
+    pub peak_xp: u32,
+    pub peak_eco_score: u32,
     /// Pending evolution gate (level 5/10/15 awaiting a choice).
     pub pending_evolution: Option<u8>,
     /// Last movement input applied this tick (human input or bot steering).

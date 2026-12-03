@@ -218,8 +218,17 @@ pub const ABILITY_ENERGY_COST: u8 = 25;
 pub const CARBON_INITIAL: f32 = CARBON_START;
 /// Carbon clamp bounds.
 pub const CARBON_CLAMP: (f32, f32) = (0.0, CARBON_MAX);
-/// Base carbon emission rate (`1.5/s`, `DESIGN.md` §2.4).
-pub const BASE_CARBON_EMISSION_PER_SEC: f32 = 1.5;
+/// Wild (unowned) trees apply only this tiny per-second sequestration rate
+/// so the ~750 starting wild trees cannot crush the global carbon meter to
+/// 0; full stage-based sequestration applies to owned trees only.
+pub const WILD_TREE_SEQUESTRATION_PER_SEC: f32 = -0.01;
+/// Base carbon emission rate. Raised from the DESIGN.md `1.5/s` baseline
+/// to `10.0/s` alongside the wild-tree sequestration nerf (wild trees apply
+/// only a negligible natural equilibrium rate in `step_trees`): with ~4
+/// starting Lumberjacks the meter now rises gently from 500 until players
+/// and bots plant & own trees, keeping Cool / Smog Haze / Acid Rain / boss
+/// waves naturally reachable instead of pinning Carbon at 0.
+pub const BASE_CARBON_EMISSION_PER_SEC: f32 = 10.0;
 /// Carbon added per tree death in a second window (`×2.0`).
 pub const TREE_DEATH_CARBON: f32 = 2.0;
 /// Temperature lag: `Temp += (Target - Temp) * 0.04 * dt` (`DESIGN.md` §2.4).
@@ -472,14 +481,22 @@ pub fn lumberjack_speed(kind: green_tech_protocol::EntityKind) -> f32 {
     }
 }
 
+/// Turret/Mortar per-player cap; Bio-line endgame classes build more.
+pub const TURRET_CAP_BASE: u8 = 6;
+pub const TURRET_CAP_BIO: u8 = 10;
+
 /// Structure cap per class for stations and turrets.
 pub fn structure_cap(player_class: SproutClass, slot: HotbarSlot) -> u8 {
     match (player_class, slot) {
         (SproutClass::BioArchitect, HotbarSlot::Slot2PoliceStation) => STATION_CAP_ARCHITECT,
         (_, HotbarSlot::Slot2PoliceStation) => STATION_CAP_BASE,
-        // Turrets are unlimited for every class; only police stations
-        // remain capped (DESIGN.md-era per-class turret caps removed).
-        (_, HotbarSlot::Slot5Turret) => u8::MAX,
+        // Eco-Turrets / Seed Mortars are capped: an uncapped turret rush
+        // lets one player lock down the whole map. Bio line endgame
+        // (Architect/Mogul) build more, other classes 6.
+        (SproutClass::BioArchitect | SproutClass::EcoMogul, HotbarSlot::Slot5Turret) => {
+            TURRET_CAP_BIO
+        }
+        (_, HotbarSlot::Slot5Turret) => TURRET_CAP_BASE,
         _ => u8::MAX,
     }
 }

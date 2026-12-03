@@ -215,6 +215,8 @@ mod tests {
             kills: 0,
             deaths: 0,
             eco_score: 0,
+            peak_xp: 0,
+            peak_eco_score: 0,
             pending_evolution: None,
             last_input: crate::entities::PlayerInputCmd {
                 player_id: 1,

@@ -145,7 +145,14 @@ class Game {
     this.relicSlot.update(s);
     this.hybridOffer.update(s?.hybrid_offer ?? null);
     // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a false hurt cue.
-    if (wasDead && !this.isDead()) this.lastSelfHp = s ? s.hp : null;
+    if (wasDead && !this.isDead()) {
+      this.lastSelfHp = s ? s.hp : null;
+      // Respawn edge: wipe any pre-death build mode, held mouse and chop
+      // auto-fire cadence so chopping/breaking works immediately after respawn.
+      this.mouseDown = false;
+      this.selectSlot(null);
+      this.lastActionFire = 0;
+    }
     if (s && this.lastSelfHp != null && s.hp < this.lastSelfHp) { this.particles.triggerShake(5, 0.2); this.audio.playCue("hurt"); }
     if (s) this.lastSelfHp = s.hp;
   }
@@ -404,7 +411,9 @@ class Game {
   _bindInput() {
     addEventListener("keydown", (e) => this._keyDown(e));
     addEventListener("keyup", (e) => { this.keys.delete(e.code); this._keyUp(e); });
-    addEventListener("blur", () => this.keys.clear()); // modal inputs must not trigger hotkeys
+    // Window blur: drop held keys AND the mouse hold so an alt-tab during a
+    // drag/chop can never leave mouseDown stuck true afterwards.
+    addEventListener("blur", () => { this.keys.clear(); this.mouseDown = false; });
     addEventListener("mousemove", (e) => this._mouseMove(e));
     // Window-level mousedown (canvas-target only) so no overlay can block clicks.
     addEventListener("mousedown", (e) => { if (e.target === this.renderer.canvas) this._mouseDown(e); });
@@ -434,6 +443,12 @@ class Game {
       return;
     }
     if (e.code === "KeyB") { this.modals.toggle(); return; }
+    if (e.code === "KeyH") { // open the 📖 How to Play guide tab in the Hub Menu
+      if (this.hud.isEvolutionModalOpen?.()) return; // evolution choice owns the screen
+      const guideActive = !this.modals.modal?.classList.contains("hidden")
+        && this.modals.modal?.querySelector('.tab-btn[data-tab="guide"]')?.classList.contains("active");
+      if (guideActive) this.modals.close(); else this.modals.openTab("guide");
+      return; }
     if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame(). E always chops/attacks.
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
@@ -453,6 +468,8 @@ class Game {
 
   _mouseMove(e) {
     this.mouse.x = e.clientX; this.mouse.y = e.clientY;
+    if (!this.isDead() && e.target === this.renderer.canvas && (e.buttons & 1) === 0) this.mouseDown = false;
+    else if (!this.isDead() && e.target === this.renderer.canvas && (e.buttons & 1) !== 0) this.mouseDown = true;
     const w = this.renderer.screenToWorld(e.clientX, e.clientY); this.mouse.worldX = w.x; this.mouse.worldY = w.y; }
   _mouseDown(e) {
     if (e.button !== 0) return;

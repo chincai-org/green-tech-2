@@ -239,19 +239,26 @@
             </div>
         </div>
 
-        <!-- Account / Store / Locker / Battle Pass modal -->
+        <!-- Hub Menu: Account / Store / Locker / Battle Pass / Guide / Almanac -->
         <div id="store-modal" class="modal hidden">
             <div class="modal-content store-content">
                 <div class="modal-header">
-                    <h2>Green Tech 2 Hub</h2>
-                    <button id="store-close" class="store-close" title="Close (Esc)">✕</button>
+                    <div class="modal-title">
+                        <h2>🌿 Green Tech 2 Hub</h2>
+                        <span class="hub-subtitle">Account · Store · Cosmetics · Guide</span>
+                    </div>
+                    <div class="modal-header-right">
+                        <div id="hub-wallet-pill" class="wallet-pill" title="Wallet Carbon Credits">⚗ 0 Credits</div>
+                        <button id="store-close" class="store-close" title="Close (Esc)">✕</button>
+                    </div>
                 </div>
                 <div class="tab-bar">
-                    <button class="tab-btn active" data-tab="account">Account & Google</button>
-                    <button class="tab-btn" data-tab="store">In-Game Store</button>
-                    <button class="tab-btn" data-tab="locker">Cosmetics Locker</button>
-                    <button class="tab-btn" data-tab="battlepass">Season 1 Battle Pass</button>
-                    <button class="tab-btn" data-tab="almanac">📖 Leshy's Almanac</button>
+                    <button class="tab-btn active" data-tab="account">👤 Account &amp; Google</button>
+                    <button class="tab-btn" data-tab="store">🛒 In-Game Store</button>
+                    <button class="tab-btn" data-tab="locker">🎁 Cosmetics Locker</button>
+                    <button class="tab-btn" data-tab="battlepass">🎖️ Battle Pass</button>
+                    <button class="tab-btn" data-tab="guide">📖 How to Play</button>
+                    <button class="tab-btn" data-tab="almanac">📕 Leshy's Almanac</button>
                 </div>
 
                 <div class="tab-page active" data-tab="account">
@@ -287,6 +294,39 @@
                 <div class="tab-page" data-tab="battlepass">
                     <div id="battlepass-header" class="battlepass-header"></div>
                     <div id="battlepass-tiers" class="battlepass-tiers"></div>
+                </div>
+
+                <div class="tab-page" data-tab="guide">
+                    <div class="guide-intro">
+                        Learn the loop in 5 steps — press <kbd>H</kbd> anytime to reopen this guide.
+                    </div>
+                    <div class="guide-grid">
+                        <div class="guide-card">
+                            <div class="guide-glyph">🪓</div>
+                            <h3>1. Chop &amp; Gather</h3>
+                            <p><kbd>Click</kbd> or <kbd>E</kbd> on Trees and <b>[?]</b> Stumps for Wood 🪵, Biomass 🌿 and XP.</p>
+                        </div>
+                        <div class="guide-card">
+                            <div class="guide-glyph">🏗️</div>
+                            <h3>2. Build Your Base</h3>
+                            <p>Keys <kbd>1–5</kbd>: Saplings, Police Guards, Solar Panels, Walls &amp; Turrets.</p>
+                        </div>
+                        <div class="guide-card">
+                            <div class="guide-glyph">⚗</div>
+                            <h3>3. Tech Tree Upgrades</h3>
+                            <p>Spend <b>⚗ Carbon Credits</b> on the right-side panel: <b>GROVE</b>, <b>LAW</b> and <b>TECH</b>.</p>
+                        </div>
+                        <div class="guide-card">
+                            <div class="guide-glyph">🧬</div>
+                            <h3>4. Evolve at Lv.5 / 10 / 15</h3>
+                            <p>Pick <b>Warden</b>, <b>Bio-Engineer</b> or <b>Raider</b> — then press <kbd>Space</kbd> for your class Skill.</p>
+                        </div>
+                        <div class="guide-card">
+                            <div class="guide-glyph">♻️</div>
+                            <h3>5. Death vs Saved Assets</h3>
+                            <p>Dying resets your in-match level, class, tech pips &amp; base — but your Account <b>⚗ Credits</b>, Cosmetics, Battle Pass, Almanac &amp; Lifetime Stats are saved forever!</p>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="tab-page" data-tab="almanac">
