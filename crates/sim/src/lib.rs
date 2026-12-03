@@ -494,8 +494,9 @@ impl World {
         let mut chosen = None;
         let attempts = if p.is_bot { 1 } else { 12 };
         for _ in 0..attempts {
-            let tx = self.rng.next_range(4, GRID_WIDTH as i64 - 5) as u16;
-            let ty = self.rng.next_range(4, GRID_HEIGHT as i64 - 5) as u16;
+            let margin = if p.is_bot { 4 } else { 20 };
+            let tx = self.rng.next_range(margin, GRID_WIDTH as i64 - margin - 1) as u16;
+            let ty = self.rng.next_range(margin, GRID_HEIGHT as i64 - margin - 1) as u16;
             if let Some(cand) = self.find_free_tile_near(tx, ty, 8) {
                 if p.is_bot {
                     chosen = Some(cand);

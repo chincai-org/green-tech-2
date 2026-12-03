@@ -1638,16 +1638,21 @@ impl World {
                         let in_range =
                             dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius();
                         // Friendly turret/police shots hit Lumberjacks, enemy
-                        // Sprouts (owner-relative PvP defense), and enemy
-                        // buildings (owner-relative siege).
+                        // Sprouts (owner-relative PvP defense), enemy
+                        // buildings (owner-relative siege), and enemy Police
+                        // Officers (base-versus-base PvP).
                         let enemy_sprout = e.kind == EntityKind::Sprout
                             && e.body.owner() != Some(p.owner);
                         let enemy_structure = e.kind.is_structure()
                             && e.body.owner().is_some()
                             && e.body.owner() != Some(p.owner);
+                        let enemy_officer = e.kind == EntityKind::PoliceOfficer
+                            && e.body.owner().is_some()
+                            && e.body.owner() != Some(p.owner);
                         if (e.kind.is_lumberjack_faction()
                             || enemy_sprout
-                            || enemy_structure)
+                            || enemy_structure
+                            || enemy_officer)
                             && in_range
                         {
                             hit = Some((id, 0));
@@ -1674,6 +1679,9 @@ impl World {
                             || (e.kind == EntityKind::Sprout
                                 && e.body.owner() != Some(p.owner))
                             || (e.kind.is_structure()
+                                && e.body.owner().is_some()
+                                && e.body.owner() != Some(p.owner))
+                            || (e.kind == EntityKind::PoliceOfficer
                                 && e.body.owner().is_some()
                                 && e.body.owner() != Some(p.owner))
                     };
@@ -3682,6 +3690,10 @@ impl World {
                             self.nearest_enemy_structure(sx, sy, range, owner)
                                 .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty))),
                         )
+                        .chain(
+                            self.nearest_enemy_officer(sx, sy, range, owner)
+                                .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty))),
+                        )
                         .min_by(|a, b| {
                             a.2.partial_cmp(&b.2)
                                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -3913,6 +3925,32 @@ impl World {
             .filter(|&(_, _, d)| d <= range)
             .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(sx, sy, _)| (sx, sy))
+    }
+
+    /// Nearest live enemy (not `owner`-owned) Police Officer position
+    /// within `range`, so friendly turrets defend the base against rival
+    /// stations' officers in base-versus-base PvP combat.
+    fn nearest_enemy_officer(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        owner: PlayerId,
+    ) -> Option<(f32, f32)> {
+        self.grid
+            .query_radius(x, y, range)
+            .into_iter()
+            .filter_map(|id| self.entity(id))
+            .filter(|e| {
+                e.kind == EntityKind::PoliceOfficer
+                    && e.body.owner().is_some()
+                    && e.body.owner() != Some(owner)
+                    && e.hp > 0
+            })
+            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
+            .filter(|&(_, _, d)| d <= range)
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(ox, oy, _)| (ox, oy))
     }
 
     fn step_police_officers(&mut self) {

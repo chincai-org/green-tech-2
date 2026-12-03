@@ -2074,6 +2074,146 @@ fn test_seed_mortar_aoe_destroys_enemy_building() {
     );
 }
 
+/// A friendly Eco-Turret must target and destroy an enemy player's Police
+/// Officer (base-versus-base PvP), removing it from the world via
+/// `remove_police_officer` so the enemy station's spawn slot is freed.
+#[test]
+fn test_turret_destroys_enemy_officer() {
+    use crate::config::{DT, ECO_TURRET_RANGE_TILES, POLICE_HP_BASE};
+    use crate::EntityBody;
+    use green_tech_protocol::{EntityKind, TILE_SIZE};
+
+    // Player 1 (attacker): law pips 0 so the turret fires SeedShot rounds
+    // every 0.6s for 25 damage. POLICE_HP_BASE = 100 needs 4 hits.
+    let mut w = World::new(0x07F1A);
+    let (pid1, eid1) = w.add_human_player(
+        "TurretDefender".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid1).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let (p1x, p1y) = w.entity(eid1).map(|e| (e.x, e.y)).unwrap();
+    let (t1x, t1y) = crate::grid::tile_of(p1x, p1y);
+
+    // Player 1's Eco-Turret on a free tile near their sprout.
+    let (tur_x, tur_y) = w.find_free_tile_near(t1x, t1y, 4).expect("turret tile");
+    let turret_id = w
+        .spawn_structure(pid1, HotbarSlot::Slot5Turret, tur_x, tur_y)
+        .expect("turret placed");
+    let (tsx, tsy) = w.entity(turret_id).map(|e| (e.x, e.y)).unwrap();
+
+    // Player 2 (victim): spawns a Police Station, then an officer via
+    // `alloc_entity` (same way `step_structures` produces officers), owned
+    // by pid2 and leashed to their own station — inside the turret's range.
+    let (pid2, eid2) = w.add_human_player(
+        "OfficerVictim".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid2).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let (p2x, p2y) = w.entity(eid2).map(|e| (e.x, e.y)).unwrap();
+    let (t2x, t2y) = crate::grid::tile_of(p2x, p2y);
+    let station_tile = w
+        .find_buildable_tile_near(t2x, t2y, 3)
+        .or_else(|| w.find_free_tile_near(t2x, t2y, 3))
+        .expect("station tile");
+    let station_id = w
+        .spawn_structure(pid2, HotbarSlot::Slot2PoliceStation, station_tile.0, station_tile.1)
+        .expect("police station placed");
+
+    // Place the officer ~6 tiles east of the turret (well inside the
+    // 12-tile turret range and inside the officer's 14-tile station leash)
+    // but far outside both sprouts' 14-tile build/melee reach.
+    let off_x = tsx + 6.0 * TILE_SIZE;
+    let off_y = tsy;
+    let officer_id = w.alloc_entity(
+        EntityKind::PoliceOfficer,
+        off_x,
+        off_y,
+        POLICE_HP_BASE,
+        EntityBody::PoliceOfficer {
+            owner: pid2,
+            station_id,
+            fire_cooldown: 0.0,
+            facing: green_tech_protocol::Direction::Front,
+        },
+    );
+    if let Some(e) = w.entity_mut(station_id) {
+        if let EntityBody::Structure { spawned_officers, .. } = &mut e.body {
+            *spawned_officers += 1;
+        }
+    }
+    assert!(dist_f32(tsx, tsy, off_x, off_y) <= TILE_SIZE * ECO_TURRET_RANGE_TILES);
+    assert_eq!(w.entity(officer_id).unwrap().kind, EntityKind::PoliceOfficer);
+    assert_eq!(w.entity(officer_id).unwrap().hp, POLICE_HP_BASE);
+
+    // 12 seconds at 30 TPS: turret fires every 0.6s for 25 damage; 100 HP
+    // needs 4 hits ≈ 2.4s, so 12s is a wide margin (officer movement and
+    // replacement spawning are still covered by the loop).
+    let ticks = (12.0 / DT) as usize;
+    for _ in 0..ticks {
+        w.step(&[]);
+        // Re-pin both sprouts far away so the turret always prefers the
+        // enemy officer (no closer enemy sprout/structure), and pin the
+        // officer between the two lines so it never escapes turret range.
+        if let Some(e) = w.entity_mut(eid2) {
+            e.x = (off_x + TILE_SIZE * 20.0).min(crate::config::WORLD_SIZE - 10.0);
+            e.y = off_y;
+        }
+        if let Some(e) = w.entity_mut(eid1) {
+            e.x = (tsx - TILE_SIZE * 20.0).max(10.0);
+            e.y = tsy;
+        }
+        if let Some(e) = w.entity_mut(officer_id) {
+            e.x = e.x.clamp(tsx + TILE_SIZE * 4.0, tsx + TILE_SIZE * 8.0);
+            e.y = off_y;
+        }
+        if w.entity(officer_id).is_none() {
+            break;
+        }
+    }
+
+    assert!(
+        w.entity(officer_id).is_none(),
+        "enemy PoliceOfficer must be REMOVED from the world by turret fire, hp left = {}",
+        w.entity(officer_id).map(|e| e.hp).unwrap_or(0)
+    );
+    // The dead officer's spawn slot is freed: the station may re-spawn a
+    // replacement officer (or a fresh one may already be hunting), but its
+    // tracked live-officer count must stay within the LAW-0 cap of 3.
+    let live = w
+        .entities_iter()
+        .filter(|e| matches!(&e.body, EntityBody::PoliceOfficer { owner, .. } if *owner == pid2))
+        .count();
+    let tracked = w
+        .entity(station_id)
+        .and_then(|e| match &e.body {
+            EntityBody::Structure { spawned_officers, .. } => Some(*spawned_officers),
+            _ => None,
+        })
+        .unwrap_or(0) as usize;
+    assert!(
+        tracked <= live,
+        "station officer slot accounting must not leak (tracked={tracked}, live={live})"
+    );
+    assert!(
+        live <= 3,
+        "officer population for LAW-0 pip owner must stay within POLICE_SPAWN_CAP_BASE (live={live})"
+    );
+}
+
 /// Squared-safe euclidean distance helper for tests.
 fn dist_f32(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
