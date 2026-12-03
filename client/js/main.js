@@ -172,6 +172,8 @@ class Game {
     if (s) {
       if (this.lastLevel != null && s.level > this.lastLevel) {
         T.counters.levelUps++; T.recordLog("level_up", { from: this.lastLevel, to: s.level, xp: s.xp });
+        this.particles.addShockwave?.(this.camera.x, this.camera.y, "#ffd700", 110);
+        this.audio.playCue("level_up");
       }
       this.lastLevel = this.lastLevel == null ? s.level : Math.max(this.lastLevel, s.level);
       const p = s.unlocked_pips ?? {};
@@ -230,6 +232,7 @@ class Game {
         break;
       case "boss_alert":
         T.recordLog("boss_alert", { kind: ev.kind, x: ev.x, y: ev.y });
+        this.audio.playCue("boss_alert");
         this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
         this.particles.triggerShake(10, 0.5); break;
       case "emote_bubble":
@@ -659,7 +662,11 @@ class Game {
     const punch = this._punchOffset(dt);
     const shakeOut = { x: shake.x + punch.x, y: shake.y + punch.y };
     const ghost = this.selectedSlot != null
-      ? { screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot } : null;
+      ? {
+          screenX: this.mouse.x, screenY: this.mouse.y, slot: this.selectedSlot,
+          affordable: !document.querySelector(`.inventory-box[data-slot="${this.selectedSlot}"]`)?.classList.contains("unaffordable"),
+          techPips: this.selfState?.unlocked_pips?.tech ?? 0,
+        } : null;
     this.renderer.draw(state, this.particles, shakeOut, { ghost, combatHot: this._combatHot() });
     requestAnimationFrame((t) => this.frame(t));
   }

@@ -21,6 +21,9 @@ pub struct Statuses {
     pub poison_dps: u16,
     pub dashing: f32,
     pub invisible: f32,
+    /// EMP overcharge (Bio-Engineer line): friendly turret fire-rate
+    /// boost window in seconds (design: +50% fire rate).
+    pub overcharged: f32,
 }
 
 impl Statuses {
@@ -34,6 +37,7 @@ impl Statuses {
             poison_dps: 0,
             dashing: 0.0,
             invisible: 0.0,
+            overcharged: 0.0,
         }
     }
 
@@ -44,6 +48,7 @@ impl Statuses {
         self.poisoned = (self.poisoned - dt).max(0.0);
         self.dashing = (self.dashing - dt).max(0.0);
         self.invisible = (self.invisible - dt).max(0.0);
+        self.overcharged = (self.overcharged - dt).max(0.0);
     }
 }
 
@@ -67,6 +72,9 @@ pub struct Player {
     pub personality: Option<BotPersonality>,
     pub kills: u32,
     pub deaths: u32,
+    /// Consecutive kills without dying (reset on death). Milestones at
+    /// 3/5/10/15/25 burst a golden floating text at the killer's position.
+    pub kill_streak: u16,
     pub eco_score: u32,
     /// Lifetime in-match high-water marks: the max `xp` / `eco_score` the
     /// player reached before dying. Death resets `xp`/`eco_score`, so these

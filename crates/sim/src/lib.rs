@@ -331,6 +331,7 @@ impl World {
                 personality,
                 kills: 0,
                 deaths: 0,
+                kill_streak: 0,
                 eco_score: 0,
                 peak_xp: 0,
                 peak_eco_score: 0,
@@ -888,8 +889,13 @@ impl World {
                     *sprout_class = target;
                     *level = new_level;
                 }
-                e.max_hp = hp;
-                e.hp = hp;
+                // Class base HP plus the accumulated per-level bonus
+                // (+8 max HP per level above 1) so evolving never erases
+                // level-up growth; the evolved form spawns fully healed.
+                let level_bonus =
+                    (new_level.saturating_sub(1) as u16) * crate::config::LEVEL_UP_MAX_HP;
+                e.max_hp = hp.saturating_add(level_bonus);
+                e.hp = e.max_hp;
             }
         }
         self.metrics.evolutions_picked += 1;
@@ -1377,6 +1383,7 @@ impl World {
             h.write_u64(e.statuses.poison_dps as u64);
             h.write_f32(e.statuses.dashing);
             h.write_f32(e.statuses.invisible);
+            h.write_f32(e.statuses.overcharged);
             match &e.body {
                 EntityBody::Sprout {
                     owner,

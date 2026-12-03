@@ -54,6 +54,35 @@ img { display: block; max-width: 100%; }
 .slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.03em; color: #d9fbe9; text-shadow: 0 1px 2px #000, 0 0 6px rgba(110, 231, 183, 0.5); pointer-events: none; white-space: nowrap; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
 .inventory-box.unaffordable { opacity: 0.58; filter: saturate(0.75); }
+/* -- Hotbar / SKILL hover tooltips: rich dark-emerald card popped ABOVE the
+   slot (bottom-center bar sits at the screen floor, so up is the only free
+   direction). Pseudo-element => not a DOM box: never audited for HUD
+   bounding-box collisions, and `pointer-events: none` keeps slot clicks,
+   drag-placement and the build-mode canvas fully live. -- */
+.inventory-box[data-tip]::after, .ability-slot[data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: 20rem;
+    max-width: 60vw;
+    background: hsla(152, 70%, 9%, 0.94);
+    border: 1px solid rgba(46, 204, 113, 0.55);
+    border-radius: 8px;
+    padding: 8px 12px;
+    color: #eaffea;
+    font-size: 0.68rem;
+    line-height: 1.5;
+    white-space: pre-line;
+    text-align: left;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease 0.15s;
+    z-index: 15;
+    box-shadow: 0 0 14px rgba(0, 0, 0, 0.6);
+}
+.inventory-box[data-tip]:hover::after, .ability-slot[data-tip]:hover::after { opacity: 1; }
 .inventory-box.unaffordable .slot-cost, .inventory-box.unaffordable .cost-tag { color: #fca5a5; }
 
 /* -- Zero-tutorial intro card: shown once per browser (gt2_intro_seen) -- */

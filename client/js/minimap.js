@@ -7,6 +7,11 @@ const LUMBERJACK_KINDS = new Set([
   "CeoPolluterBoss", "MegaLumberjack",
 ]);
 const TREE_KINDS = new Set(["Tree"]);
+const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
+const HALO_STAGES = new Set(["GoldenEcoShrine", "AncientWorldTree"]);
+// Tooltip for the minimap legend (hover).
+const MINIMAP_TITLE =
+  "Minimap — Yellow: You · Cyan: Structures · Gold: Ancient/Shrine · Red: Lumberjacks/Bosses";
 
 export class Minimap {
   constructor(canvasId = "minimap-canvas") {
@@ -21,14 +26,26 @@ export class Minimap {
     this.cacheCtx = this.cache ? this.cache.getContext("2d") : null;
     if (this.cache) { this.cache.width = MINIMAP_SIZE; this.cache.height = MINIMAP_SIZE; }
     this.self = null; // { x, y } tile coords of the local player (null when dead/unknown)
+    this.bosses = []; // [{ x, y }] boss tile coords from the latest radar sweep
+    // High-value groves discovered from viewport snapshots: "x,y" -> tree stage.
+    // MinimapPointDto carries no tree stage, so golden/ancient trees are learned
+    // from EntityDto.tree_stage when they enter the viewport and remembered
+    // (pruned when their tile no longer has a Tree radar point).
+    this.haloTiles = new Map();
+    if (this.canvas) this.canvas.title = MINIMAP_TITLE;
     if (this.ctx && this.cacheCtx) this._raf = requestAnimationFrame(this._loop.bind(this));
   }
 
-  /** 60 FPS composite: cached static layer + pulsing local-player ring. */
+  /** 60 FPS composite: cached static layer + animated overlays. */
   _loop(now) {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
     ctx.drawImage(this.cache, 0, 0);
+    for (const b of this.bosses) this._bossRing(ctx, b.x, b.y, now);
+    for (const [key, stage] of this.haloTiles) {
+      const [x, y] = key.split(",").map(Number);
+      this._groveHalo(ctx, x, y, stage, now);
+    }
     if (this.self) this._playerPulseRing(ctx, this.self.x, this.self.y, now);
     this._raf = requestAnimationFrame(this._loop.bind(this));
   }
@@ -57,10 +74,37 @@ export class Minimap {
     ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1, 0, 6.284); ctx.stroke();
     ctx.restore(); }
 
+  _bossRing(ctx, x, y, now) { // pulsing red-gold ring so bosses are locatable map-wide
+    const t = (now % 1400) / 1400; // one 1.4s cycle
+    const r = 4 + t * 6;
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255,215,0,0.85)"; // gold leading ring
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r, 0, 6.284); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,45,45,${(0.9 * (1 - t)).toFixed(2)})`; // red fading ring
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1.5, 0, 6.284); ctx.stroke();
+    ctx.restore(); }
+
+  _groveHalo(ctx, x, y, stage, now) { // golden/emerald halo on high-value groves
+    const t = (now % 2000) / 2000; // one 2s breath cycle
+    const r = 3 + t * 4;
+    ctx.save();
+    ctx.lineWidth = 1;
+    // Gold ring for the Shrine, emerald for the Ancient World Tree.
+    ctx.strokeStyle = stage === "GoldenEcoShrine"
+      ? `rgba(255,215,0,${(0.9 - 0.5 * t).toFixed(2)})`
+      : `rgba(80,250,123,${(0.9 - 0.5 * t).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r, 0, 6.284); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,215,0,${(0.6 * (1 - t)).toFixed(2)})`; // faint gold echo
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1.5, 0, 6.284); ctx.stroke();
+    ctx.restore(); }
+
   update(minimapPoints, selfState, climateState, selfPos = null) {
     if (!this.cacheCtx) return;
     const ctx = this.cacheCtx;
     const now = performance.now();
+    this.bosses.length = 0;
+    this._discoverHighValueGroves();
 
     // Base terrain.
     ctx.fillStyle = "#1c6340";
@@ -72,6 +116,18 @@ export class Minimap {
       ctx.fillStyle = `hsla(8, 85%, 45%, ${Math.min(0.5, (carbon - 600) / 800)})`;
       ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
     }
+
+    // Subtle 50×50 tile quadrant grid (tactical reference lines).
+    ctx.save();
+    ctx.strokeStyle = "rgba(110, 231, 183, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let g = 50; g < MINIMAP_SIZE; g += 50) {
+      ctx.moveTo(g + 0.5, 0); ctx.lineTo(g + 0.5, MINIMAP_SIZE);
+      ctx.moveTo(0, g + 0.5); ctx.lineTo(MINIMAP_SIZE, g + 0.5);
+    }
+    ctx.stroke();
+    ctx.restore();
 
     // Local player marker: gold/white 3×3 dot (pulse ring animates in _loop).
     if (selfPos) {
@@ -86,6 +142,7 @@ export class Minimap {
       this.self = null;
     }
 
+    const treeTiles = new Set(); // live Tree tiles, for grove pruning
     for (const p of minimapPoints ?? []) {
       const x = p.tile_x ?? 0;
       const y = p.tile_y ?? 0;
@@ -97,23 +154,30 @@ export class Minimap {
       if (TREE_KINDS.has(kind)) {
         ctx.fillStyle = "#2ecc71";
         ctx.fillRect(x, y, 1, 1);
+        treeTiles.add(`${x},${y}`);
+      } else if (BOSS_KINDS.has(kind)) {
+        this.bosses.push({ x, y });
+        // Bright marker so bosses stand out; pulsing ring animates in _loop.
+        if (kind === "CeoPolluterBoss") {
+          ctx.fillStyle = "#b020f0";
+          this._diamond(ctx, x, y, 3);
+        } else {
+          const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.006));
+          ctx.fillStyle = `rgba(255,32,32,${pulse.toFixed(2)})`;
+          this._diamond(ctx, x, y, 3 + Math.round(pulse * 2));
+        }
+        ctx.fillStyle = "#ffd700";
+        ctx.fillRect(x - 1, y - 1, 3, 3);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(x, y, 1, 1);
       } else if (kind === "Sprout") {
         ctx.fillStyle = "#40E0D0";
         ctx.fillRect(x, y, 2, 2);
       } else if (LUMBERJACK_KINDS.has(kind)) {
-        if (kind === "CeoPolluterBoss") { // purple diamond
-          ctx.fillStyle = "#b020f0";
-          this._diamond(ctx, x, y, 3);
-        } else if (kind === "MegaLumberjack") { // pulsing red diamond
-          const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.006));
-          ctx.fillStyle = `rgba(255,32,32,${pulse.toFixed(2)})`;
-          this._diamond(ctx, x, y, 3 + Math.round(pulse * 2));
-        } else {
-          // Lumberjack / polluter dots.
-          ctx.fillStyle = "#ff4757";
-          const big = kind === "BulldozerMech";
-          ctx.fillRect(x, y, big ? 3 : 2, big ? 3 : 2);
-        }
+        // Lumberjack / polluter dots (bosses handled above).
+        ctx.fillStyle = "#ff4757";
+        const big = kind === "BulldozerMech";
+        ctx.fillRect(x, y, big ? 3 : 2, big ? 3 : 2);
       } else if (p.team === 1) {
         // Player faction structures / units.
         ctx.fillStyle = "#40E0D0";
@@ -122,6 +186,27 @@ export class Minimap {
         ctx.fillStyle = "#ff4757";
         ctx.fillRect(x, y, 2, 2);
       }
+    }
+
+    // Prune remembered groves whose tile no longer holds a Tree radar point.
+    for (const key of this.haloTiles.keys()) {
+      if (!treeTiles.has(key)) this.haloTiles.delete(key);
+    }
+  }
+
+  /**
+   * Learns Golden Eco-Shrine / Ancient World Tree tiles from the newest
+   * viewport snapshot (EntityDto carries tree_stage; MinimapPointDto does
+   * not). main.js exposes the live SnapshotBuffer as window.__GT2.snapshots.
+   */
+  _discoverHighValueGroves() {
+    const snap = typeof window !== "undefined" && window.__GT2?.snapshots?.latestSnapshot?.();
+    if (!snap?.entities) return;
+    for (const e of snap.entities) {
+      if (e.kind !== "Tree" || !HALO_STAGES.has(e.tree_stage)) continue;
+      const x = Math.max(0, Math.min(199, Math.floor(e.x / TILE_WORLD)));
+      const y = Math.max(0, Math.min(199, Math.floor(e.y / TILE_WORLD)));
+      this.haloTiles.set(`${x},${y}`, e.tree_stage);
     }
   }
 }

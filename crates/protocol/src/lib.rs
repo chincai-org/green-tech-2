@@ -21,8 +21,9 @@ pub const GRID_HEIGHT: u16 = 200;
 pub const TILE_SIZE: f32 = 64.0;
 pub const TICK_RATE: u16 = 30;
 
-/// Maximum playable level (XP curve tops out at level 20, `DESIGN.md` §2.2).
-pub const MAX_LEVEL: u8 = 20;
+/// Maximum playable level (XP curve extended to level 30 for longer match
+/// pacing; evolution gates top out at 15, `DESIGN.md` §2.2/§4).
+pub const MAX_LEVEL: u8 = 30;
 
 /// Evolution gates at levels 5, 10, 15 (`DESIGN.md` §4).
 pub const EVOLUTION_LEVELS: [u8; 3] = [5, 10, 15];
@@ -1819,7 +1820,7 @@ pub fn xp_for_level(level: u8) -> Option<u32> {
     }
 }
 
-/// Level reached with a given cumulative XP total (1..=20).
+/// Level reached with a given cumulative XP total (1..=MAX_LEVEL).
 pub fn level_for_xp(xp: u32) -> u8 {
     for level in (1..=MAX_LEVEL).rev() {
         if xp >= xp_for_level(level).expect("level in range") {
@@ -2910,6 +2911,9 @@ mod tests {
     fn test_xp_curve_bounds_and_monotonicity() {
         assert_eq!(xp_for_level(0), None);
         assert_eq!(xp_for_level(MAX_LEVEL + 1), None);
+        // Levels beyond the DESIGN.md §2.2 prose anchors keep the curve
+        // strictly monotonic up to the extended cap of 30 (levels 20..=30
+        // widen the match pacing after the tier-3 evolutions at 15).
         let mut prev = 0;
         for level in 1..=MAX_LEVEL {
             let xp = xp_for_level(level).unwrap();
@@ -3852,7 +3856,7 @@ mod tests {
         assert_eq!(GRID_HEIGHT, 200);
         assert_eq!(TILE_SIZE, 64.0);
         assert_eq!(TICK_RATE, 30);
-        assert_eq!(MAX_LEVEL, 20);
+        assert_eq!(MAX_LEVEL, 30);
         assert_eq!(EVOLUTION_LEVELS, [5, 10, 15]);
         assert_eq!(CARBON_MIN, 0.0);
         assert_eq!(CARBON_MAX, 1000.0);

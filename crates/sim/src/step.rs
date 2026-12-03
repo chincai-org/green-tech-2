@@ -43,6 +43,33 @@ fn cryptid_kinds() -> [green_tech_protocol::CryptidKind; 12] {
 /// Carbon Credit cost of placing a bounty on a rival Sprout.
 const BOUNTY_COST: f32 = 50.0;
 
+/// Corridor + damage parameters for the dash-line ability variants
+/// (Leaf Dash / Razor Dash / Razor Dash+ / Phantom Dash).
+#[derive(Clone, Copy)]
+struct DashStrike<'a> {
+    eid: EntityId,
+    player_id: PlayerId,
+    px: f32,
+    py: f32,
+    dx: f32,
+    dy: f32,
+    damage: u16,
+    cause: &'a str,
+}
+
+/// Center + damage parameters for the EMP-burst ability variants
+/// (EMP Vine-Net / EMP+ / Eco-Surge).
+#[derive(Clone, Copy)]
+struct EmpBurst {
+    eid: EntityId,
+    player_id: PlayerId,
+    px: f32,
+    py: f32,
+    radius: f32,
+    damage: u16,
+    stun_secs: f32,
+}
+
 #[inline]
 fn normalize(x: f32, y: f32) -> (f32, f32) {
     // Guard against NaN/Inf client input: non-finite components are zeroed
@@ -323,6 +350,9 @@ impl World {
             },
             None => return,
         };
+        // Per-level melee growth: +3% damage per level above 1.
+        let level_scale = 1.0 + LEVEL_MELEE_DMG_PER_LEVEL * (p.level.saturating_sub(1)) as f32;
+        let melee_dmg = ((melee_dmg as f32) * level_scale).round() as u16;
         // Firebird Frenzy: +50% melee/chop damage while active (LORE.md §3.2).
         let firebird_active = self
             .entity(eid)
@@ -829,44 +859,24 @@ impl World {
             }
         }
         let (dx, dy) = normalize(target_x - px, target_y - py);
+        // Base ability aura radius (5 tiles); EMP+ (Bio-Architect) widens
+        // to EMP_PLUS_RADIUS_TILES.
         let aura_r = TILE_SIZE * 5.0;
         match class {
             SproutClass::Sproutling => {
-                // Leaf Dash: quick directional lunge + 25 AoE leaf-burst damage along the path.
+                // Leaf Dash: quick directional lunge + 25 AoE leaf-burst
+                // damage along the path.
                 self.begin_dash(eid, dx, dy);
-                let r = DASH_DURATION_SECS * WALK_SPEED * DASH_SPEED_MULTIPLIER;
-                let mut hits: Vec<EntityId> = Vec::new();
-                for &id in &self.grid.query_radius(
-                    px + dx * r * 0.5,
-                    py + dy * r * 0.5,
-                    r * 0.5 + TILE_SIZE,
-                ) {
-                    if id == eid {
-                        continue;
-                    }
-                    if let Some(e) = self.entity(id) {
-                        if e.kind.is_lumberjack_faction()
-                            || (e.kind == EntityKind::Sprout
-                                && e.body.owner().map(|o| o != player_id).unwrap_or(false))
-                        {
-                            hits.push(id);
-                        }
-                    }
-                }
-                for id in hits {
-                    let mut killed = false;
-                    if let Some(e) = self.entity_mut(id) {
-                        e.last_hit_by = Some(eid);
-                        killed = e.take_damage(25);
-                    }
-                    if killed {
-                        if self.entity(id).map(|e| e.kind.is_lumberjack_faction()).unwrap_or(false) {
-                            self.kill_lumberjack(id, Some(player_id));
-                        } else {
-                            self.kill_sprout(id, Some(player_id), "leaf_dash");
-                        }
-                    }
-                }
+                self.dash_damage(DashStrike {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    damage: LEAF_DASH_DAMAGE,
+                    cause: "leaf_dash",
+                });
                 self.pending_events.push(GameEventDto::ParticleBurst {
                     x: px + dx * 32.0,
                     y: py + dy * 32.0,
@@ -877,42 +887,13 @@ impl World {
                 self.pending_events.push(GameEventDto::FloatingText {
                     x: px,
                     y: py - 24.0,
-                    text: "🌿 LEAF DASH!".into(),
+                    text: "\u{1f33f} LEAF DASH!".into(),
                     color: "#6ee7b7".into(),
                 });
             }
-            SproutClass::Warden | SproutClass::GroveWarden => {
+            SproutClass::Warden => {
                 // Overgrowth: mature nearby Saplings + heal 35 HP.
-                let targets = self.grid.query_radius(px, py, aura_r);
-                for id in targets {
-                    let owner = self
-                        .entity(id)
-                        .and_then(|e| e.body.owner())
-                        .filter(|o| *o == player_id);
-                    if owner.is_some() {
-                        if let Some(e) = self.entity_mut(id) {
-                            if let EntityBody::Tree {
-                                stage,
-                                age,
-                                growth_total,
-                                regrow_in,
-                                ..
-                            } = &mut e.body
-                            {
-                                if *stage == TreeStage::Sapling && regrow_in.is_none() {
-                                    // Overgrowth matures the sapling outright
-                                    // (DESIGN.md §4 Warden: "instantly
-                                    // matures"), not just one stage to Young.
-                                    *stage = TreeStage::Mature;
-                                    e.max_hp = TreeStage::Mature.hp();
-                                    e.hp = e.max_hp;
-                                    *age = TREE_MATURE_AGE_SECS;
-                                    *growth_total = 0.0;
-                                }
-                            }
-                        }
-                    }
-                }
+                self.overgrowth_mature_saplings(player_id, px, py, aura_r);
                 if let Some(e) = self.entity_mut(eid) {
                     e.hp = (e.hp + OVERGROWTH_HEAL).min(e.max_hp);
                 }
@@ -924,29 +905,55 @@ impl World {
                     color: "#2e8b57".into(),
                 });
             }
-            SproutClass::BioEngineer | SproutClass::BioArchitect | SproutClass::EcoMogul => {
-                // EMP Vine-Net: stun enemies within 5 tiles.
-                let targets = self.grid.query_radius(px, py, aura_r);
-                for id in targets {
-                    if id == eid {
-                        continue;
-                    }
-                    if let Some(e) = self.entity_mut(id) {
-                        let enemy = e.kind.is_lumberjack_faction()
-                            || (e.kind == EntityKind::Sprout
-                                && e.body.owner().map(|o| o != player_id).unwrap_or(false));
-                        if enemy {
-                            e.statuses.stunned = EMP_NET_STUN_SECS;
-                            if let EntityBody::Lumberjack {
-                                kind: EntityKind::BulldozerMech,
-                                ..
-                            } = &e.body
-                            {
-                                e.statuses.stunned = EMP_BULLDOZER_STUN_SECS;
-                            }
-                        }
-                    }
+            SproutClass::GroveWarden => {
+                // Overgrowth+: mature nearby Saplings, heal 60 HP, and
+                // repair nearby owned structures for +40 HP.
+                self.overgrowth_mature_saplings(player_id, px, py, aura_r);
+                let repaired = self.repair_owned_structures(
+                    player_id,
+                    px,
+                    py,
+                    aura_r,
+                    OVERGROWTH_PLUS_STRUCTURE_REPAIR,
+                );
+                if let Some(e) = self.entity_mut(eid) {
+                    e.hp = (e.hp + OVERGROWTH_PLUS_HEAL).min(e.max_hp);
                 }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "leaves".into(),
+                    count: 16,
+                    color: "#2e8b57".into(),
+                });
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: px,
+                    y: py - 24.0,
+                    text: "\u{1f333} OVERGROWTH+".into(),
+                    color: "#2e8b57".into(),
+                });
+                if repaired > 0 {
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: px,
+                        y: py - 40.0,
+                        text: format!("+{repaired} HP"),
+                        color: "#7c521d".into(),
+                    });
+                }
+            }
+            SproutClass::BioEngineer => {
+                // EMP Vine-Net: stun enemies within 5 tiles (2.0s) + 30 dmg
+                // + overcharge nearby owned structures.
+                self.emp_burst(EmpBurst {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    radius: aura_r,
+                    damage: EMP_NET_DAMAGE,
+                    stun_secs: EMP_NET_STUN_SECS,
+                });
+                self.overcharge_owned_structures(player_id, px, py, aura_r);
                 self.pending_events.push(GameEventDto::ParticleBurst {
                     x: px,
                     y: py,
@@ -955,51 +962,128 @@ impl World {
                     color: "#8a2be2".into(),
                 });
             }
-            SproutClass::Raider | SproutClass::Stalker | SproutClass::ApexStalker => {
+            SproutClass::BioArchitect => {
+                // EMP+: wider 7-tile radius, 2.5s stun, 45 dmg, and +50 HP
+                // repairs on nearby owned turrets/stations.
+                let emp_r = TILE_SIZE * EMP_PLUS_RADIUS_TILES;
+                self.emp_burst(EmpBurst {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    radius: emp_r,
+                    damage: EMP_PLUS_DAMAGE,
+                    stun_secs: EMP_PLUS_STUN_SECS,
+                });
+                self.repair_owned_turrets_and_stations(
+                    player_id,
+                    px,
+                    py,
+                    emp_r,
+                    EMP_PLUS_STRUCTURE_REPAIR,
+                );
+                self.overcharge_owned_structures(player_id, px, py, emp_r);
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "vine_net".into(),
+                    count: 22,
+                    color: "#a855f7".into(),
+                });
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: px,
+                    y: py - 24.0,
+                    text: "\u{26a1} EMP+".into(),
+                    color: "#a855f7".into(),
+                });
+            }
+            SproutClass::EcoMogul => {
+                // Eco-Surge: EMP stun 2.5s + 50 dmg, +8 Carbon Credits per
+                // enemy hit, and +25 energy on cast.
+                let hits = self.emp_burst(EmpBurst {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    radius: aura_r,
+                    damage: 50,
+                    stun_secs: EMP_PLUS_STUN_SECS,
+                });
+                if hits > 0 {
+                    let gain = ECO_SURGE_CREDITS_PER_HIT * (hits as f32);
+                    if let Some(p) = self.players.get_mut(&player_id) {
+                        p.credits += gain;
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: px,
+                        y: py - 24.0,
+                        text: format!("+{gain:.0} \u{2697} ECO-SURGE"),
+                        color: "#ffd700".into(),
+                    });
+                }
+                if let Some(p) = self.players.get_mut(&player_id) {
+                    p.energy = (p.energy + ECO_SURGE_ENERGY).min(100.0);
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px,
+                    y: py,
+                    particle: "vine_net".into(),
+                    count: 20,
+                    color: "#22d3ee".into(),
+                });
+            }
+            SproutClass::Raider => {
                 // Razor Dash: 45 damage along the dash line.
                 self.begin_dash(eid, dx, dy);
-                if class == SproutClass::ApexStalker {
-                    // Apex Stalker ability: vanish into camouflage for 3s.
-                    if let Some(e) = self.entity_mut(eid) {
-                        e.statuses.invisible = 3.0;
-                    }
+                self.dash_damage(DashStrike {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    damage: RAZOR_DASH_DAMAGE,
+                    cause: "razor_dash",
+                });
+            }
+            SproutClass::Stalker => {
+                // Razor Dash+: 65 damage along the path + 3 Seed Darts in a
+                // forward fan.
+                self.begin_dash(eid, dx, dy);
+                self.dash_damage(DashStrike {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    damage: RAZOR_DASH_PLUS_DAMAGE,
+                    cause: "razor_dash",
+                });
+                self.fire_dart_fan(player_id, px, py, dx, dy, RAZOR_DASH_DARTS);
+            }
+            SproutClass::ApexStalker => {
+                // Phantom Dash: 85 damage + 3s invisibility + 5 Seed Darts
+                // in a fan.
+                self.begin_dash(eid, dx, dy);
+                if let Some(e) = self.entity_mut(eid) {
+                    e.statuses.invisible = PHANTOM_INVIS_SECS;
                 }
-                let r = DASH_DURATION_SECS * WALK_SPEED * DASH_SPEED_MULTIPLIER;
-                let mut hits: Vec<EntityId> = Vec::new();
-                for &id in &self.grid.query_radius(
-                    px + dx * r * 0.5,
-                    py + dy * r * 0.5,
-                    r * 0.5 + TILE_SIZE,
-                ) {
-                    if id == eid {
-                        continue;
-                    }
-                    if let Some(e) = self.entity(id) {
-                        if e.kind.is_lumberjack_faction()
-                            || (e.kind == EntityKind::Sprout
-                                && e.body.owner().map(|o| o != player_id).unwrap_or(false))
-                        {
-                            hits.push(id);
-                        }
-                    }
-                }
-                for id in hits {
-                    let mut killed = false;
-                    if let Some(e) = self.entity_mut(id) {
-                        e.last_hit_by = Some(eid);
-                        killed = e.take_damage(RAZOR_DASH_DAMAGE);
-                    }
-                    if killed {
-                        if self.entity(id).map(|e| e.kind.is_lumberjack_faction()).unwrap_or(false) {
-                            self.kill_lumberjack(id, Some(player_id));
-                        } else {
-                            self.kill_sprout(id, Some(player_id), "razor_dash");
-                        }
-                    }
-                }
+                self.dash_damage(DashStrike {
+                    eid,
+                    player_id,
+                    px,
+                    py,
+                    dx,
+                    dy,
+                    damage: PHANTOM_DASH_DAMAGE,
+                    cause: "razor_dash",
+                });
+                self.fire_dart_fan(player_id, px, py, dx, dy, PHANTOM_DASH_DARTS);
             }
             SproutClass::GaiaTitan => {
-                // Titan Stomp: 90 AoE damage + 2.5s root + 3 free saplings.
+                // Titan Stomp: 90 AoE damage + 2.5s root + 3 free saplings
+                // + knockback.
                 let targets = self.grid.query_radius(px, py, aura_r);
                 for id in targets {
                     if id == eid {
@@ -1019,6 +1103,33 @@ impl World {
                             e.last_hit_by = Some(eid);
                             e.statuses.rooted = TITAN_STOMP_ROOT_SECS;
                             killed = e.take_damage(TITAN_STOMP_DAMAGE);
+                        }
+                        // Knockback: Sprouts ride the impulse channel;
+                        // Lumberjack-faction bodies (no impulse channel)
+                        // take a one-shot `moveBy` displacement away from
+                        // the stomp epicenter.
+                        if self
+                            .entity(id)
+                            .map(|e| e.kind == EntityKind::Sprout)
+                            .unwrap_or(false)
+                        {
+                            if let Some(e) = self.entity_mut(id) {
+                                combat::apply_knockback(e, px, py);
+                            }
+                        } else if let Some(e) = self.entity_mut(id) {
+                            let (kx, ky) = grid::clamp_to_world(
+                                e.x + (e.x - px).signum() * TITAN_STOMP_KNOCKBACK_UNITS,
+                                e.y + (e.y - py).signum() * TITAN_STOMP_KNOCKBACK_UNITS,
+                                e.radius(),
+                            );
+                            let old_tile = e.tile();
+                            e.x = kx;
+                            e.y = ky;
+                            let new_tile = e.tile();
+                            if old_tile != new_tile {
+                                self.grid.remove(old_tile.0, old_tile.1, id);
+                                self.grid.insert(new_tile.0, new_tile.1, id);
+                            }
                         }
                         if killed {
                             if is_lj {
@@ -1052,6 +1163,283 @@ impl World {
         self.pending_events.push(GameEventDto::SoundCue {
             cue: "ability".into(),
         });
+    }
+
+    /// Damages every enemy within the dash corridor from `(px, py)` along
+    /// `(dx, dy)`, resolving kills through the standard kill paths.
+    fn dash_damage(&mut self, s: DashStrike<'_>) {
+        let DashStrike {
+            eid,
+            player_id,
+            px,
+            py,
+            dx,
+            dy,
+            damage,
+            cause,
+        } = s;
+        let r = DASH_DURATION_SECS * WALK_SPEED * DASH_SPEED_MULTIPLIER;
+        let mut hits: Vec<EntityId> = Vec::new();
+        for &id in &self.grid.query_radius(
+            px + dx * r * 0.5,
+            py + dy * r * 0.5,
+            r * 0.5 + TILE_SIZE,
+        ) {
+            if id == eid {
+                continue;
+            }
+            if let Some(e) = self.entity(id) {
+                if e.kind.is_lumberjack_faction()
+                    || (e.kind == EntityKind::Sprout
+                        && e.body.owner().map(|o| o != player_id).unwrap_or(false))
+                {
+                    hits.push(id);
+                }
+            }
+        }
+        for id in hits {
+            let mut killed = false;
+            if let Some(e) = self.entity_mut(id) {
+                e.last_hit_by = Some(eid);
+                killed = e.take_damage(damage);
+            }
+            if killed {
+                if self
+                    .entity(id)
+                    .map(|e| e.kind.is_lumberjack_faction())
+                    .unwrap_or(false)
+                {
+                    self.kill_lumberjack(id, Some(player_id));
+                } else {
+                    self.kill_sprout(id, Some(player_id), cause);
+                }
+            }
+        }
+    }
+
+    /// Fires `count` Seed Darts in a forward fan from `(px, py)` along
+    /// `(dx, dy)` (ability darts cost no energy).
+    fn fire_dart_fan(
+        &mut self,
+        player_id: PlayerId,
+        px: f32,
+        py: f32,
+        dx: f32,
+        dy: f32,
+        count: u8,
+    ) {
+        if count == 0 {
+            return;
+        }
+        // Symmetric fan centered on the dash direction.
+        let spread = 0.11;
+        let half = ((count - 1) as f32) * 0.5;
+        for i in 0..count {
+            let angle = (i as f32 - half) * spread;
+            let (fdx, fdy) = rotate(dx, dy, angle);
+            self.fire_projectile(
+                player_id,
+                ProjectileKind::SeedDart,
+                px,
+                py,
+                fdx,
+                fdy,
+                SEED_DART_SPEED,
+                SEED_DART_DAMAGE,
+                0.7,
+                false,
+                None,
+                None,
+                false,
+            );
+        }
+    }
+
+    /// Overgrowth effect: instantly matures Saplings owned by `player_id`
+    /// within `radius` of `(px, py)`. Returns the number matured.
+    fn overgrowth_mature_saplings(
+        &mut self,
+        player_id: PlayerId,
+        px: f32,
+        py: f32,
+        radius: f32,
+    ) -> usize {
+        let targets = self.grid.query_radius(px, py, radius);
+        let mut matured = 0;
+        for id in targets {
+            let owner = self
+                .entity(id)
+                .and_then(|e| e.body.owner())
+                .filter(|o| *o == player_id);
+            if owner.is_some() {
+                if let Some(e) = self.entity_mut(id) {
+                    if let EntityBody::Tree {
+                        stage,
+                        age,
+                        growth_total,
+                        regrow_in,
+                        ..
+                    } = &mut e.body
+                    {
+                        if *stage == TreeStage::Sapling && regrow_in.is_none() {
+                            // Overgrowth matures the sapling outright
+                            // (DESIGN.md §4 Warden: "instantly
+                            // matures"), not just one stage to Young.
+                            *stage = TreeStage::Mature;
+                            e.max_hp = TreeStage::Mature.hp();
+                            e.hp = e.max_hp;
+                            *age = TREE_MATURE_AGE_SECS;
+                            *growth_total = 0.0;
+                            matured += 1;
+                        }
+                    }
+                }
+            }
+        }
+        matured
+    }
+
+    /// Repairs every structure owned by `player_id` within `radius` of
+    /// `(px, py)` for `amount` HP. Returns the total HP restored.
+    fn repair_owned_structures(
+        &mut self,
+        player_id: PlayerId,
+        px: f32,
+        py: f32,
+        radius: f32,
+        amount: u16,
+    ) -> u16 {
+        let targets = self.grid.query_radius(px, py, radius);
+        let mut healed = 0;
+        for id in targets {
+            let is_friendly_structure = self
+                .entity(id)
+                .map(|e| e.kind.is_structure() && e.body.owner() == Some(player_id))
+                .unwrap_or(false);
+            if !is_friendly_structure {
+                continue;
+            }
+            if let Some(e) = self.entity_mut(id) {
+                let before = e.hp;
+                e.hp = e.hp.saturating_add(amount).min(e.max_hp);
+                healed += e.hp - before;
+            }
+        }
+        healed
+    }
+
+    /// Repairs only turrets and police stations owned by `player_id`
+    /// (EMP+ target set). Returns the total HP restored.
+    fn repair_owned_turrets_and_stations(
+        &mut self,
+        player_id: PlayerId,
+        px: f32,
+        py: f32,
+        radius: f32,
+        amount: u16,
+    ) -> u16 {
+        let targets = self.grid.query_radius(px, py, radius);
+        let mut healed = 0;
+        for id in targets {
+            let is_target = self
+                .entity(id)
+                .map(|e| {
+                    matches!(
+                        e.kind,
+                        EntityKind::EcoTurret
+                            | EntityKind::SeedMortar
+                            | EntityKind::PoliceStation
+                            | EntityKind::SwatBarracks
+                            | EntityKind::EcoRangerOutpost
+                    ) && e.body.owner() == Some(player_id)
+                })
+                .unwrap_or(false);
+            if !is_target {
+                continue;
+            }
+            if let Some(e) = self.entity_mut(id) {
+                let before = e.hp;
+                e.hp = e.hp.saturating_add(amount).min(e.max_hp);
+                healed += e.hp - before;
+            }
+        }
+        healed
+    }
+
+    /// EMP burst: stuns and damages every enemy within `radius` of
+    /// `(px, py)`. Bulldozer Mechs use their longer EMP stun. Returns the
+    /// number of enemies hit.
+    fn emp_burst(&mut self, s: EmpBurst) -> usize {
+        let EmpBurst {
+            eid,
+            player_id,
+            px,
+            py,
+            radius,
+            damage,
+            stun_secs,
+        } = s;
+        let targets = self.grid.query_radius(px, py, radius);
+        let mut hits = 0;
+        for id in targets {
+            if id == eid {
+                continue;
+            }
+            let mut killed = false;
+            if let Some(e) = self.entity_mut(id) {
+                let enemy = e.kind.is_lumberjack_faction()
+                    || (e.kind == EntityKind::Sprout
+                        && e.body.owner().map(|o| o != player_id).unwrap_or(false));
+                if enemy {
+                    e.statuses.stunned = stun_secs;
+                    if let EntityBody::Lumberjack {
+                        kind: EntityKind::BulldozerMech,
+                        ..
+                    } = &e.body
+                    {
+                        e.statuses.stunned = EMP_BULLDOZER_STUN_SECS;
+                    }
+                    e.last_hit_by = Some(eid);
+                    killed = e.take_damage(damage);
+                    hits += 1;
+                }
+            }
+            if killed {
+                if self
+                    .entity(id)
+                    .map(|e| e.kind.is_lumberjack_faction())
+                    .unwrap_or(false)
+                {
+                    self.kill_lumberjack(id, Some(player_id));
+                } else {
+                    self.kill_sprout(id, Some(player_id), "emp_net");
+                }
+            }
+        }
+        hits
+    }
+
+    /// EMP overcharge: grants nearby owned structures the
+    /// +50% fire-rate overcharge window.
+    fn overcharge_owned_structures(
+        &mut self,
+        player_id: PlayerId,
+        px: f32,
+        py: f32,
+        radius: f32,
+    ) {
+        let targets = self.grid.query_radius(px, py, radius);
+        for id in targets {
+            let is_friendly_structure = self
+                .entity(id)
+                .map(|e| e.kind.is_structure() && e.body.owner() == Some(player_id))
+                .unwrap_or(false);
+            if is_friendly_structure {
+                if let Some(e) = self.entity_mut(id) {
+                    e.statuses.overcharged = EMP_OVERCHARGE_SECS;
+                }
+            }
+        }
     }
 
     fn begin_dash(&mut self, eid: EntityId, dx: f32, dy: f32) {
@@ -1089,6 +1477,7 @@ impl World {
                 p.credits += drop_credits as f32;
             }
             self.grant_xp_to(pid, lumberjack_kill_xp(kind));
+            self.record_kill_streak(pid);
         }
         // Juicy kill feedback: golden loot floating text + leaf burst.
         self.pending_events.push(GameEventDto::FloatingText {
@@ -1440,6 +1829,7 @@ impl World {
                 if let Some(p) = self.players.get_mut(&k) {
                     p.kills += 1;
                 }
+                self.record_kill_streak(k);
                 let progress = self
                     .players
                     .get(&victim_pid)
@@ -1471,6 +1861,8 @@ impl World {
 
         if let Some(p) = self.players.get_mut(&victim_pid) {
             p.deaths += 1;
+            // Death breaks the kill streak (Loop 2 milestones).
+            p.kill_streak = 0;
             // Record the run's high-water marks BEFORE resetting: the
             // account layer persists `xp.max(peak_xp)` / eco_score peaks so
             // a death right before disconnect never loses the run's best.
@@ -1524,6 +1916,42 @@ impl World {
         });
     }
 
+    /// Kill-streak milestones (Loop 2): every kill of a Lumberjack or enemy
+    /// Sprout advances the killer's consecutive streak; milestones at
+    /// 3/5/10/15/25 burst a golden floating text at the killer's position.
+    fn record_kill_streak(&mut self, pid: PlayerId) {
+        let streak = self
+            .players
+            .get_mut(&pid)
+            .map(|p| {
+                p.kill_streak = p.kill_streak.saturating_add(1);
+                p.kill_streak
+            })
+            .unwrap_or(0);
+        let text = match streak {
+            3 => Some("\u{1f525} 3x STREAK!"),
+            5 => Some("\u{26a1} 5x UNSTOPPABLE!"),
+            10 => Some("\u{1f451} 10x FOREST LEGEND!"),
+            15 => Some("\u{1f31f} 15x MYTHIC GUARDIAN!"),
+            25 => Some("\u{1f4a5} 25x ECO-GOD!"),
+            _ => None,
+        };
+        if let Some(text) = text {
+            let (x, y) = self
+                .players
+                .get(&pid)
+                .and_then(|p| p.entity_id)
+                .and_then(|eid| self.entity(eid).map(|e| (e.x, e.y - 24.0)))
+                .unwrap_or((0.0, 0.0));
+            self.pending_events.push(GameEventDto::FloatingText {
+                x,
+                y,
+                text: text.into(),
+                color: "#ffd700".into(),
+            });
+        }
+    }
+
     /// Grants XP to a player, raising evolution gates and level telemetry.
     pub(crate) fn grant_xp_to(&mut self, player_id: PlayerId, amount: u32) {
         let levels = self
@@ -1537,12 +1965,23 @@ impl World {
         self.metrics.level_ups += levels.len() as u32;
         let level = *levels.last().unwrap();
         // Keep the overhead Sprout entity's level in lockstep with the
-        // player's authoritative level (snapshot uses the body's value).
+        // player's authoritative level (snapshot uses the body's value),
+        // and grow the entity with the per-level stat package: +8 max HP
+        // per level above 1 (stacked on the class base) and +15 HP heal so
+        // every level-up feels rewarding.
         if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
             if let Some(entity) = self.entity_mut(eid) {
                 if let EntityBody::Sprout { level: body_level, .. } = &mut entity.body {
                     *body_level = level;
                 }
+                // +8 max HP per level above 1 (on top of the class base) and
+                // a +15 HP heal so every level-up feels rewarding.
+                let bonus = (levels.len() as u16) * LEVEL_UP_MAX_HP;
+                entity.max_hp = entity.max_hp.saturating_add(bonus);
+                entity.hp = entity
+                    .hp
+                    .saturating_add(LEVEL_UP_HEAL)
+                    .min(entity.max_hp);
             }
         }
         // Celebratory level-up fanfare at the sprout's position.
@@ -1555,7 +1994,7 @@ impl World {
             self.pending_events.push(GameEventDto::FloatingText {
                 x: px,
                 y: py - 20.0,
-                text: format!("\u{2b50} LEVEL {level}!"),
+                text: format!("\u{2b06} LEVEL {level}! +{LEVEL_UP_MAX_HP} Max HP"),
                 color: "#ffd700".into(),
             });
             self.pending_events.push(GameEventDto::ParticleBurst {
@@ -3665,6 +4104,15 @@ impl World {
             .map(|e| e.id)
             .collect();
 
+        // Decay structure statuses (EMP overcharge window) so it expires.
+        for &sid in &structure_ids {
+            if let Some(e) = self.entity_mut(sid) {
+                if e.statuses.overcharged > 0.0 {
+                    e.statuses.tick(DT);
+                }
+            }
+        }
+
         for sid in structure_ids {
             let Some(e) = self.entity(sid) else { continue };
             let (owner, slot) = match &e.body {
@@ -3754,11 +4202,20 @@ impl World {
                         .map(|p| p.unlocked_pips.tech)
                         .unwrap_or(0);
                     let is_mortar = pips >= 3;
-                    let interval = if is_mortar {
+                    let mut interval = if is_mortar {
                         ECO_TURRET_INTERVAL_SECS * 2.0
                     } else {
                         ECO_TURRET_INTERVAL_SECS
                     };
+                    // EMP overcharge (Bio-Engineer line `Space` ability):
+                    // +50% fire rate while the window is active.
+                    let overcharged = self
+                        .entity(sid)
+                        .map(|e| e.statuses.overcharged > 0.0)
+                        .unwrap_or(false);
+                    if overcharged {
+                        interval /= 1.0 + EMP_OVERCHARGE_FACTOR;
+                    }
                     let range = if is_mortar {
                         TILE_SIZE * SEED_MORTAR_RANGE_TILES
                     } else {
@@ -4208,6 +4665,16 @@ impl World {
             let Some(e) = self.entity(id) else { continue };
             let kind = e.kind;
             let (x, y) = (e.x, e.y);
+            // EMP stun (Bio-Engineer line `Space` ability): a stunned
+            // Lumberjack is frozen — no movement, no attacks — until the
+            // window expires. Statuses still tick below so the stun ends.
+            let stunned = e.statuses.stunned > 0.0;
+            if stunned {
+                if let Some(e) = self.entity_mut(id) {
+                    e.statuses.tick(DT);
+                }
+                continue;
+            }
             let (mut speed, attack_dmg, attack_secs) = (
                 lumberjack_speed(kind),
                 lumberjack_attack(kind).0,

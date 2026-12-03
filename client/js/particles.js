@@ -26,6 +26,7 @@ export class ParticleSystem {
     }
     this.next = 0;
     this.texts = [];
+    this.shockwaves = []; // Loop 4: level-up expanding glowing rings
     this.shakeTime = 0;
     this.shakeDuration = 0;
     this.shakeIntensity = 0;
@@ -74,6 +75,18 @@ export class ParticleSystem {
     T.recordParticles(count);
   }
 
+  /** Loop 4: crisp expanding glowing ring that fades out smoothly
+   *  (level-up shockwave; also usable for any radial burst tell). */
+  addShockwave(x, y, color = "#ffd700", maxRadius = 140, duration = 0.6) {
+    if (this.shockwaves.length > 8) this.shockwaves.shift(); // rate cap
+    this.shockwaves.push({ x, y, color, maxRadius, life: duration, maxLife: duration });
+  }
+
+  /** Level-up ring: gold shockwave centered on the evolving Sprout. */
+  triggerLevelUpRing(x, y) {
+    this.addShockwave(x, y, "#ffd700", 160, 0.7);
+  }
+
   addFloatingText(x, y, text, color = "#ffffff") {
     this.texts.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
     if (this.texts.length > 48) this.texts.shift();
@@ -107,6 +120,10 @@ export class ParticleSystem {
       t.y -= 34 * dt;
       if (t.life <= 0) this.texts.splice(i, 1);
     }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      this.shockwaves[i].life -= dt;
+      if (this.shockwaves[i].life <= 0) this.shockwaves.splice(i, 1);
+    }
     if (this.shakeTime > 0) this.shakeTime -= dt;
   }
 
@@ -122,6 +139,19 @@ export class ParticleSystem {
 
   /** Draw all particles/texts in world space; `ctx` transform is already camera-applied. */
   draw(ctx) {
+    for (const sw of this.shockwaves) { // Loop 4: shockwave rings
+      const q = 1 - sw.life / sw.maxLife;            // progress 0..1
+      const ease = 1 - (1 - q) * (1 - q);            // ease-out expansion
+      const r = 10 + (sw.maxRadius - 10) * ease;
+      const alpha = sw.life / sw.maxLife;            // smooth fade-out
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = sw.color;
+      ctx.shadowColor = sw.color; ctx.shadowBlur = 10 * alpha;
+      ctx.lineWidth = 1 + 4 * alpha;                 // crisp ring, thinning as it fades
+      ctx.beginPath(); ctx.arc(sw.x, sw.y, r, 0, 6.284); ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
     for (const p of this.pool) {
       if (!p.active || !p.style) continue;
       const alpha = Math.max(0, p.life / p.maxLife);
@@ -164,6 +194,7 @@ export class ParticleSystem {
   clear() {
     for (const p of this.pool) p.active = false;
     this.texts.length = 0;
+    this.shockwaves.length = 0;
     this.shakeTime = 0;
   }
 }

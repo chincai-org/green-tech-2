@@ -24,12 +24,31 @@ const PIP_COSTS = [40, 80, 140];
 // Controls line with <kbd> keycap styling (client/style.css #controls-guide kbd).
 const CONTROLS_LINE = "<kbd>WASD</kbd> · <kbd>Shift</kbd> Sprint · <kbd>Click</kbd>/<kbd>E</kbd> Chop · <kbd>1–5</kbd> Build · <kbd>Space</kbd> Skill · <kbd>G</kbd> Relic · <kbd>B</kbd> Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
+// Clean display names per boss kind (matches crates/sim step.rs
+// lumberjack_display_name) used when the snapshot label is absent.
+const BOSS_NAMES = { CeoPolluterBoss: "CEO Polluter", MegaLumberjack: "MEGA-LUMBERJACK" };
 // Hover tooltips per side-box branch row (DESIGN.md §3.2 pip effects).
 // Used as the native `title` fallback and as CSS ::after tooltip text.
 const BRANCH_TIPS = {
   Grove: "🌳 GROVE (Forestry & Sequestration)\nPip 1 (40⚗): Fast Saplings — growth 6.0s → 3.5s, chop yield +25%\nPip 2 (80⚗): Ancient World Tree — upgrade Mature Trees (1,000 HP, −4.0/s carbon, regrows when chopped)\nPip 3 (140⚗): Golden Eco-Shrine — upgrade Trees (−6.5/s carbon, heals allies, +2⚗/s credits)",
   Law: "🚓 LAW (Police & Fortifications)\nPip 1 (40⚗): Patrol Surge — officer cap 3 → 5, officers 150 HP & +35% speed\nPip 2 (80⚗): SWAT Barracks — stations 650 HP, cryo-net rounds (40% slow, 42 dmg)\nPip 3 (140⚗): Eco-Ranger Outpost — 220 HP energy shields, 55 dmg twin lasers, repairs nearby structures +8 HP/s",
   Tech: "⚡ TECH (Energy, Walls & Heavy Ordnance)\nPip 1 (40⚗): Overcharged Grid — solar capacitors +6⚡/s and +15% speed aura within 6 tiles\nPip 2 (80⚗): Poison Thorn Walls — Slot 4 walls 700 HP, stackable 8 dmg/s bio-poison\nPip 3 (140⚗): Seed Mortar Artillery — Slot 5 becomes long-range mortars (16-tile range, 45 AoE dmg, spawns Saplings)" };
+// Rich per-class Space-skill tooltips (bottom SKILL slot). Name, effect,
+// energy cost (25⚡ = ABILITY_ENERGY_COST, crates/sim) and cooldown (seconds,
+// SproutClass::ability_cooldown_secs) for every one of the 10 classes.
+// Keys use the wire names (serde-camelCase Rust variants) exactly as
+// SelfHudState.sprout_class delivers them.
+const SKILL_TIPS = {
+  Sproutling: "🌱 Sproutling — Leaf Dash (25⚡ · 6s CD)\n3× speed lunge toward the aim direction dealing 25 AoE leaf-burst damage through enemies hit. Evolve at Lv.5 to unlock stronger path skills.",
+  Warden: "🛡️ Warden — Overgrowth (25⚡ · 14s CD)\nInstantly matures your Saplings within 5 tiles and heals you 35 HP. Warden also harvests +20% wood.",
+  GroveWarden: "🌳 Grove Warden — Overgrowth (25⚡ · 14s CD)\nSame mature-and-heal burst, on a tougher body (240 HP): your structures within 8 tiles also gain +25% armor.",
+  GaiaTitan: "🌍 Gaia Titan — Titan Stomp (25⚡ · 14s CD)\n90 AoE damage, roots enemies 2.5s, and plants 3 free Saplings. Titan is knockback-immune with AoE melee.",
+  BioEngineer: "🧬 Bio-Engineer — EMP Vine-Net (25⚡ · 15s CD)\nStuns enemies and disables enemy turrets within 5 tiles for 2.5s (Bulldozers 3s). You also build −20% cheaper.",
+  BioArchitect: "🔬 Bio-Architect — EMP Vine-Net (25⚡ · 15s CD)\nThe same 5-tile stun net, on the builder body: turret cap 2→4, station cap 3→5, still −20% build cost.",
+  EcoMogul: "💰 Eco-Mogul — EMP Vine-Net+ (25⚡ · 15s CD)\nEMP stun net that also overcharges your turrets +50% fire rate; every owned structure pays you +0.5⚡/s passively.",
+  Raider: "🗡️ Raider — Razor Dash (25⚡ · 8s CD)\n3× speed dash dealing 45 damage through every target on the line. Raider also gains +15% sprint speed and ranged Seed Darts.",
+  Stalker: "🐾 Woodland Stalker — Razor Dash (25⚡ · 8s CD)\nThe 45-damage dash on the hunter body: dual Seed Darts on primary and +25% damage to structures & bountied players.",
+  ApexStalker: "⚡ Apex Stalker — Razor Dash++ (25⚡ · 8s CD)\nThe 45-damage dash plus 3s of camouflage on activation. Primary fires a 3-round Seed Burst (80 melee)." };
 const el = (id) => document.getElementById(id);
 
 // Kill-feed wit layer (04 §3.4 CAUSE_VERB): client-side presentational PRNG
@@ -176,7 +195,7 @@ export class HudController {
     this._updateControlsGuide(selfState);
     this._updatePips(selfState.unlocked_pips, selfState.carbon_credits);
     this._updateClassShowcase(selfState);
-    this._updateBossBanner(entities);
+    this._updateBossBanner(entities, selfState);
     this.setSelectedSlot(selectedSlot === undefined ? this.selectedSlot : selectedSlot);
   }
 
@@ -289,28 +308,49 @@ export class HudController {
     const credits = el("credits-pill"); if (credits) credits.textContent = `${selfState.carbon_credits ?? 0} ⚗`;
     const remaining = selfState.ability_cooldown_remaining ?? 0;
     const ready = remaining <= 0 && (selfState.energy ?? 0) >= 25;
+    const ability = CLASS_ABILITY[name] ?? "Skill";
     const badge = el("ability-badge");
-    badge.textContent = ready ? "Ready ⚡" : `${remaining.toFixed(1)}s`;
+    // Badge shows the exact current skill name while ready; the countdown
+    // replaces it on cooldown so the player sees exactly when it returns.
+    badge.textContent = ready ? `${ability} ⚡` : `${ability} ${remaining.toFixed(1)}s`;
     badge.classList.toggle("ready", ready); badge.classList.toggle("on-cooldown", remaining > 0);
-    const slot = el("ability-slot"); if (slot) { slot.classList.toggle("ready", ready); slot.classList.toggle("on-cooldown", remaining > 0); }
+    const slot = el("ability-slot"); if (slot) { slot.classList.toggle("ready", ready); slot.classList.toggle("on-cooldown", remaining > 0);
+      // Keep the rich hover tooltip (CSS ::after) live for the current
+      // class: exact skill name, effect, energy cost (25⚡) and cooldown.
+      const tip = SKILL_TIPS[name] ?? SKILL_TIPS.Sproutling;
+      if (slot.dataset.tip !== tip) slot.dataset.tip = tip; }
   }
 
-  _updateBossBanner(entities) {
+  /** Boss telemetry banner: clean boss name + live HP readout. `selfState`
+   *  is accepted for parity with the other _update* helpers; the banner is
+   *  fully informative from the tracked boss entity alone. */
+  _updateBossBanner(entities, selfState) {
     const banner = el("boss-hp-banner");
+    if (!banner) return;
     const boss = entities?.find ? entities.find((e) => BOSS_KINDS.has(e.kind)) : null;
     if (!boss) { banner.classList.add("hidden"); return; }
     banner.classList.remove("hidden");
     const icon = boss.kind === "MegaLumberjack" ? "🔥" : "🏭"; // 🏭 CEO Polluter / 🔥 Mega-Lumberjack
+    // Prefer the snapshot label, then the clean per-kind name, then the raw kind.
+    const name = boss.label || BOSS_NAMES[boss.kind] || boss.kind;
     const maxHp = Math.max(1, boss.max_hp);
-    const pct = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
-    const enraged = boss.hp / maxHp <= 0.5;
-    el("boss-hp-name").textContent = `${icon} ${boss.label || boss.kind} — ${pct.toFixed(0)}%${enraged ? " ⚡ ENRAGED" : ""}`;
+    const hp = Math.max(0, boss.hp);
+    const pct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
+    const enraged = hp / maxHp <= 0.5;
+    el("boss-hp-name").textContent =
+      `${icon} ${name} — ${hp}/${maxHp} HP (${pct.toFixed(0)}%)${enraged ? " ⚡ ENRAGED" : ""}`;
     const fill = el("boss-hp-fill");
-    fill.style.width = `${pct.toFixed(1)}%`;
-    fill.classList.toggle("enraged", enraged);
+    if (fill) {
+      fill.style.width = `${pct.toFixed(1)}%`;
+      fill.classList.toggle("enraged", enraged);
+    }
   }
 
-  updateRadar(leaderboard, activeBounties, selfPlayerId) {
+  /** Leaderboard + bounty board refresh (RadarAndLeaderboard snapshot).
+   *  Each row shows the player's class emoji (sprout_class, wire name) and
+   *  the local player's row is highlighted with both the .self accent and an
+   *  explicit (YOU) marker. */
+  updateLeaderboard(leaderboard, activeBounties, selfPlayerId) {
     const list = el("leaderboard-list");
     list.innerHTML = "";
     const top = (leaderboard ?? []).slice(0, 5);
@@ -318,8 +358,12 @@ export class HudController {
     if (selfPlayerId != null && !top.some((e) => e.player_id === selfPlayerId)) { const self = (leaderboard ?? []).find((e) => e.player_id === selfPlayerId); if (self) top.push(self); }
     for (const entry of top) {
       const li = document.createElement("li");
-      if (entry.player_id === selfPlayerId) li.classList.add("self");
-      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${entry.supporter_badge ? "👑 " : ""}${escapeHtml(entry.display_name)}</span><span>${entry.eco_score}</span>`;
+      const isSelf = entry.player_id === selfPlayerId;
+      if (isSelf) li.classList.add("self");
+      const cls = typeof entry.sprout_class === "string" ? entry.sprout_class : null;
+      const classEmoji = cls && CLASS_EMOJI[cls] ? `${CLASS_EMOJI[cls]} ` : "";
+      const youTag = isSelf ? " <b>(YOU)</b>" : "";
+      li.innerHTML = `<span class="lb-rank">${entry.rank}.</span><span>${classEmoji}${entry.supporter_badge ? "👑 " : ""}${escapeHtml(entry.display_name)}${youTag}</span><span>${entry.eco_score}</span>`;
       if (this.onPlaceBounty && entry.player_id !== selfPlayerId) {
         const btn = document.createElement("button");
         btn.className = "btn-bounty"; btn.textContent = "+💰";
@@ -337,6 +381,11 @@ export class HudController {
       const li = document.createElement("li");
       li.textContent = `💰 ${b.target_name} — ${b.amount} credits`;
       bountyList.appendChild(li); }
+  }
+
+  /** Legacy entry point (main.js): delegates to updateLeaderboard. */
+  updateRadar(leaderboard, activeBounties, selfPlayerId) {
+    this.updateLeaderboard(leaderboard, activeBounties, selfPlayerId);
   }
 
   showEvolutionPrompt(level, options) {
@@ -440,4 +489,4 @@ export class HudController {
     if (box) box.classList.toggle("selected", slot === this.selectedSlot); }
 }
 
-export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor };
+export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor, SKILL_TIPS };

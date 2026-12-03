@@ -18,7 +18,23 @@ export class AudioEngine {
     this._noiseBuf = null;
     this._step = 0;
     this.ducked = false; // one master-gain duck at a time (04 §4.5.2)
+    // Persisted mute toggle (Loop 8): "1" = muted, anything else = audible.
+    this.muted = false;
+    try { this.muted = localStorage.getItem("gt2_muted") === "1"; } catch (_) { /* storage blocked */ }
     this._unlock();
+  }
+
+  isMuted() {
+    return !!this.muted;
+  }
+
+  /** Persisted mute toggle: silences cues, footsteps and the ambient pad.
+   *  Telemetry (T.recordAudioCue) still fires so playtest traces stay honest. */
+  setMuted(muted) {
+    this.muted = !!muted;
+    try { localStorage.setItem("gt2_muted", this.muted ? "1" : "0"); } catch (_) { /* storage blocked */ }
+    if (this.master) this.master.gain.value = this.muted ? 0 : (this.enabled ? 0.35 : 0);
+    if (this.muted) { try { this.footstep.pause(); } catch (_) { /* not playing */ } }
   }
 
   _unlock() {
@@ -135,6 +151,7 @@ export class AudioEngine {
   /** Procedural cue dispatch: chop, plant, laser, upgrade, bounty, thunder, ability, evolve, boss, turret. */
   playCue(cue) {
     T.recordAudioCue(cue);
+    if (this.muted) { T.recordAudioDropped(); return; }
     if (!this.ctx || !this.enabled || this.ctx.state !== "running") { T.recordAudioDropped(); return; }
     const t = this._now();
     switch (cue) {
@@ -180,6 +197,32 @@ export class AudioEngine {
           this._osc("triangle", f, t + i * 0.08, 0.35, 0.2));
         this._osc("sine", 523.25, t, 0.5, 0.24, 1046.5);
         this._osc("sine", 2093.0, t + 0.45, 0.4, 0.1);
+        break;
+      case "level_up": // bright ascending 4-note arpeggio: C5 -> E5 -> G5 -> C6
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+          this._osc("triangle", f, t + i * 0.09, 0.28, 0.24));
+        this._osc("sine", 2093.0, t + 0.30, 0.35, 0.09); // sparkle tail on the octave
+        break;
+      case "crit": // crisp high-pitched sparkle chime
+        [2637.0, 3520.0, 4186.0].forEach((f, i) =>
+          this._osc("sine", f, t + i * 0.03, 0.18, 0.16, f * 0.8));
+        this._noiseBP(t, 0.06, 0.25, 6000, 12, 3000);
+        break;
+      case "boss_alert": // deep dramatic low-brass warning chord
+        [65.41, 82.41, 98.0, 130.81].forEach((f, i) => {
+          this._osc("sawtooth", f, t, 0.85, 0.26 - i * 0.03, f * 0.98);
+          this._osc("square", f / 2, t, 0.85, 0.14, f * 0.49);
+        });
+        this._osc("sine", 32.7, t, 0.9, 0.34, 30);
+        this.duck(0.22, 200);
+        break;
+      case "streak": // triumphant 3-note fanfare: C5 -> E5 -> G5 (held)
+        [523.25, 659.25, 783.99].forEach((f, i) => {
+          const dur = i === 2 ? 0.55 : 0.22;
+          this._osc("sawtooth", f, t + i * 0.12, dur, 0.16);
+          this._osc("triangle", f, t + i * 0.12, dur, 0.2);
+        });
+        this._osc("sine", 1567.98, t + 0.30, 0.4, 0.08); // G6 shine on the final note
         break;
       case "boss": // low pulsing warning horn
         for (let i = 0; i < 3; i++) {
@@ -267,7 +310,7 @@ export class AudioEngine {
 
   /** Footstep loop while the local player moves (original footstep.mp3). */
   updateFootsteps(moving, sprint = false, dt = 0) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.muted) return;
     if (!moving) { this.footstepTimer = 0; return; }
     this.footstepTimer -= dt;
     if (this.footstepTimer <= 0) {
@@ -312,6 +355,6 @@ export class AudioEngine {
 
   setEnabled(on) {
     this.enabled = !!on;
-    if (this.master) this.master.gain.value = on ? 0.35 : 0;
+    if (this.master) this.master.gain.value = (on && !this.muted) ? 0.35 : 0;
   }
 }

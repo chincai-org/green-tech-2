@@ -16,7 +16,18 @@ const STRUCT = { PoliceStation: { color: "#ff0000", badge: "P" }, SwatBarracks: 
 // Mature Tree is an upgrade, not a blocked placement.
 const BLOCKING_KINDS = new Set(["Rock", "OvergrowthPatch", "PoliceStation", "SwatBarracks", "EcoRangerOutpost", "SolarPanel", "WindCapacitor", "VineWall", "PoisonThornWall", "EcoTurret", "SeedMortar"]);
 // Per-structure effect radius shown while placing (px, screen == world units).
-const GHOST_RINGS = { 0: { r: 192, rgba: "rgba(80,255,120,0.5)" }, 1: { r: 320, rgba: "rgba(0,229,255,0.5)" }, 2: { r: 384, rgba: "rgba(255,215,0,0.5)" }, 4: { r: 768, rgba: "rgba(64,224,208,0.55)" } };
+// Loop 6: smart build placement rings — Police Station 10 tiles, Solar Panel
+// 6 tiles, Eco-Turret 12 tiles (16 tiles with TECH >= 3 pips).
+const GHOST_RINGS = { 0: { r: 192, rgba: "rgba(80,255,120,0.5)" } };
+const GHOST_RANGE_TILES = { 1: 10, 2: 6, 4: 12 };
+const GHOST_RANGE_RGBA = { 1: "rgba(0,229,255,0.5)", 2: "rgba(255,215,0,0.5)", 4: "rgba(64,224,208,0.55)" };
+// Loop 7: edge-only climate vignette tints (max alpha 0.14 for clarity).
+const CLIMATE_VIGNETTE = {
+  GaiaBloom: "255,199,158",               // soft pink-gold
+  AcidRain: "176,200,90",                // toxic amber-green
+  MegaLumberjackBoss: "255,120,70",      // warm ember-red
+  ClimateCatastrophe: "255,120,70",      // warm ember-red
+};
 const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, GoldenEcoShrine: 70 };
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
@@ -183,6 +194,7 @@ export class Renderer {
     const tint = state.climate && CLIMATE_TINTS[state.climate.active_event];
     if (tint) { ctx.fillStyle = tint; ctx.fillRect(0, 0, this.w, this.h); }
     this._climateAtmosphere(ctx, state, now);
+    this._climateVignette(ctx, state, now);
     if (state.climate?.active_event === "ClimateCatastrophe") this._catastropheVignette(ctx, now);
     this._offscreenBossArrows(ctx, state, this.camera.x + shake.x, this.camera.y + shake.y, this.w, this.h);
     this._compass(ctx, state); }
@@ -199,6 +211,21 @@ export class Renderer {
     ctx.strokeStyle = `rgba(255,60,30,${(0.25 + 0.3 * Math.abs(pulse)).toFixed(3)})`;
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore(); }
+  /** Loop 7: subtle edge-only radial vignette tinted by the active climate
+   *  event. Max opacity 0.14 (with a gentle breathing) so gameplay clarity
+   *  stays crisp — the center of the screen stays completely clear. */
+  _climateVignette(ctx, state, now) {
+    const rgb = CLIMATE_VIGNETTE[state?.climate?.active_event];
+    if (!rgb) return;
+    const breathe = 0.10 + 0.04 * (0.5 + 0.5 * Math.sin(now * 0.0016)); // 0.10..0.14
+    const w = this.w, h = this.h, maxR = Math.hypot(w, h) / 2;
+    const grad = ctx.createRadialGradient(w / 2, h / 2, maxR * 0.72, w / 2, h / 2, maxR);
+    grad.addColorStop(0, `rgba(${rgb},0)`);
+    grad.addColorStop(1, `rgba(${rgb},${breathe.toFixed(3)})`);
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
     ctx.restore(); }
   _pruneTrackedIds(entities) { // keep only IDs present in this snapshot: never wipe live hit flashes
     const seen = new Set(entities.map((e) => e.id));
@@ -382,6 +409,15 @@ export class Renderer {
         for (let i = 0; i < 3; i++) { const q = (p + i / 3) % 1, r = size * 0.35 + q * size * 0.85;
           ctx.globalAlpha = 0.55 * (1 - q); ctx.lineWidth = 3;
           ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.stroke(); }
+        ctx.restore(); }
+      { // Loop 5: gentle breathing golden healing aura ring hugging the shrine
+        const t = performance.now(), pulse = 0.5 + 0.5 * Math.sin(t * 0.0022);
+        const r = size * 0.68 + 6 * pulse;
+        ctx.save(); ctx.strokeStyle = "rgba(255,223,120,0.7)"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 14 * pulse;
+        ctx.lineWidth = 2.5 + 1.5 * pulse;
+        ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.stroke();
+        ctx.globalAlpha = 0.06 + 0.05 * pulse; ctx.fillStyle = "#ffd700";
+        ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 6.284); ctx.fill();
         ctx.restore(); }
       if (e.owner_id != null && e.owner_id === state?.self_state?.player_id) {
         // Dashed golden Sanctuary Healing Zone (180px) + Home Base label.
@@ -700,6 +736,12 @@ export class Renderer {
     ctx.translate(s.x, s.y); ctx.rotate(angle);
     ctx.strokeStyle = ring; ctx.lineWidth = isMortar ? 4 : 3; ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.003));
     ctx.beginPath(); ctx.arc(0, 0, R + 4, 0, 6.284); ctx.stroke(); ctx.globalAlpha = 1;
+    if (isMortar) { // Loop 5: heavy dual-ring artillery base (counter-rotating second ring)
+      const p2 = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.0022 + 1.5708));
+      ctx.strokeStyle = ring; ctx.lineWidth = 3; ctx.globalAlpha = p2 * 0.8;
+      ctx.setLineDash([10, 6]); ctx.lineDashOffset = (now * 0.02) % 16;
+      ctx.beginPath(); ctx.arc(0, 0, R + 11, 0, 6.284); ctx.stroke();
+      ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.globalAlpha = 1; }
     // Heavier dark-emerald octagonal plate for the mortar, steel-blue for the turret.
     ctx.fillStyle = isMortar ? "#0f3d2e" : "#2e3d4d"; ctx.strokeStyle = "rgba(0,0,0,0.65)"; ctx.lineWidth = isMortar ? 3 : 2;
     ctx.beginPath();
@@ -710,10 +752,13 @@ export class Renderer {
       ctx.fillStyle = "#b8860b"; ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 1.5;
       for (const fy of [-13, 13]) { ctx.beginPath(); ctx.moveTo(2, fy - 5); ctx.lineTo(16, fy); ctx.lineTo(2, fy + 5); ctx.closePath(); ctx.fill(); ctx.stroke(); }
       // Thick mortar barrel with a dark muzzle cup (recoil pulse when firing).
+      // Loop 5: heavier artillery barrel (thicker body + twin recoil rails).
       const recoil = 2 * Math.abs(Math.sin(now * 0.003));
-      ctx.fillStyle = "#1b4d38"; ctx.fillRect(4 - recoil, -6, 30, 12);
-      ctx.strokeStyle = "#0a2418"; ctx.lineWidth = 2; ctx.strokeRect(4 - recoil, -6, 30, 12);
-      ctx.fillStyle = "#0a2418"; ctx.fillRect(26 - recoil, -7.5, 8, 15); // muzzle cup
+      ctx.fillStyle = "#1b4d38"; ctx.fillRect(4 - recoil, -8, 34, 16);
+      ctx.strokeStyle = "#0a2418"; ctx.lineWidth = 2.5; ctx.strokeRect(4 - recoil, -8, 34, 16);
+      ctx.strokeStyle = "#2f6d4f"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(6 - recoil, -8); ctx.lineTo(6 - recoil, 8); ctx.moveTo(30 - recoil, -8); ctx.lineTo(30 - recoil, 8); ctx.stroke(); // recoil rails
+      ctx.fillStyle = "#0a2418"; ctx.fillRect(28 - recoil, -9.5, 10, 19); // muzzle cup
       ctx.fillStyle = "#50e07a"; ctx.shadowColor = "#50e07a"; ctx.shadowBlur = 6; // emerald charge core
       ctx.beginPath(); ctx.arc(0, 0, 9.6, 0, 6.284); ctx.fill(); ctx.shadowBlur = 0;
       ctx.fillStyle = "#c5ffd9"; ctx.beginPath(); ctx.arc(-2, -2, 4.2, 0, 6.284); ctx.fill();
@@ -736,7 +781,18 @@ export class Renderer {
     ctx.fillStyle = isVine ? "#ffffff" : "#ffd700"; ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 1; // 4 sharp thorns
     for (const [tx, ty, a] of [[s.x - 14, s.y - 15, -0.5], [s.x + 14, s.y - 15, 0.5], [s.x - 17, s.y + 6, -2.6], [s.x + 17, s.y + 6, 2.6]]) {
       ctx.save(); ctx.translate(tx, ty); ctx.rotate(a); ctx.beginPath(); ctx.moveTo(0, 5); ctx.lineTo(-3.5, -1); ctx.lineTo(0, -8); ctx.lineTo(3.5, -1); ctx.closePath();
-      ctx.fill(); ctx.stroke(); ctx.restore(); } }
+      ctx.fill(); ctx.stroke(); ctx.restore(); }
+    if (!isVine) { // Loop 5: glowing violet-green thorn barbs around the wall edges
+      const now = performance.now(), pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.004));
+      ctx.save(); ctx.shadowColor = "#7b2fbf"; ctx.shadowBlur = 9 * pulse; ctx.lineWidth = 1;
+      for (const [bx, by, a] of [[s.x - 26, s.y - 4, -1.2], [s.x - 20, s.y + 16, 2.4], [s.x, s.y - 21, -0.35], [s.x + 26, s.y - 4, 1.2], [s.x + 20, s.y + 16, -2.4], [s.x, s.y + 20, 3.0]]) {
+        ctx.save(); ctx.translate(bx, by); ctx.rotate(a);
+        ctx.globalAlpha = 0.75 + 0.25 * pulse;
+        ctx.fillStyle = "#9acd32"; // toxic green barb core
+        ctx.beginPath(); ctx.moveTo(0, 4.5); ctx.lineTo(-3, -1); ctx.lineTo(0, -8.5); ctx.lineTo(3, -1); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "rgba(181,124,224,0.9)"; // violet barb outline
+        ctx.stroke(); ctx.restore(); }
+      ctx.restore(); } }
   _lumberjack(ctx, e, s, now = performance.now()) {
     const [scale, tint, aura] = LJ[e.kind] || LJ.RegularLumberjack, size = 48 * scale;
     if (aura) this._queueAura(s.x, s.y, size * 0.6, this._hexA(aura, 0.3));
@@ -1160,21 +1216,43 @@ export class Renderer {
       if (ghost.slot === 0 && e.kind === "Tree" && e.owner_id != null && e.owner_id === pid && e.tree_stage === "Mature") { upgrade = true; break; }
       if (BLOCKING_KINDS.has(e.kind) || e.kind === "Tree") { blocked = true; break; } }
     const ok = inRange && !blocked, color = ok ? "#00ff00" : "#ff0000";
+    // Loop 6: affordability tint — red if `ghost.affordable === false`, emerald
+    // when affordable; falls back to the legacy placement-validity colors when
+    // the caller doesn't supply an affordability flag.
+    const affordTint = ghost.affordable === false ? "#ff4757" : ghost.affordable === true ? "#50fa7b" : null;
+    const unaffordable = affordTint === "#ff4757";
+    const affordColor = affordTint || color;
     ctx.save(); ctx.setLineDash([10, 8]); ctx.lineWidth = 2; ctx.strokeStyle = inRange ? "rgba(0,255,0,0.6)" : "rgba(255,0,0,0.6)";
     ctx.beginPath(); ctx.arc(c.x, c.y, BUILD_RANGE, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
-    // Per-structure effect radius, centered on the hovered tile.
+    // Loop 6: smart placement effect-range preview — actual effect radii keyed
+    // by structure kind, 16-tile turret range when TECH >= 3 pips are unlocked.
+    const tech = state?.self_state?.unlocked_pips?.tech ?? 0;
+    const rangeKind = { 1: "PoliceStation", 2: "SolarPanel", 4: "EcoTurret" }[ghost.slot];
+    if (rangeKind) {
+      const rangePx = (rangeKind === "EcoTurret" && tech >= 3 ? 16 : GHOST_RANGE_TILES[ghost.slot]) * TILE;
+      const rgba = GHOST_RANGE_RGBA[ghost.slot];
+      ctx.setLineDash([12, 9]); ctx.strokeStyle = rgba; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(s.x, s.y, rangePx, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = 0.05; ctx.fillStyle = rgba; ctx.beginPath(); ctx.arc(s.x, s.y, rangePx, 0, 6.284); ctx.fill();
+      ctx.globalAlpha = 1; }
+    // Legacy per-structure effect radius (sapling growth ring), centered on the hovered tile.
     const ring = GHOST_RINGS[ghost.slot];
     if (ring) { ctx.setLineDash([12, 9]); ctx.strokeStyle = ring.rgba; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(s.x, s.y, ring.r, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
       ctx.globalAlpha = 0.05; ctx.fillStyle = ring.rgba; ctx.beginPath(); ctx.arc(s.x, s.y, ring.r, 0, 6.284); ctx.fill(); }
-    ctx.globalAlpha = 0.45; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
-    ctx.globalAlpha = 0.15; ctx.fillStyle = color; ctx.fillRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
+    ctx.globalAlpha = 0.45; ctx.strokeStyle = affordTint || color; ctx.lineWidth = 3; ctx.strokeRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
+    ctx.globalAlpha = 0.15; ctx.fillStyle = affordTint || color; ctx.fillRect(s.x - TILE / 2, s.y - TILE / 2, TILE, TILE);
     ctx.globalAlpha = 1;
-    this._ghostIcon(ctx, s, ghost.slot, color);
+    this._ghostIcon(ctx, s, ghost.slot, affordTint || color);
     const label = upgrade ? (GHOST_LABELS[0] + " → upgrade") : (GHOST_LABELS[ghost.slot] || "");
     ctx.font = "bold 13px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
     ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3; ctx.strokeText(label, s.x, s.y - TILE / 2 - 8);
-    ctx.fillStyle = color; ctx.fillText(label, s.x, s.y - TILE / 2 - 8); ctx.restore(); }
+    ctx.fillStyle = affordTint || color; ctx.fillText(label, s.x, s.y - TILE / 2 - 8);
+    if (unaffordable) { // Loop 6: unaffordable cost hint under the ghost label
+      const warn = "✖ Not enough resources";
+      ctx.strokeText(warn, s.x, s.y + TILE / 2 + 16);
+      ctx.fillStyle = affordColor; ctx.fillText(warn, s.x, s.y + TILE / 2 + 16); }
+    ctx.restore(); }
   _ghostIcon(ctx, s, slot, color) { // translucent preview of the structure inside the hovered tile
     ctx.save(); ctx.globalAlpha = 0.5; ctx.translate(s.x, s.y);
     ctx.strokeStyle = color; ctx.lineWidth = 2;

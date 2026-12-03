@@ -190,9 +190,12 @@ pub const RAIDER_SPEED_BONUS: f32 = 0.15;
 pub const TITAN_STOMP_DAMAGE: u16 = 90;
 pub const TITAN_STOMP_ROOT_SECS: f32 = 2.5;
 pub const TITAN_STOMP_SAPLINGS: u8 = 3;
+/// One-shot `moveBy` displacement applied to Lumberjack-faction bodies hit
+/// by Titan Stomp (axis-wise, away from the epicenter).
+pub const TITAN_STOMP_KNOCKBACK_UNITS: f32 = 96.0;
 /// Bio-Engineer EMP Vine-Net: stun radius / duration.
 pub const EMP_NET_RADIUS_TILES: f32 = 5.0;
-pub const EMP_NET_STUN_SECS: f32 = 2.5;
+pub const EMP_NET_STUN_SECS: f32 = 2.0;
 /// Bulldozer Mech is stunned 3s by EMP (`DESIGN.md` §5.2).
 pub const EMP_BULLDOZER_STUN_SECS: f32 = 3.0;
 /// Eco-Mogul EMP overcharge (+50% friendly turret fire rate).
@@ -200,10 +203,42 @@ pub const EMP_OVERCHARGE_FACTOR: f32 = 0.5;
 /// Warden Overgrowth: instantly matures Saplings in 5-tile radius + 35 HP heal.
 pub const OVERGROWTH_RADIUS_TILES: f32 = 5.0;
 pub const OVERGROWTH_HEAL: u16 = 35;
+/// Grove Warden Overgrowth+: mature Saplings + 60 HP self-heal + repair
+/// nearby owned structures (+40 HP).
+pub const OVERGROWTH_PLUS_HEAL: u16 = 60;
+pub const OVERGROWTH_PLUS_STRUCTURE_REPAIR: u16 = 40;
 /// Dash / Razor Dash speed multiplier and duration; dash i-frames.
 pub const DASH_SPEED_MULTIPLIER: f32 = 3.0;
-pub const RAZOR_DASH_DAMAGE: u16 = 45;
 pub const DASH_DURATION_SECS: f32 = 0.35;
+/// Leaf Dash (Sproutling) damage along the dash path.
+pub const LEAF_DASH_DAMAGE: u16 = 25;
+/// Razor Dash damage: Raider 45, Stalker 65, ApexStalker 85.
+pub const RAZOR_DASH_DAMAGE: u16 = 45;
+pub const RAZOR_DASH_PLUS_DAMAGE: u16 = 65;
+pub const PHANTOM_DASH_DAMAGE: u16 = 85;
+/// Seed Darts fired by the Stalker (3) / ApexStalker (5) ability fan.
+pub const RAZOR_DASH_DARTS: u8 = 3;
+pub const PHANTOM_DASH_DARTS: u8 = 5;
+pub const PHANTOM_INVIS_SECS: f32 = 3.0;
+/// Bio-Engineer EMP Vine-Net damage.
+pub const EMP_NET_DAMAGE: u16 = 30;
+/// EMP overcharge duration on friendly structures (matches the EMP stun
+/// window; +50% turret fire rate while active).
+pub const EMP_OVERCHARGE_SECS: f32 = 2.5;
+/// Bio-Architect EMP+ radius (7 tiles), stun, damage and repair.
+pub const EMP_PLUS_RADIUS_TILES: f32 = 7.0;
+pub const EMP_PLUS_STUN_SECS: f32 = 2.5;
+pub const EMP_PLUS_DAMAGE: u16 = 45;
+pub const EMP_PLUS_STRUCTURE_REPAIR: u16 = 50;
+/// Eco-Mogul Eco-Surge: EMP stun/damage, +8 credits per enemy hit,
+/// +25 energy on cast.
+pub const ECO_SURGE_CREDITS_PER_HIT: f32 = 8.0;
+pub const ECO_SURGE_ENERGY: f32 = 25.0;
+/// Per-level stat growth: +8 max HP per level above 1, +15 HP heal on
+/// every level-up, +3% melee damage per level above 1.
+pub const LEVEL_UP_MAX_HP: u16 = 8;
+pub const LEVEL_UP_HEAL: u16 = 15;
+pub const LEVEL_MELEE_DMG_PER_LEVEL: f32 = 0.03;
 /// Apex Stalker camouflage while sprinting (renderer flag; sim sets `slowed`-free
 /// channel via entity flags).
 pub const SEED_BURST_PROJECTILES: u8 = 3;
@@ -385,10 +420,10 @@ pub const OVERGROWTH_XP: u32 = 15;
 // XP rewards (DESIGN.md §2.2)
 // ---------------------------------------------------------------------------
 
-pub const XP_PLANT: u32 = 18;
-pub const XP_HARVEST: u32 = 35;
-pub const XP_BUILD: u32 = 35;
-pub const XP_KILL_LUMBERJACK: u32 = 65;
+pub const XP_PLANT: u32 = 10;
+pub const XP_HARVEST: u32 = 18;
+pub const XP_BUILD: u32 = 18;
+pub const XP_KILL_LUMBERJACK: u32 = 40;
 pub const XP_KILL_BRUTE: u32 = 150;
 pub const XP_KILL_BULLDOZER: u32 = 400;
 pub const XP_KILL_SPROUT: u32 = 100;

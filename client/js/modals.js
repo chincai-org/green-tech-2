@@ -24,8 +24,44 @@ export class ModalController {
     this._toastTimer = null;
     this._wireTabs();
     this._wireActions();
+    this._buildMuteToggle();
     el("store-close")?.addEventListener("click", () => this.close());
     this.modal?.addEventListener("click", (e) => { if (e.target === this.modal) this.close(); });
+  }
+
+  /** Mute/Unmute pill in the Hub modal header. Uses the AudioEngine via
+   *  window.__GT2.audio when available (isMuted/setMuted, Loop 8 persisted
+   *  localStorage state); hidden entirely when no audio controller exists. */
+  _buildMuteToggle() {
+    const right = this.modal?.querySelector(".modal-header-right");
+    if (!right || el("hub-audio-toggle")) return;
+    const audio = () => window.__GT2?.audio;
+    const btn = document.createElement("button");
+    btn.id = "hub-audio-toggle";
+    btn.className = "store-close hub-audio-toggle";
+    btn.title = "Mute / Unmute audio";
+    // Only show once an audio controller exists (main.js wires __GT2.audio
+    // before first open, so in practice it is visible immediately).
+    const paint = () => {
+      const a = audio();
+      btn.style.display = a ? "inline-block" : "none";
+      if (a) btn.textContent = a.isMuted() ? "🔇" : "🔊";
+    };
+    paint();
+    btn.addEventListener("click", () => {
+      const a = audio();
+      if (!a) return;
+      a.setMuted(!a.isMuted());
+      paint();
+      this._toast(a.isMuted() ? "Audio muted 🔇" : "Audio on 🔊");
+    });
+    // Re-sync the icon each time the Hub opens (open and openTab share this)
+    // in case mute state changed elsewhere (persisted localStorage flag).
+    right.prepend(btn);
+    for (const name of ["open", "openTab"]) {
+      const original = this[name].bind(this);
+      this[name] = (...args) => { paint(); return original(...args); };
+    }
   }
 
   async init() {

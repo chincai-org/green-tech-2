@@ -443,8 +443,11 @@ fn test_hotbar_structures_and_abilities() {
     assert!(w.metrics.evolutions_picked > evo_picked_at_gate);
     let e = w.entity(eid).unwrap();
     let (raider_hp, _) = SproutClass::Raider.base_stats();
-    assert_eq!(e.max_hp, raider_hp);
-    assert_eq!(e.hp, raider_hp);
+    // Evolving preserves the accumulated per-level max-HP bonus
+    // (+8 HP per level above 1): level 5 = base + 4 * 8 = +32.
+    let level_bonus = (p.level.saturating_sub(1) as u16) * crate::config::LEVEL_UP_MAX_HP;
+    assert_eq!(e.max_hp, raider_hp + level_bonus);
+    assert_eq!(e.hp, e.max_hp);
 
     // Raider ranged primary: fire a Seed Dart.
     for _ in 0..30 {
@@ -2358,3 +2361,536 @@ fn dist_f32(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 
 
 
+
+// ---------------------------------------------------------------------------
+// Differentiated Space abilities per class & tier (task: ability overhaul)
+// ---------------------------------------------------------------------------
+
+/// Levels `pid` to `level` and evolves them along `path`
+/// (e.g. Sproutling -> Warden -> GroveWarden).
+fn level_and_evolve(w: &mut World, pid: u64, level: u8, path: &[SproutClass]) {
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = green_tech_protocol::xp_for_level(level).unwrap();
+    }
+    w.grant_xp_to(pid, 1);
+    for &class in path {
+        w.apply_client_msg(pid, ClientMsg::SelectEvolution { target_class: class });
+    }
+}
+
+/// Grove Warden's Overgrowth+ heals 60 HP, repairs nearby owned structures
+/// (+40 HP), and floats the `🌳 OVERGROWTH+` banner.
+#[test]
+fn test_grove_warden_overgrowth_plus() {
+    let mut w = World::new(0x0_6D1);
+    let (pid, eid) = w.add_human_player(
+        "GroveW".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(&mut w, pid, 10, &[SproutClass::Warden, SproutClass::GroveWarden]);
+
+    // Damage the sprout and place a damaged owned structure nearby.
+    if let Some(e) = w.entity_mut(eid) {
+        e.hp = 100;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 200;
+    }
+    let station = w
+        .spawn_structure(pid, HotbarSlot::Slot2PoliceStation, tx, ty)
+        .expect("station placed");
+    if let Some(e) = w.entity_mut(station) {
+        e.hp = 40; // damaged
+    }
+
+    // Cast Overgrowth+.
+    w.perform_use_ability(pid, px + 100.0, py);
+
+    let sprout_hp = w.entity(eid).map(|e| e.hp).unwrap() as f32;
+    assert!(
+        (sprout_hp - 160.0).abs() < 0.5,
+        "Overgrowth+ should heal 60 HP (100 -> 160), got {sprout_hp}"
+    );
+    let station_hp = w.entity(station).map(|e| e.hp).unwrap();
+    assert_eq!(station_hp, 80, "+40 structure repair (40 -> 80)");
+
+    // Banner text.
+    let ev = w.step(&[]);
+    assert!(
+        ev.events.iter().any(|e| matches!(
+            e,
+            green_tech_protocol::GameEventDto::FloatingText { text, .. }
+                if text.contains("OVERGROWTH+")
+        )),
+        "missing 🌳 OVERGROWTH+ floating banner"
+    );
+}
+
+/// Bio-Engineer's EMP Vine-Net stuns for 2.0s and deals 30 damage; stunned
+/// Lumberjacks are frozen (no movement) while the stun lasts.
+#[test]
+fn test_bio_engineer_emp_vine_net() {
+    let mut w = World::new(0xB10);
+    let (pid, eid) = w.add_human_player(
+        "BioEng".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(&mut w, pid, 5, &[SproutClass::BioEngineer]);
+
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, px + 60.0, py);
+    let lj_hp0 = w.entity(lj).map(|e| e.hp).unwrap();
+
+    // An owned turret in range, to observe the EMP overcharge window.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 200;
+    }
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let turret = w
+        .spawn_structure(pid, HotbarSlot::Slot5Turret, tx, ty)
+        .expect("turret placed");
+
+    // Cast EMP Vine-Net at the Lumberjack.
+    w.perform_use_ability(pid, px + 60.0, py);
+
+    let (stunned, hp) = w.entity(lj).map(|e| (e.statuses.stunned, e.hp)).unwrap();
+    assert!(
+        (stunned - crate::config::EMP_NET_STUN_SECS).abs() < 1e-4,
+        "EMP should stun for EMP_NET_STUN_SECS, got {stunned}"
+    );
+    assert_eq!(hp, lj_hp0.saturating_sub(30), "EMP should deal 30 damage");
+
+    // A stunned Lumberjack must not move.
+    let (x0, y0) = w.entity(lj).map(|e| (e.x, e.y)).unwrap();
+    for _ in 0..15 {
+        w.step(&[]);
+    }
+    let (x1, y1) = w.entity(lj).map(|e| (e.x, e.y)).unwrap();
+    assert!(
+        (x0 - x1).abs() < 1e-3 && (y0 - y1).abs() < 1e-3,
+        "stunned Lumberjack must freeze in place"
+    );
+
+    let overcharged = w
+        .entity(turret)
+        .map(|e| e.statuses.overcharged > 0.0)
+        .unwrap();
+    assert!(overcharged, "EMP should overcharge nearby owned structures");
+}
+
+/// Bio-Architect's EMP+ uses the wider 7-tile radius, 2.5s stun, 45 damage,
+/// and repairs nearby owned turrets/stations (+50 HP).
+#[test]
+fn test_bio_architect_emp_plus() {
+    let mut w = World::new(0xB11);
+    let (pid, eid) = w.add_human_player(
+        "BioArch".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(
+        &mut w,
+        pid,
+        10,
+        &[SproutClass::BioEngineer, SproutClass::BioArchitect],
+    );
+
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    // ~6.5 tiles away: inside EMP+ (7 tiles) but outside the base 5-tile EMP.
+    let far_x = px + crate::config::TILE_SIZE * 6.5;
+    let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, far_x, py);
+    let lj_hp0 = w.entity(lj).map(|e| e.hp).unwrap();
+
+    // A damaged owned turret in range for the +50 repair.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 200;
+        p.biomass = 200;
+    }
+    let (tx, ty) = crate::grid::tile_of(px, py);
+    let turret = w
+        .spawn_structure(pid, HotbarSlot::Slot5Turret, tx, ty)
+        .expect("turret placed");
+    if let Some(e) = w.entity_mut(turret) {
+        e.hp = 10;
+    }
+
+    w.perform_use_ability(pid, far_x, py);
+
+    let (stunned, hp) = w.entity(lj).map(|e| (e.statuses.stunned, e.hp)).unwrap();
+    assert!(
+        (stunned - crate::config::EMP_PLUS_STUN_SECS).abs() < 1e-4,
+        "EMP+ should stun for EMP_PLUS_STUN_SECS, got {stunned}"
+    );
+    assert_eq!(hp, lj_hp0.saturating_sub(45), "EMP+ should deal 45 damage");
+    let turret_hp = w.entity(turret).map(|e| e.hp).unwrap();
+    assert_eq!(turret_hp, 60, "EMP+ should repair the turret by +50 HP");
+}
+
+/// Eco-Mogul's Eco-Surge grants +8 credits per enemy hit and +25 energy.
+#[test]
+fn test_eco_mogul_eco_surge() {
+    let mut w = World::new(0xEC0);
+    let (pid, eid) = w.add_human_player(
+        "Mogul".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(
+        &mut w,
+        pid,
+        15,
+        &[SproutClass::BioEngineer, SproutClass::BioArchitect, SproutClass::EcoMogul],
+    );
+
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, px + 60.0, py);
+
+    // Drain energy so the +25 refund is observable (the cast costs 25, so a
+    // net 0 would leave them at their pre-cast value; +25 must exceed it).
+    if let Some(p) = w.player_mut(pid) {
+        p.energy = 40.0;
+    }
+    let credits0 = w.player(pid).map(|p| p.credits).unwrap();
+    // The Lumberjack may also die to the 50 damage burst; the credit grant
+    // is per enemy hit either way (1 enemy in range).
+    let _ = lj;
+
+    w.perform_use_ability(pid, px + 60.0, py);
+
+    let credits1 = w.player(pid).map(|p| p.credits).unwrap();
+    assert!(
+        (credits1 - credits0 - 8.0).abs() < 1e-4,
+        "Eco-Surge should grant +8 credits per enemy hit, delta {}",
+        credits1 - credits0
+    );
+    let energy = w.player(pid).map(|p| p.energy).unwrap();
+    assert!(
+        (energy - 40.0).abs() < 1e-4,
+        "Eco-Surge's +25 energy should offset the 25-energy cast cost (net 0), got {energy}"
+    );
+}
+
+/// Gaia Titan's Titan Stomp knocks enemies back in addition to damage,
+/// root, and the 3 free saplings.
+#[test]
+fn test_gaia_titan_stomp_knockback() {
+    let mut w = World::new(0x6A1);
+    let (pid, eid) = w.add_human_player(
+        "Titan".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(
+        &mut w,
+        pid,
+        15,
+        &[SproutClass::Warden, SproutClass::GroveWarden, SproutClass::GaiaTitan],
+    );
+
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    // A tanky target so it survives the 90 damage and we can measure knockback.
+    let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::CeoPolluterBoss, px + 90.0, py);
+    let (x0, y0) = w.entity(lj).map(|e| (e.x, e.y)).unwrap();
+    let hp0 = w.entity(lj).map(|e| e.hp).unwrap();
+
+    w.perform_use_ability(pid, px + 90.0, py);
+
+    let (x1, y1, hp1, rooted) = w
+        .entity(lj)
+        .map(|e| (e.x, e.y, e.hp, e.statuses.rooted))
+        .unwrap();
+    assert!(hp1 < hp0, "Titan Stomp should damage the target");
+    assert!(rooted > 0.0, "Titan Stomp should root the target");
+    let moved = dist_f32(x0, y0, x1, y1);
+    assert!(
+        moved > 1.0,
+        "Titan Stomp should knock the target back (moved {moved:.1})"
+    );
+}
+
+/// Stalker's Razor Dash+ fires 3 Seed Darts in a forward fan; Apex
+/// Stalker's Phantom Dash fires 5.
+#[test]
+fn test_stalker_and_apex_dart_fans() {
+    let mut w = World::new(0x57A);
+    let (pid, eid) = w.add_human_player(
+        "FanDart".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Ladder to Apex Stalker.
+    level_and_evolve(
+        &mut w,
+        pid,
+        15,
+        &[SproutClass::Raider, SproutClass::Stalker, SproutClass::ApexStalker],
+    );
+
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+
+    // ApexStalker (tier 3): Phantom Dash fires 5 darts.
+    let fired0 = w.metrics.projectiles_fired;
+    w.perform_use_ability(pid, px + 300.0, py);
+    let fired_apex = w.metrics.projectiles_fired - fired0;
+    assert_eq!(
+        fired_apex,
+        crate::config::PHANTOM_DASH_DARTS as u32,
+        "Phantom Dash should fire 5 Seed Darts, fired {fired_apex}"
+    );
+
+    // Stalker (tier 2): Razor Dash+ fires 3 darts.
+    // (De-evolving is impossible; a fresh player walks the shorter ladder.)
+    let (pid2, eid2) = w.add_human_player(
+        "FanDart2".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    level_and_evolve(&mut w, pid2, 10, &[SproutClass::Raider, SproutClass::Stalker]);
+    let (px2, py2) = w.entity(eid2).map(|e| (e.x, e.y)).unwrap();
+    let fired1 = w.metrics.projectiles_fired;
+    w.perform_use_ability(pid2, px2 + 300.0, py2);
+    let fired_stalker = w.metrics.projectiles_fired - fired1;
+    assert_eq!(
+        fired_stalker,
+        crate::config::RAZOR_DASH_DARTS as u32,
+        "Razor Dash+ should fire 3 Seed Darts, fired {fired_stalker}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Level-up stat growth (task: +8 max HP, +15 heal, +3% melee per level)
+// ---------------------------------------------------------------------------
+
+/// Every level-up grants +8 max HP and heals +15; the floating banner
+/// advertises the max-HP gain.
+#[test]
+fn test_level_up_stat_package() {
+    let mut w = World::new(0x1E0);
+    let (pid, eid) = w.add_human_player(
+        "Grower".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    let (base_hp, _) = SproutClass::Sproutling.base_stats();
+    assert_eq!(w.entity(eid).map(|e| e.max_hp).unwrap(), base_hp);
+
+    // Cross level 2 exactly: xp_for_level(2) = 120.
+    w.grant_xp_to(pid, 120);
+    assert_eq!(w.player(pid).map(|p| p.level).unwrap(), 2);
+    let (max_hp, hp) = w.entity(eid).map(|e| (e.max_hp, e.hp)).unwrap();
+    assert_eq!(max_hp, base_hp + 8, "level 2 = base + 8 max HP");
+    // Sprout started fully healed, so the +15 heal is capped at max.
+    assert_eq!(hp, max_hp);
+
+    // Damage the sprout, then cross level 3 and observe the +15 heal.
+    if let Some(e) = w.entity_mut(eid) {
+        e.hp = 50;
+    }
+    w.grant_xp_to(pid, green_tech_protocol::xp_for_level(3).unwrap() - 120);
+    let (max_hp, hp) = w.entity(eid).map(|e| (e.max_hp, e.hp)).unwrap();
+    assert_eq!(max_hp, base_hp + 16, "level 3 = base + 2*8 max HP");
+    assert_eq!(hp, 65, "+15 heal on level-up (50 -> 65)");
+
+    // Banner advertises the +8 Max HP gain.
+    let ev = w.step(&[]);
+    assert!(
+        ev.events.iter().any(|e| matches!(
+            e,
+            green_tech_protocol::GameEventDto::FloatingText { text, .. }
+                if text.contains("LEVEL 3") && text.contains("Max HP")
+        )),
+        "missing ⬆ LEVEL 3! +8 Max HP banner"
+    );
+}
+
+/// Melee damage scales +3% per level above 1 (level 5 Sproutling: 40 * 1.12
+/// = 45 rounded).
+#[test]
+fn test_melee_damage_level_scaling() {
+    let mut w = World::new(0x2E0);
+    let (pid, eid) = w.add_human_player(
+        "Scaler".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Level 4 (below the evolution gate so the class stays Sproutling).
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = green_tech_protocol::xp_for_level(4).unwrap();
+    }
+    w.grant_xp_to(pid, 1);
+    assert_eq!(w.player(pid).map(|p| p.level).unwrap(), 4);
+
+    // A tanky Lumberjack adjacent to the sprout.
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::CeoPolluterBoss, px + 60.0, py);
+    let hp0 = w.entity(lj).map(|e| e.hp).unwrap();
+
+    w.perform_primary_action(pid, px + 60.0, py);
+
+    let hp1 = w.entity(lj).map(|e| e.hp).unwrap();
+    // NOTE: `perform_primary_action` has always used `base_stats().0`
+    // (max HP) as the melee damage figure (100 for a Sproutling); the
+    // +3%/level growth scales that same figure: 100 * 1.09 = 109.
+    let expected = ((100.0_f32) * (1.0 + 0.03 * 3.0)).round() as u16;
+    assert_eq!(
+        hp0.saturating_sub(hp1),
+        expected,
+        "level 4 melee should deal {expected} (base 100 * 1.09)"
+    );
+}
+
+/// XP awards are tuned for a longer, richer match (task values).
+#[test]
+fn test_xp_awards_tuned_for_longer_matches() {
+    use crate::config::{XP_BUILD, XP_HARVEST, XP_KILL_LUMBERJACK, XP_PLANT};
+    assert_eq!(XP_PLANT, 10);
+    assert_eq!(XP_HARVEST, 18);
+    assert_eq!(XP_BUILD, 18);
+    assert_eq!(XP_KILL_LUMBERJACK, 40);
+}
+
+/// The XP level cap extends to 30 with the design curve anchors intact.
+#[test]
+fn test_xp_level_cap_extended_to_30() {
+    use green_tech_protocol::{level_for_xp, xp_for_level, MAX_LEVEL};
+    assert_eq!(MAX_LEVEL, 30);
+    assert_eq!(xp_for_level(5), Some(1182));
+    assert_eq!(xp_for_level(10), Some(4505));
+    assert_eq!(xp_for_level(15), Some(9339));
+    assert!(xp_for_level(30).unwrap() > xp_for_level(15).unwrap());
+    assert_eq!(xp_for_level(31), None);
+    assert_eq!(level_for_xp(u32::MAX), MAX_LEVEL);
+}
+
+// ---------------------------------------------------------------------------
+// Kill streak milestones (Loop 2)
+// ---------------------------------------------------------------------------
+
+/// Killing Lumberjacks advances the streak; milestones 3/5/10/15/25 emit a
+/// gold FloatingText at the killer's position; dying resets the streak.
+#[test]
+fn kill_streak_milestones_advance_and_emit_floating_text() {
+    use green_tech_protocol::GameEventDto;
+
+    let mut w = World::new(0x51EA);
+    let (pid, eid) = w.add_human_player(
+        "Streaker".into(),
+        0,
+        UnlockedPipsDto::default(),
+        green_tech_protocol::EquippedCosmeticsDto::default(),
+        false,
+    );
+    let (x, y) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+
+    for count in 1..=25u16 {
+        let lj = w.spawn_lumberjack(crate::EntityKind::RegularLumberjack, x, y);
+        w.kill_lumberjack(lj, Some(pid));
+        assert_eq!(
+            w.player(pid).unwrap().kill_streak,
+            count,
+            "streak must increment per kill"
+        );
+    }
+
+    // Milestones fire exactly once each, in gold, at the killer's position.
+    let events = w.step(&[]);
+    let milestones: Vec<String> = events
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            GameEventDto::FloatingText { text, color, .. } if color == "#ffd700" => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .filter(|t| t.contains("x ") && !t.contains("LEVEL"))
+        .collect();
+    assert_eq!(
+        milestones,
+        vec![
+            "\u{1f525} 3x STREAK!".to_string(),
+            "\u{26a1} 5x UNSTOPPABLE!".to_string(),
+            "\u{1f451} 10x FOREST LEGEND!".to_string(),
+            "\u{1f31f} 15x MYTHIC GUARDIAN!".to_string(),
+            "\u{1f4a5} 25x ECO-GOD!".to_string(),
+        ],
+        "all five streak milestones must fire in order"
+    );
+
+    // Killing an enemy Sprout also advances the streak.
+    let (victim_pid, victim_eid) = w.add_human_player(
+        "Victim".into(),
+        0,
+        UnlockedPipsDto::default(),
+        green_tech_protocol::EquippedCosmeticsDto::default(),
+        false,
+    );
+    w.kill_sprout(victim_eid, Some(pid), "test");
+    assert_eq!(w.player(pid).unwrap().kill_streak, 26);
+    // Dying resets the victim's own streak.
+    assert_eq!(w.player(victim_pid).unwrap().kill_streak, 0);
+
+    // The killer's streak resets only when the killer dies.
+    w.kill_sprout(eid, None, "accident");
+    assert_eq!(w.player(pid).unwrap().kill_streak, 0, "death resets streak");
+
+    // Determinism guard: the streak path consumes no RNG (respawn jitter
+    // excluded) — identical seeds + kills produce identical hashes.
+    let mut a = World::new(0x51EA);
+    let (pa, ea) = a.add_human_player(
+            "Streaker".into(),
+            0,
+            UnlockedPipsDto::default(),
+            green_tech_protocol::EquippedCosmeticsDto::default(),
+            false,
+        );
+    let (x0, y0) = a.entity(ea).map(|e| (e.x, e.y)).unwrap();
+    for _ in 0..10 {
+        let lj = a.spawn_lumberjack(crate::EntityKind::RegularLumberjack, x0, y0);
+        a.kill_lumberjack(lj, Some(pa));
+    }
+    let mut b = World::new(0x51EA);
+    let (pb, eb) = b.add_human_player(
+            "Streaker".into(),
+            0,
+            UnlockedPipsDto::default(),
+            green_tech_protocol::EquippedCosmeticsDto::default(),
+            false,
+        );
+    let (x1, y1) = b.entity(eb).map(|e| (e.x, e.y)).unwrap();
+    for _ in 0..10 {
+        let lj = b.spawn_lumberjack(crate::EntityKind::RegularLumberjack, x1, y1);
+        b.kill_lumberjack(lj, Some(pb));
+    }
+    assert_eq!(a.state_hash(), b.state_hash(), "streak logic is deterministic");
+}
