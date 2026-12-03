@@ -7,4 +7,5 @@ license.workspace = true
 
 [dependencies]
 green-tech-protocol = { workspace = true }
+serde = { workspace = true }
 smallvec = { workspace = true }

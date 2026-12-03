@@ -4,6 +4,7 @@
 pub mod almanac;
 pub mod auth;
 pub mod db;
+pub mod director;
 pub mod shop;
 pub mod state;
 pub mod ws;
@@ -36,7 +37,7 @@ async fn no_store_cache_control(
 
 /// Builds the full application router (`/ws`, `/api/*`, static `client/`).
 pub fn build_router(state: AppState) -> Router {
-    Router::new()
+    let mut router = Router::new()
         .route("/ws", get(ws::ws_handler))
         .route(
             "/api/health",
@@ -60,7 +61,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/ratings", get(ratings_handler))
         .fallback_service(tower_http::services::ServeDir::new(
             &state.config.client_dir,
-        ))
+        ));
+    // Dev-only Director Mode surface (mounted solely under GT2_DEV_TEST=1;
+    // the handler re-checks the env itself as defense in depth).
+    if std::env::var("GT2_DEV_TEST")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
+        router =
+            router.route("/api/dev/director", post(director::dev_director_handler));
+    }
+    router
         .layer(middleware::from_fn(no_store_cache_control))
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(state)
