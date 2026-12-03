@@ -22,6 +22,8 @@
 | Kill-feed wit authority | ui §1.4 vs events §3.2 | **Two layers:** server-broadcast barks/banter (sim-authoritative, Part 3.2–3.3) *and* client-side `CAUSE_VERB` wit (presentational PRNG, zero determinism impact, Part 3.4). They never share strings. |
 | Perun rendering | lore §1.2 vs events B8 | **Perun is never rendered.** Every thunder/klaxon SFX is attributed to him in the codex; the *absence* of a weather-god entity **is** the lore. |
 | Combo badge visibility | ui §1.1 vs 02 §4.1 G7 | Confirmed: badge renders **B upward only**; D/C multiply silently (consistent with Hard Invariant G7, "casual invisibility"). |
+| Relic keybind | plan (§4.2) `Q` vs shipped client | **`G` is the controls-guide binding** ("`G` Relic"); the input binder keeps `Q` as a spec alias — tap = drop, hold 2.0 s = Break the Bargain, either key drives the same channel (`main.js` handles `KeyQ`/`KeyG` identically). |
+| Almanac toast count | draft "48 entries" | **60 Almanac entries** (`03` §5.2 and the shipped 60-row `002_almanac.sql` seed) — one spelling everywhere. |
 
 ---
 
@@ -228,7 +230,7 @@ They live in the canopy of the Sacred Oak and are the last thing Leshy grew befo
 | **Phase state** | One `phase: u8` + `phase_channel: Option<f32>` (seconds remaining) on the boss entity. Phase thresholds are HP fractions; transitions *channel* for 2.0 s during which the boss is **invulnerable, rooted, loud** — the theatrical beat. The channel emits a `BossPhaseChange { boss, new_phase, pos }` StepEvent (additive wire variant; old clients ignore). |
 | **Boss HP bar** | Top-center segmented bar (one segment per phase) with the active segment pulsing; segment boundaries show a hairline at the HP threshold. Client-only rendering of existing boss HP — no new wire field beyond `phase`. |
 | **Aggro law** | Boss targets the *noisiest* nearby player (Chain 5's bribe economy, `02` §3.6) blended 50/50 with the highest structure-density quadrant — bosses want spectacle, not the weakest player. Anti-snowball: a boss parked on the leader is a **public utility** everyone can farm. |
-| **Drops** | Boss loot follows the Loop 3 §1.0 Relic Frame: CEO death → 40% relic roll (Koschei's Ledger at Legendary weight); Mega first death → **guaranteed** relic. Loot bursts as ground pickups (existing drop economy), never direct-to-inventory — contested by design (Pillar 5). |
+| **Drops** | Boss loot follows the Loop 3 §1.0 Relic Frame: CEO death → 40% relic roll (Koschei's Ledger at Legendary weight); Mega first death → **guaranteed** relic. Loot bursts as ground pickups (existing drop economy), never direct-to-inventory — contested by design (Pillar 5). **As-built extension:** the boss-faction specialists (Pyro-Sawyer, Shield-Harvester — §2.4) participate in the same drop economy via **Power Cores** (`Overdrive`/`ShieldCell`/`TeslaCharge`, `02` §4.6); specialists are *not* `is_boss()` (no top-center HP bar) but are Lumberjack-faction kill targets (`EntityKind::is_lumberjack_faction()` includes both). |
 | **Determinism tests** | (a) Phase transition at exact HP tick, both bosses; (b) parry/stagger interactions in seeded unit tests; (c) golden hash + `headless_bot_arena_3000_ticks` perf unchanged (all phase logic O(1) per tick; telegraph decals are client-rendered from event data). |
 
 ### 2.1 🎩 CEO Polluter — *"Koschei's tax collector"* (2,800 HP)
@@ -364,6 +366,28 @@ The existing 30 s Emergency Cool-Down timer, reframed as the game's **signature 
 
 ---
 
+### 2.4 The Guild Specialists — Pyro-Sawyer & Shield-Harvester (supplemental, as-built)
+
+**Status: shipped.** Two boss-faction specialist units expand the Lumberjack roster below the Brute/Mech tier and above the Regulars (`crates/protocol` `EntityKind::{PyroSawyer, ShieldHarvester}`; stats in `crates/sim/src/config.rs`: Pyro-Sawyer 260 HP · 155 u/s · 22 dmg · 340 range · +4.0/s carbon, cap 4; Shield-Harvester 520 HP + 180 shield · 115 u/s · 28 dmg · 145 slam radius · +8.0/s carbon, cap 3). Neither is `is_boss()` — no top-center segmented HP bar — but both are Lumberjack-faction kill/XP/credits targets inside the WaveDirector economy.
+
+Three-Tell-Rule tables (same frame as §2.1/§2.2):
+
+#### 🔥 Pyro-Sawyer — *the Guild's wildfire contractor*
+
+| Tell | Effect | Counter verb | Punish window |
+| :--- | :--- | :--- | :--- |
+| **Tell:** saw-barrage windup (`saw_barrage_cd` cadence) + Scorch Bolt tracer (`#ff4500`, `ProjectileKind::ScorchBolt`) | ranged fire pressure: bolts plus whirling **Boss Sawblade** projectiles (`ProjectileKind::BossSawblade`, `#c0c0c0`) in barrages | Thorn-Lance root pins him mid-barrage (sprint counter); bait barrages into your thorn walls; projectile-parry window (§2.2 Axe-Parry) — sawblades and bolts are parry-eligible | stagger/parry frames; kill for credits/XP (18 ⚡ / 55 XP) | 
+
+#### 🛡️ Shield-Harvester — *the Guild's repo-man in armored plate*
+
+| Tell | Effect | Counter verb | Punish window |
+| :--- | :--- | :--- | :--- |
+| **Tell:** slam windup (`slam_windup`, `#38b6ff` plate + shield ring; 180 shield over 520 HP) | heavy AoE slam (28 dmg, 145 u radius) on the windup resolution | Wall-Slam bait into your own walls; dash i-frames through the slam; break the shield ring first (it soaks before HP) | **kill drops Power Cores** (Overdrive / ShieldCell / TeslaCharge, `02` §4.6) at the corpse — the specialist skirmish is self-funding | 
+
+Render tells (`renderer.js` `LJ`): Pyro-Sawyer scale 1.15 with `#e25822`/`#ff4500` tint/aura; Shield-Harvester scale 1.5 with `#4a7089`/`#38b6ff`. Client kill-feed wit already carries `PyroSawyer`/`ShieldHarvester`/`harvester_slam` `CAUSE_VERB` entries.
+
+---
+
 ## Part 3 — Boss Barks, Kill-Feed Wit & Clutch Comeback Moments
 
 ### 3.1 The Broadcast Contract
@@ -454,28 +478,30 @@ Leshy's Curiosities (Loop 3, 1-slot relics) need exactly one always-visible home
 
 | Field | Spec |
 | :--- | :--- |
-| **DOM** | `<div id="relic-slot" class="relic-slot hidden" data-tip="...">` with one 36×36 inner `<div class="relic-icon">` (a crisp hand-authored SVG per relic, drawn to the same 64×64 viewBox grid the hotbar icons use), a 16×16 rarity pip (silver / gold-violet / ember, matching Loop 3 rarity glows), and a 12×10 `Q` hotkey badge in the existing `.hotkey-badge` style. |
+| **DOM** | `<div id="relic-slot" class="relic-slot hidden" data-tip="...">` with one 36×36 inner `<div class="relic-icon">` (a crisp hand-authored SVG per relic, drawn to the same 64×64 viewBox grid the hotbar icons use), a 16×16 rarity pip (silver / gold-violet / ember, matching Loop 3 rarity glows), and a 12×10 `G` hotkey badge in the existing `.hotkey-badge` style. |
 | **Geometry (1280×720)** | `position: absolute; left: 302px; bottom: 66px; width: 36px; height: 36px;` → rect `x 302..338, y 618..654`. Sits flush right of the `.health-bars` block (which ends at `x = 10 + 280 = 290`), aligned with the XP bar's vertical band. The bottom offset of 66 px keeps it above the hotbar's hover-scale bloom (slots scale `1.2` on hover → a hovered slot 1 grows ~7 px; `y 618` top edge clears it by > 40 px; horizontally it is 130 px left of the hotbar's first slot at `x ≈ 470`). |
 | **States** | **Empty:** hidden (no ghost slot — the slot's *absence* is diegetic: you don't know you can hold a relic until one drops, another discovery beat). **Carrying:** slides in (`translateX(-6px → 0)`, 200 ms) with the relic icon and a rarity-glow `box-shadow`. **Cursed carrying:** the pip gains a slow red thread animation (a 1 px `#ff4757` line animating around the border — the Koschei needle tell); the curse is legible at a glance without reading anything. |
-| **Hover tooltip** | Reuse the exact `data-tip` CSS pattern proven on `.small-image-container[data-tip]::after` (right-side anchored, `hsla(0,0%,0%,0.92)` panel, `0.68rem` text, 150 ms delayed fade). Content: relic name, one-line rule-bend, and — for cursed relics — the bargain price in ember-red plus `Break: hold Q 2.0s`. |
-| **Keybind `[Q]`** | Tap `Q` → instant drop (non-cursed): icon ejects with a small world-space arc to the player's feet (canvas particle, not DOM). **Hold `Q` 2.0 s → "Break the Bargain"** on cursed relics (Loop 3 §1.0 contract): the badge fills a radial sweep overlay over 36×36 (conic-gradient mask), the player is rooted server-side, any damage interrupts (sweep resets with a glass-crack SFX). `Q` is added to the `#controls-guide` string only as `Q Relic` appended after `[Space]` — the guide capsule stays under its 540 px `max-width` at 1280 (`width: max-content` measured ≈ 470 px → safe; truncation guard: if `scrollWidth > max-width` the label drops to the compact form `Q Rlc`, tested in the HUD-overlap audit). |
-| **Interaction** | `pointer-events: auto` on the icon only (tooltip + click-to-drop equivalent of `Q`). Nothing else. |
+| **Hover tooltip** | Reuse the exact `data-tip` CSS pattern proven on `.small-image-container[data-tip]::after` (right-side anchored, `hsla(0,0%,0%,0.92)` panel, `0.68rem` text, 150 ms delayed fade). Content: relic name, one-line rule-bend, and — for cursed relics — the bargain price in ember-red plus `Break: hold G 2.0s`. |
+| **Keybind `[G]`** | Tap `G` → instant drop (non-cursed): icon ejects with a small world-space arc to the player's feet (canvas particle, not DOM). **Hold `G` 2.0 s → "Break the Bargain"** on cursed relics (Loop 3 §1.0 contract): the badge fills a radial sweep overlay over 36×36 (conic-gradient mask), the player is rooted server-side, any damage interrupts (sweep resets with a glass-crack SFX). The shipped controls-guide line reads "`G` Relic" (`hud.js` `CONTROLS_LINE`); the input binder keeps `Q` as a spec alias (tap = `drop_relic`, hold 2.0 s = `break_bargain` — both `KeyQ` and `KeyG` drive the same channel, per `main.js`). Truncation guard: if the guide's `scrollWidth` exceeds its `max-width` the label drops to a compact form, tested in the HUD-overlap audit. |
+| **Interaction** | `pointer-events: auto` on the icon only (tooltip + click-to-drop equivalent of `G`). Nothing else. |
 
 ### 4.3 Almanac & Relic Discovery Toast — `#discovery-toast` (top-center, non-blocking)
 
-When any of the 48 Almanac entries (Loop 3) or a relic first enters a player's possession, Leshy "writes it down."
+When any of the 60 Almanac entries (Loop 3) or a relic first enters a player's possession, Leshy "writes it down."
 
 | Field | Spec |
 | :--- | :--- |
 | **DOM** | `<div id="discovery-toast" class="discovery-toast hidden">` containing an entry-type glyph (📖 Almanac / 🪶 relic), a `<b>` name, and a one-line flavor quip in Leshy's dry voice (e.g. *"Zhar-Ptitsa's feather. The fire remembers you."*). |
 | **Geometry (1280×720)** | `position: absolute; top: 138px; left: 50%; transform: translateX(-50%); width: min(420px, 40vw); pointer-events: none;` → rect ≈ `x 430..850, y 138..172`. This is the **only** horizontal band between `#climate-banner` (ends `y ≈ 132`) and open canvas: `#controls-guide` (y 8..~55) and `#boss-hp-banner` (y 47..~88) both sit above; `#kill-feed` lives at `left: 12px` with `max-width: 22rem` → `x ≤ 364`, so the centered toast never touches it. |
 | **Animation** | Slide-down `translateY(-12px → 0)` + fade over 200 ms ease-out; holds **3.0 s exactly**; fades 300 ms. **Queue, never stack:** if a second discovery fires mid-toast it is queued and shown next (max queue 3, overflow silently dropped — a triple cryptid encounter must not spam). The toast timer is *wall-clock*, not sim-tick, so a 2-second client hitch cannot eat the discovery. |
-| **Tone rule** | Never gamey-nagging: no "+10 XP for finding!" text, no progress bar, no "7/48 entries" counter. Just Leshy's quill. The *Almanac itself* (menu modal tab) holds the counters; the toast is pure flavor + curiosity bait. |
+| **Tone rule** | Never gamey-nagging: no "+10 XP for finding!" text, no progress bar, no "7/60 entries" counter. Just Leshy's quill. The *Almanac itself* (menu modal tab) holds the counters; the toast is pure flavor + curiosity bait. |
 | **pointer-events** | `none` — mandated. The toast can visually pass over nothing interactive (the band is empty), and even mid-slide it cannot swallow a click. |
 
 ### 4.4 Zero-Overlap Verification Table (1280×720, from `style.css` computed values)
 
-Existing protected rects (measured): `.bars` x 10..320, y 8..~130 · `#controls-guide` x ~370..910, y 8..~55 · `.health-bars` x 10..290, y ~590..710 · `#inventory-container` x ~470..810, y ~630..710 · `#side-box-container` right edge strip x ~1240..1280 (closed) / panel x ~980..1280, y 272..~540 (open) · `#leaderboard-panel` x 1065..1270, y 54..262 · `#minimap-container` x 1103..1268, y 545..710 · `#menu-button` x 1230..1270, y 8..48 · `#account-badge` x ~1070..1222, y 14..~32.
+Existing protected rects (measured): `.bars` x 10..320, y 8..~130 · `#controls-guide` x ~370..910, y 8..~55 · `.health-bars` x 10..290, y ~590..710 · `#inventory-container` x ~470..810, y ~630..~710 · `#side-box-container` right edge strip x ~1240..1280 (closed) / panel x ~980..1280, y 272..~540 (open) · `#leaderboard-panel` x 1065..1270, y 54..262 · `#minimap-container` x 1103..1268, y 545..710 · `#menu-button` x 1230..1270, y 8..48 · `#account-badge` x ~1070..1222, y 14..~32.
+
+**As-built hotbar geometry (supplemental):** the bottom-center hotbar grew **SKILL** (`Space`) and **POWER** (`[R]` Secondary Power) slots alongside the 5 build slots — **7 × 56 px slots + 4 px gaps = 416 px** in the *same reserved 416 px footprint* as the legacy 5-slot bar (per the `client/style.css` hotbar comment: x 432..848 at 1280×720, x 296..712 at 1024×768), so all 12 harness-audited selectors keep zero overlap at both viewports. The controls-guide line reads: `WASD · Shift Sprint · Click/E Chop · 1–5 Build · Space Skill · R Power · G Relic · B Store`.
 
 | New element | Rect | Nearest protected neighbor (gap) | Overlap |
 | :--- | :--- | :--- | :--- |
@@ -484,7 +510,7 @@ Existing protected rects (measured): `.bars` x 10..320, y 8..~130 · `#controls-
 | `#discovery-toast` | x 430..850, y 138..172 | climate-banner y ≤ ~132 (gap 6 px, transient banner); kill-feed x ≤ 364 (gap 66 px) | **none** |
 | kill-feed wit | reuses `#kill-feed` rect | unchanged | **none** |
 
-**Runtime guard:** add the three new IDs to the playtest harness HUD audit list so the gate asserts these boxes *stay* clear after implementation (the gate already measures the 9 protected elements; this makes it 12).
+**Runtime guard:** add the three new IDs to the playtest harness HUD audit list so the gate asserts these boxes *stay* clear after implementation (the gate already measures the 9 protected elements; this makes it 12). **As-built confirmation:** the harness audits all 12 selectors at both 1280×720 and 1024×768 (`client/style.css` header documents "all 12 harness-audited HUD selectors").
 
 ### 4.5 Tactile Hit-Stop, Screen Shake & Camera Juice Choreography
 
@@ -521,7 +547,7 @@ Current `shakeOffset()` is symmetric random. The `JuiceDirector` adds `punch = {
 
 #### 4.6.1 The intro card stays ultra-minimal (the existing `intro.js` contract is law)
 
-`client/js/intro.js` already achieves the 3-second promise: one card, 3 steps, dismisses on the *first meaningful keystroke without swallowing it* (no `stopPropagation`/`preventDefault` — the WASD press that closes the card also moves the Sprout). **No additions to the card.** No "press Q for relics," no combo tutorial, no chain diagrams. The moment the card lists a secret, it stops being secret (Pillar 5: mastery is invisible until it detonates — the onboarding must not detonate it early).
+`client/js/intro.js` already achieves the 3-second promise: one card, 3 steps, dismisses on the *first meaningful keystroke without swallowing it* (no `stopPropagation`/`preventDefault` — the WASD press that closes the card also moves the Sprout). **No additions to the card.** No "press G for relics," no combo tutorial, no chain diagrams. The moment the card lists a secret, it stops being secret (Pillar 5: mastery is invisible until it detonates — the onboarding must not detonate it early).
 
 The only permitted edit: the step-1 line's existing `[?] STUMPS` teaser already sells the mystery; keep it. The card remains one screen of "chop → build → survive," ≤ 10 s auto-dismiss, `localStorage` once-per-browser.
 
@@ -545,18 +571,27 @@ The invite is *staged* by playtime, all diegetic, all optional:
 
 **Onboarding invariant:** no tutorial ever re-appears — the `INTRO_SEEN_KEY` logic stays, and the environmental cues are rate-capped so a returning veteran's screen isn't re-lit with chimes they've outgrown.
 
+### 4.7 Spatial audio & proximity-scaled juice — supplemental, as-built
+
+**Status: shipped.** Every world-anchored cue and juice effect scales with distance from the local player, so a firefight three screens away reads as ambient weather instead of a strobe:
+
+- **Spatialized audio:** `GameEventDto::SoundCue` carries an optional `{x, y}` world position ("Optional world position for spatialized/panned playback", `crates/protocol`). `client/js/audio.js` maintains a listener position (`listenerX/listenerY`, updated from the local Sprout each frame) and routes every positioned cue through a per-cue gain/pan chain (`_spatialOut`): distance attenuation plus stereo pan (`±0.85` clamp, panned by `(x − listenerX)/680`). Cues without a position fall back to the plain master path.
+- **Proximity-scaled visuals:** `main.js` applies camera-proximity falloff (`_proximity(x, y, maxDist)`, smoothstep) to particle bursts, directional punches, screen shake, and boss-alert shake — full intensity within ~200 px of the camera, smoothstep to zero at 1300–1800 px (e.g. boss alert: `triggerShake(10 × (0.25 + 0.75 × prox), 0.5)`). Floating text and particle bursts for off-camera events are culled outright in `_gameEvent`.
+- **Harness contract:** the playtest telemetry allowlists the cue names, so spatialization is verified by the same audio-cue coverage assertions (F3) rather than by ear.
+
+
 ---
 
 ## 5. Implementation Contract (for the Rust + client workers)
 
 1. **`crates/sim/src/config.rs`** — one `BOSS_THEATRE_*` block: phase thresholds (`CEO_P2_HP_FRAC = 0.5`, `MEGA_P2_HP_FRAC = 0.4`), channel durations (`PHASE_CHANNEL_SECS = 2.0`), telegraph windows (`CLEAVE_TELEGRAPH_SECS = 1.0`, `PARRY_WINDOW_SECS = 0.3`, `MORTAR_DECAL_SECS = 1.2`), Ley-Node constants (`LEY_NODE_COUNT = 5`, `LEY_NODE_CARBON_RELIEF = 150.0`, `LEY_CHANNEL_SECS = 3.0`), Bark-table line lists (exact strings, §3.2–3.3).
 2. **`entities.rs`** — `phase: u8`, `phase_channel: Option<f32>`, `staggered_ticks: Option<u32>` on boss entities; `rainshield_until`, `avenger: bool` on Sprout; event-node flags on patch-class entities.
-3. **`step.rs` / `ai_lumberjacks.rs`** — phase state machines keyed on existing HP thresholds; all knock/parry resolution flows through the existing `moveBy` impulse path in `combat.rs` (never a bespoke shove); all spawns respect `WaveDirector::observe_count` (kill/removal paths decrement — AGENTS.md §5 invariant 4).
+3. **`step.rs` / `ai_lumberjacks.rs`** — phase state machines keyed on existing HP thresholds (as-built: the phase machinery, barks, and fever pockets live in `crates/sim/src/boss_theatre.rs`, the fever micro-objective state in `crates/sim/src/living_world.rs`, both ticked from `step.rs`); all knock/parry resolution flows through the existing `moveBy` impulse path in `combat.rs` (never a bespoke shove); all spawns respect `WaveDirector::observe_count` (kill/removal paths decrement — AGENTS.md §5 invariant 4).
 4. **`climate.rs`** — only *consumers* change: `relieve_carbon` already exists and is the sole mutation path for Ley-Nodes/Smog Towers/relay doubling. **No changes to the §2.4 formula, thresholds, or catastrophe timer semantics** (Hard Gate 2 + spec-tamper invariant).
 5. **`lib.rs` `StepEvents`** — additive variants: `BossPhaseChange`, `BossBark { id }`, `TelegraphPainted { kind, pos, radius, fill_secs }` (client decals render from this — zero sim-side ground-object cost), `ParryLanded`, `LeyNodeCaptured`, `LeySpringPlanted`, `EraAverted`, `ComebackHighlight { kind, player }`. MessagePack + JSON round-trip tests per Hard Gate 1.
 6. **Sim tests:** (a) phase transitions at exact HP; (b) parry window timing (0.3 s inclusive bounds, seeded input streams); (c) Ley-Node capture → `carbon == old − 150` clamped; (d) catastrophe relay double-count window; (e) golden determinism hash identical across two worlds; (f) `headless_bot_arena_3000_ticks` still < 2 s (boss theatre is O(1)/tick; decals are events, not entities).
 7. **Client HTML/CSS** — `index.html`: add `#combo-badge`, `#relic-slot`, `#discovery-toast` (hidden by default) after `#minimap-container`. `style.css`: 3 blocks (~60 lines) + `.hotkey-badge` reuse in `#relic-slot`; zero changes to any of the 9 protected elements' geometry.
-8. **Client logic** — `hud.js`: `CAUSE_VERB` wit map after `escapeHtml`; combo badge + toast lifecycle methods on the HUD class; `Q` in the input binder (`main.js _keyDown` — tap vs hold 2.0 s with the radial sweep). `particles.js`: directional `punch` in `shakeOffset()` (additive, 12 px clamp) — existing API unchanged. New `client/js/juice.js` (~120 lines): `JuiceDirector` (freeze-frames budget, punch routing, duck envelope, reduced-juice toggle). `renderer.js`: hit-stop `dt` freeze plumbing + center-exemption clip + chromatic triple-draw helper. All client modules pass `node --check` (Hard Gate 4).
+8. **Client logic** — `hud.js`: `CAUSE_VERB` wit map after `escapeHtml`; combo badge + toast lifecycle methods on the HUD class; `G` (spec alias `Q`) in the input binder (`main.js _keyDown` — tap vs hold 2.0 s with the radial sweep), plus the `[R]`/POWER-slot secondary-power input (`useSecondaryPower` → `net.sendUseSecondaryPower(cursor)`, wired to `hud.onUseSecondaryPower`). `particles.js`: directional `punch` in `shakeOffset()` (additive, 12 px clamp) — existing API unchanged. New `client/js/juice.js` (~120 lines): `JuiceDirector` (freeze-frames budget, punch routing, duck envelope, reduced-juice toggle). `renderer.js`: hit-stop `dt` freeze plumbing + center-exemption clip + chromatic triple-draw helper. All client modules pass `node --check` (Hard Gate 4).
 9. **Client effects (`client/js/effects.js`, `feed.js`)** — decal renderer (cone/ring/diamond from `TelegraphPainted`), segmented boss bars, phase-channel invuln shimmer, bark/banter feed with 1.5 s rate cap, Catastrophe relay meter, Ley-Node beacons. All juice obeys the 60 FPS renderer budget (decals are canvas shapes, not DOM).
 10. **Audio (`client/js/audio.js`)** — whetstone *shiiing* (filtered noise sweep), cash-register *ka-ching* (two square blips), furnace roar (lowpassed sawtooth stack), klaxon→flash-cool cadence for B8→B9, the petal-pad for Gaia Bloom entrance, and the three Sister-voice upgrade chimes (GROVE warm sine major-third / LAW crisp whistle-fifth / TECH rising synth arpeggio, §1.6). Synthesized; no new asset files required.
 11. **`scripts/playtest-harness.mjs`** — add the 3 new IDs to the HUD overlap audit list (§4.4); they must assert empty at 1280×720. Playtest gate re-run required before any commit (project invariant).
@@ -566,5 +601,5 @@ The invite is *staged* by playtime, all diegetic, all optional:
 **Residual risks:**
 
 - The combo-rank byte and relic snapshot fields depend on Loop 2/3 server work landing first — all client pieces here degrade gracefully (badge/toast simply never fire) if wired before the sim emits the events.
-- The `Q` guide-label truncation guard needs one manual `scrollWidth` check in the harness.
+- The `G`/`Q` guide-label truncation guard needs one manual `scrollWidth` check in the harness.
 - Boss contribution-share payout (§2.3.5) requires damage attribution in the kill path; if the attribution patch lands late, the Mega payout falls back to last-hit until it does (graceful, no silent behavior change).

@@ -6,7 +6,7 @@
 **Inputs:** `01-DIAGNOSIS-AND-PILLARS.md` (all 5 Pillars), `crates/sim/src/{combat.rs, step.rs, entities.rs, config.rs, economy.rs, climate.rs}`, `crates/protocol/src/lib.rs`
 **Feeds:** Loop 3 (`03-COLLECTIBLES-AND-ASSETS.md`), Loop 5 (`00-MASTER-SPEC.md`, `05-INTEGRATION-AND-RUBRIC.md`)
 
-**Simulation facts used throughout:** 30 TPS (`DT = 1/30 s`), tile = `64.0 u`, walk `180 u/s`, sprint `320 u/s`, dash `540 u/s` over 10 ticks, melee cooldown `0.5 s`, projectile speeds `900–1100 u/s`.
+**Simulation facts used throughout:** 30 TPS (`DT = 1/30 s`), tile = `64.0 u`, walk `180 u/s`, sprint `320 u/s`, dash `540 u/s` over 10 ticks, melee cooldown `0.5 s`, projectile speeds `900–1100 u/s`. **Supplemental (as-built):** the Secondary Power projectiles travel on the same projectile pipe — `ProjectileKind::{ThornLance, ArcBolt, GaleChakram}` — and the boss-faction specialists add `ScorchBolt` (Pyro-Sawyer) and `BossSawblade` (spinning barrage saw) kinds (`crates/protocol` `ProjectileKind`).
 
 **Reconciliation decisions (binding, applied everywhere below):**
 
@@ -240,6 +240,7 @@ A speed-demon who eats one bin-3 snare loses more ground than their entire engin
 | Perfect Bloom (§2.1) | release timing | 6 ticks | — | pressure (interrupts charge) |
 | Axe-Parry (§2.2) | `E` tap timing | 5 ticks | — | point-blank fire; Brutes |
 | Domino Timber (§2.4) | chop direction | ±30° fall line | — | 1.2 s dodge; don't line your groves |
+| Secondary Power (§2.5) | `R` | 7 s CD | — | root (Thorn Lance) counters sprint; Arc Bolt punishes clumps; Chakram punishes corridors |
 
 ---
 
@@ -290,6 +291,20 @@ A speed-demon who eats one bin-3 snare loses more ground than their entire engin
 - **Cost & balance:** a dominoed trunk drops only `50%` wood (you traded resources for area damage) — anti-farming-balance.
 - **Bosses:** Bulldozer Mechs and Mega-Lumberjacks take only `25%` of Domino damage, but a Domino hitting a **CEO Polluter** applies the full impulse + a 6-tick stagger — the intended PvE set-piece.
 - **Bio-Engineer synergy (hop 3 of Chain 4):** a Bio-Engineer (GROVE-3 class path) standing in the cascade converts each nearby poison stack tick into `0.6×` healing for themselves and allied flora; each healed Sapling within 8 tiles gains +1 instant growth stage (then the chain fizzles — depth floor, §3.1).
+
+---
+
+### 2.5 Secondary Powers (`[R]` / right-click) — supplemental, as-built
+
+**Status: shipped.** Each lineage owns one mid-cooldown combat verb, fired via the POWER hotbar slot or the `R` key at the cursor (`client/js/main.js` `useSecondaryPower` → `ClientMsg::UseSecondaryPower { world_x, world_y }` → `World::perform_use_secondary_power` in `crates/sim/src/step.rs`). Constants live in `crates/sim/src/config.rs`: `SECONDARY_POWER_ENERGY_COST = 20⚡`, `SECONDARY_POWER_COOLDOWN_SECS = 7.0`.
+
+| Lineage | Power | Effect (values from `hud.js` `SECONDARY_TIPS`, verbatim) | Projectile |
+| :--- | :--- | :--- | :--- |
+| Sproutling / Guardian (Warden, Grove Warden, Gaia Titan) | **Thorn Lance** 🌿 | piercing root-lance that roots enemies 1.5 s and heals nearby friendly trees/structures +25 HP | `ProjectileKind::ThornLance` |
+| Bio (Bio-Engineer, Bio-Architect, Eco-Mogul) | **Arc Bolt** ⚡ | chain lightning to up to 3 nearby enemies that also overclocks your turrets/stations (+fire rate, `overclock_secs`) | `ProjectileKind::ArcBolt` |
+| Stalker (Raider, Woodland Stalker, Apex Stalker) | **Gale Chakram** 🌪 | returning boomerang disc that hits on both passes and grants 1.5 s of Overdrive speed | `ProjectileKind::GaleChakram` (dual-pass: the returning leg re-hits targets it crossed) |
+
+**Style-layer joints (G7/G8):** the power is a *distinct style verb* for the Eco-Combo registry (`chains.rs`) — weaving `[R]` between chops, dashes, and parries climbs the distinct-verb count exactly like a Layer-3 tech. The HUD exposes the live cooldown via `SelfHudState.secondary_cooldown_remaining` / `secondary_max_cooldown` on the bottom-center POWER slot; `KeyR` is intentionally unmapped for slot selection so key auto-repeat can never re-select slots.
 
 ---
 
@@ -765,6 +780,20 @@ Badges display as small corner sigils on the end screen and profile only — nev
 - Chain/verb detection is server-side (§4.1.6); the client can't fabricate telemetry.
 - Bots count toward verb *practice* but grant reduced percentile weight — padding chains on AI farms won't rank you vs the human quartile.
 - All telemetry flows through the existing deterministic snapshot pipeline → SQLite (`profiles`) post-match; no new trust boundary, no new anti-cheat surface.
+
+---
+
+### 4.6 Power Core Drops — supplemental, as-built
+
+**Status: shipped.** Boss-faction specialists — the **Shield-Harvester** and **Pyro-Sawyer** (`EntityKind::{PyroSawyer, ShieldHarvester}`, `04` §2.4) — drop timed `PowerCore` ground pickups at their death spot (`EntityBody::PowerCore { kind, ttl }`, `power_cores_live` budget; every Sim-state kind is rolled deterministically):
+
+| Core | Pickup effect (world units per `crates/sim/src/step.rs`) | Render tell (`renderer.js` `CORE_STYLE`) |
+| :--- | :--- | :--- |
+| **Overdrive** | `overdrive_secs = OVERDRIVE_DURATION_SECS (8.0 s)` — +35% attack rate on melee & ability cooldowns; the golden racing-chevron aura `_overdriveAura` follows the buffed Sprout | gold orb |
+| **ShieldCell** | `shield = (shield + 80).min(160)` | cyan orb |
+| **TeslaCharge** | `+50 Energy` (capped 100) **and resets** `secondary_cooldown`, `ability_cooldown`, and all 5 hotbar cooldowns to 0 | violet orb |
+
+**Frame rules:** `POWER_CORE_TTL_SECS = 25.0` despawn (bounded — no hoarding), `POWER_CORE_PICKUP_RADIUS = 42.0` collect radius (walk-over, no channel — **contestable** by proximity), ground-anchored (never direct-to-inventory), `EntityKind::PowerCore(k)` is a *neutral* pickup — not Lumberjack-faction, not a boss, not a structure (`test_power_core_and_secondary_power_variants` asserts the faction semantics). This is the bounded, contestable boss-fight → buff loop that makes specialist skirmishes self-funding (Pillar 5 / R6 loud-power: the golden Overdrive aura is a visible tell). The HUD pill under the XP bar (`hud.js`) reads `SelfHudState.overdrive_secs_remaining`.
 
 ---
 

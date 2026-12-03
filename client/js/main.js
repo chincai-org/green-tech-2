@@ -11,14 +11,15 @@ import { Minimap } from "./minimap.js?v=5";
 import { ModalController } from "./modals.js?v=5";
 import { IntroOverlay } from "./intro.js?v=5";
 import { ComboBadge, RelicSlot, DiscoveryToast, HybridOfferBanner, comboRankInfo } from "./combo.js?v=5";
-import { AlmanacStore } from "./almanac.js?v=5";
+import { AlmanacStore, SECRET_QUESTS, shrineSilhouetteSvg } from "./almanac.js?v=5";
 import { T } from "./telemetry.js?v=5";
 
 const TICK_SEND_HZ = 30;
 const PING_MS = 2000;
 const EMOTES = ["emote_wave", "emote_laugh", "emote_cry", "emote_salute"];
-// Keys 1-5 + legacy T (slot 0), P (slot 1) from reference/green-tech. KeyR is
-// intentionally unmapped: key auto-repeat while holding R must not select a slot.
+// Keys 1-5 plus classic T (slot 0) and P (slot 1) aliases. KeyR is
+// intentionally unmapped for slot selection: R is the Secondary Power key and
+// key auto-repeat must not re-select slots.
 const KEY_TO_SLOT = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, KeyT: 0, KeyP: 1 };
 // Must exactly match crates/sim/src/config.rs (WALK_SPEED: 180.0, SPRINT_SPEED: 320.0).
 const SPRINT_SPEED = 320, WALK_SPEED = 180;
@@ -52,6 +53,10 @@ const HITSTOP_CAP_MS = 300, HITSTOP_MAX_FRAMES = 4; // 04 §4.5.2 budget
 const CRYPTID_INDEX = { ZharPtitsa: 0, BabaYagaHut: 1, Rusalka: 2, KoscheiDuck: 3, Domovoi: 4, AlbinoStag: 5, BeetleSwarm: 6, MeteorCrater: 7, GhostSapling: 8, LeshyShadow: 9, Sirin: 10, Vodyanoy: 11 };
 // Cursed relics (03 §1.3): G hold = Break the Bargain channel.
 const RELIC_CURSED = new Set(["HollowNeedle", "FirebirdFeather", "WitchToll", "ChainsawTooth", "VodyanoyMirror", "HearthDebt", "SilkRibbon", "MidnightFern"]);
+// Quest shrine commune range: TILE_SIZE (64) * 2.5 (06 §1.3).
+const COMMUNE_RANGE = 160;
+const QUEST_DIALOGUE_MS = 12000;
+const QUEST_BANNER_MS = 3000;
 
 class Game {
   constructor() {
@@ -82,6 +87,8 @@ class Game {
     this.freezeFrames = 0; this._freezeWindow = [];
     this.punch = null; // { dx, dy, life } decays over 180 ms
     this._bossBarkAt = 0;
+    this._buildQuestDialogue(); // #quest-dialogue-box (06 §7.2)
+    this._questDialogueTimer = null;
     this.keys = new Set();
     this.intro = new IntroOverlay();
     this.mouse = { x: innerWidth / 2, y: innerHeight / 2, worldX: 6400, worldY: 6400 }; this.selectedSlot = null;
@@ -380,8 +387,109 @@ class Game {
         this.hud.pushEvent({ type: "climate", message: "🌲 The Grove breathes. You bought it time.", event: "GaiaBloom" });
         this.audio.playCue("evolve");
         break;
+      // -- Loop 6: secret quest shrines (06) ----------------------------------
+      case "quest_dialogue":
+        if (ev.player_id === this.selfState?.player_id) this._showQuestDialogue(ev);
+        break;
+      case "quest_stage_cleared":
+        if (ev.player_id === this.selfState?.player_id) {
+          const q = SECRET_QUESTS[ev.quest];
+          if (q) this.particles.addFloatingText(this.camera.x, this.camera.y - 60,
+            `✦ ${q.name} — riddle ${Math.min(3, ev.stage)}/3`, q.accent); }
+        break;
+      case "quest_completed":
+        if (ev.player_id === this.selfState?.player_id) this._onQuestCompleted(ev);
+        break;
       default: break;
     }
+  }
+
+  // -- Loop 6: secret quest shrine UI (06 §7.2) -----------------------------
+
+  /** Build the #quest-dialogue-box DOM once (bottom-center, above the hotbar). */
+  _buildQuestDialogue() {
+    if (document.getElementById("quest-dialogue-box")) return;
+    const box = document.createElement("div");
+    box.id = "quest-dialogue-box"; box.className = "hidden";
+    box.innerHTML = `
+      <div class="quest-dialogue-head">
+        <div class="quest-dialogue-portrait" id="quest-dialogue-portrait"></div>
+        <span class="quest-dialogue-title" id="quest-dialogue-title"></span>
+        <div class="quest-pips"><span class="pip"></span><span class="pip"></span><span class="pip"></span></div>
+      </div>
+      <div class="quest-riddle" id="quest-riddle"></div>
+      <div class="quest-hint">Move to dismiss · [F] to commune again</div>`;
+    document.body.appendChild(box);
+  }
+
+  /** QuestDialogue event: riddle card with stage pips; auto-dismiss after
+   *  12 s or on movement (frame() checks the move vector). */
+  _showQuestDialogue(ev) {
+    const q = SECRET_QUESTS[ev.quest];
+    if (!q) return;
+    const box = document.getElementById("quest-dialogue-box");
+    if (!box) return;
+    box.classList.remove("hidden", "blessed");
+    document.getElementById("quest-dialogue-portrait").innerHTML = shrineSilhouetteSvg(ev.quest, q.accent);
+    const stage = Math.max(0, Math.min(3, ev.stage ?? 0));
+    const line = q.riddles[Math.max(0, stage - 1)] ?? q.riddles[2] ?? "";
+    document.getElementById("quest-dialogue-title").textContent = q.name;
+    document.getElementById("quest-riddle").textContent = line;
+    const pips = box.querySelectorAll(".quest-pips .pip");
+    pips.forEach((p, i) => p.classList.toggle("lit", i < stage));
+    clearTimeout(this._questDialogueTimer);
+    this._questDialogueTimer = setTimeout(() => this._dismissQuestDialogue(), QUEST_DIALOGUE_MS);
+    this.audio.playCue("almanac");
+  }
+
+  _dismissQuestDialogue() {
+    clearTimeout(this._questDialogueTimer);
+    this._questDialogueTimer = null;
+    document.getElementById("quest-dialogue-box")?.classList.add("hidden");
+  }
+
+  /** QuestCompleted event: full-width banner 3 s + upgrade audio cue +
+   *  Almanac Secret Deeds toast + refetch (almanac.onQuestCompleted). */
+  _onQuestCompleted(ev) {
+    const q = SECRET_QUESTS[ev.quest];
+    if (!q) return;
+    const banner = document.createElement("div");
+    banner.id = "quest-completed-banner";
+    banner.textContent = `✦ ${q.name} — BLESSED`;
+    banner.style.color = q.accent;
+    document.body.appendChild(banner);
+    setTimeout(() => banner.remove(), QUEST_BANNER_MS);
+    this.audio.playCue("upgrade");
+    const t = this.almanac.onQuestCompleted?.(ev.quest);
+    if (t) this.toast.push(t);
+    this.particles.triggerShake(6, 0.3);
+    this.particles.addBurst(this.camera.x, this.camera.y, "spark", 20, q.accent, 260);
+    this._dismissQuestDialogue();
+  }
+
+  /** Nearest live QuestShrine entity within COMMUNE_RANGE of the local
+   *  sprout (kind wire form { QuestShrine: "<Kind>" }); null when none. */
+  _nearestQuestShrine() {
+    if (this.isDead()) return null;
+    const state = this.snapshots.latestSnapshot();
+    const selfId = this.selfState?.entity_id;
+    if (!state?.entities || selfId == null) return null;
+    const self = state.entities.find((e) => e.id === selfId);
+    if (!self) return null;
+    let best = null, bestD = COMMUNE_RANGE;
+    for (const e of state.entities) {
+      if (!e.kind?.QuestShrine) continue;
+      const d = Math.hypot(e.x - self.x, e.y - self.y);
+      if (d < bestD) { best = e; bestD = d; } }
+    return best;
+  }
+
+  /** [F]: commune with the nearest shrine in range (06 §1). */
+  _commune() {
+    const shrine = this._nearestQuestShrine();
+    if (!shrine) return;
+    T.recordAction("communeSent", { shrine_id: shrine.id, quest: shrine.kind.QuestShrine });
+    this.net.sendCommune(shrine.id);
   }
 
   /** Boss bark (04 §3.2 B-series): feed line, 1.5 s rate cap, boss_bark cue. */
@@ -483,6 +591,12 @@ class Game {
     if (e.code === "KeyE") { // primary action toward cursor; hold auto-fires in frame(). E always chops/attacks.
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
+      return; }
+    // [F] commune with a nearby secret quest shrine (06 §1). No repeat — the
+    // server rate-limits to 1/s anyway; local guard keeps double-sends out.
+    if (e.code === "KeyF" && !e.repeat) {
+      if (this.modals.modal != null && !this.modals.modal.classList.contains("hidden")) return;
+      this._commune();
       return; }
     // Secondary power (05): fire at the cursor via the mouse's last known
     // world coordinates; the typing guard above + this open-modal guard keep
@@ -652,6 +766,9 @@ class Game {
     const { mx, my } = this._moveVec();
     const sprint = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
     const speed = this._effectiveSpeed(sprint);
+
+    // Movement dismisses an open quest riddle card (06 §7.2).
+    if ((mx !== 0 || my !== 0) && this._questDialogueTimer != null) this._dismissQuestDialogue();
 
     // While dead: no input effects, no build mode, no prediction.
     if (this.joined && this.isDead()) { this.mouseDown = false; if (this.selectedSlot != null) this.selectSlot(null); }

@@ -265,12 +265,13 @@ impl Database {
             conn.execute_batch(pragma)?;
         }
         // Ordered migration list: 001 base schema, 002 Leshy's Almanac +
-        // mastery telemetry. Both files are fully `IF NOT EXISTS` /
-        // `INSERT OR IGNORE` so re-running on an existing WAL database is
-        // idempotent (05 §3.1).
+        // mastery telemetry, 003 lifetime quest/feat counters. All files are
+        // fully `IF NOT EXISTS` / `INSERT OR IGNORE` so re-running on an
+        // existing WAL database is idempotent (05 §3.1).
         const MIGRATIONS: &[&str] = &[
             include_str!("../migrations/001_init.sql"),
             include_str!("../migrations/002_almanac.sql"),
+            include_str!("../migrations/003_quest_counters.sql"),
         ];
         for sql in MIGRATIONS {
             conn.execute_batch(sql)?;

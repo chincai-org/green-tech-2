@@ -504,6 +504,8 @@ No hybrid is uncounterable; every hard counter is a *different* knowledge axis (
 
 ## 5. Leshy's Living Almanac — the Persistent Discovery Book
 
+> **Implementation status: shipped.** `crates/server/migrations/002_almanac.sql` seeds the 60 entries verbatim per §5.3 (trophies, `mastery_matches`, `grove_rank` — schema matches the spec); `GET /api/almanac` serves `AlmanacEntryDto`/`TrophyDto`; `client/js/almanac.js` implements `AlmanacStore` + the modal tab + `#discovery-toast`. The planned Open-World Secret Quests extension (5 shrine quests, 5 secret trophies in a separate `SECRET_TROPHY_IDS` list, Talisman Echo) lives in `06-LESHY-QUESTS-AND-EXPANSION.md` and deliberately does **not** extend the 60-entry book or the 16-trophy count.
+
 ### 5.1 Concept, tone & non-negotiables
 
 A **per-account, SQLite-backed discovery book** — Leshy's own journal, **60 entries**. Every secret in the game (relic names, strain behaviors, cryptid natures, fever deep-mechanics, hybrid forms, the 10 secret combos) lives here as a *discovery*, never a tooltip. It is the answer to Diagnosis §1.8: the game finally *remembers what you've found*. Expected completion for a dedicated player: **60–120 matches** (one new discovery per ~1.5 matches average; boom periods during Fever swings).
@@ -691,6 +693,8 @@ Canopy stamps cached per stage size (5 sizes × 10 strains = 50 stamps ≤ 76×7
 
 ### 6.4 The 12 cryptid renders
 
+**Supplemental procedural art (as-built, in the same budget):** the two boss-faction specialists render through the `renderer.js` `LJ` tint/aura table — `PyroSawyer: [1.15, "#e25822", "#ff4500"]` (wildfire contractor, Scorch Bolt tracers + spinning Boss Sawblades) and `ShieldHarvester: [1.5, "#4a7089", "#38b6ff"]` (armored plate + shield ring, slam windup) — and the Power Core pickups render as procedural orbs via `CORE_STYLE` (gold `Overdrive` / cyan `ShieldCell` / violet `TeslaCharge`: orb + glow + ring per kind, plus the golden racing-chevron `_overdriveAura` on a buffed Sprout). Zero binary assets (R9-compliant).
+
 Cryptids are roaming, un-campable entities rendered entirely procedurally. All have: cached body stamp, procedural animation where noted, a 24 px `???` nameplate glyph until first sighting, and a `rgba(0,0,0,0.25)` filled ellipse shadow under feet (`rx = 0.4·w`). **"???" undiscovered state:** until the local player has *seen* the cryptid within 900 px (Almanac flag), it renders as its cached silhouette in pure silhouette (`fill #0e2418`, no accents) — encouraging discovery without spoilers.
 
 | # | Cryptid (ID) | Size (w×h) | Palette | Body + animation spec |
@@ -808,6 +812,8 @@ All cues route through `master` (existing 0.35 gain + compressor, ratio 6) — n
 
 ## 8. Acceptance criteria & test hooks (what "done" means)
 
+> **Implementation status: landed.** The almanac/cryptid/strain/hybrid sim + protocol suites referenced above ship in `crates/sim/src/tests.rs` and `crates/protocol/src/lib.rs` (incl. `test_power_core_and_secondary_power_variants` for the supplemental kinds). The follow-on persistence-wiring fixes (missing `AlmanacDiscovery` emission sites, lifetime counters, jackpot counting) are specced in `06-LESHY-QUESTS-AND-EXPANSION.md` §6.
+
 1. **Relics (16):** every Curiosity specifies Name/ID, Rarity + drop source, exact rule-bend with numbers, cursed downside + visible tell, and ≥ 1 named Loop 2 chain joint — §1.2/§1.3. Zero stat-sticks audited (the +12% compass speed and +50% GROVE efficacy are riders on rule-bends, never standalone).
 2. **Strains (10):** every strain has a recipe (parents + climate/position condition) and a **building mutation** with numbers — §2.1/§2.2. Determinism: `strain_crossbreed_determinism_test` (identical forests, 10k ticks).
 3. **Cryptids (12):** every cryptid satisfies the 7 anti-camp invariants — §3.1/§3.2. Budget: per-match per-player take ≤ ~80 ⚡-equivalent; all combat effects ledger-bound and speed-capped.
@@ -831,6 +837,8 @@ All cues route through `master` (existing 0.35 gain + compressor, ratio 6) — n
 | Secret combos | 10 | `combo_01…combo_08` = Loop 2 Chains 1–8 · `combo_09` Biome Reader · `combo_10` Silent Grove |
 | Trophies | 16 | `trophy_ember_wing`, `trophy_bearded_by_leshy`, … per §5.5 (trophy_id slugs from the table) |
 | Almanac total | **60** | 16 + 10 + 12 + 6 + 6 + 10 |
+| Boss-faction specialists (supplemental) | 2 | `EntityKind::PyroSawyer` (kind hash 19) · `EntityKind::ShieldHarvester` (kind hash 20) — both `is_lumberjack_faction()`, neither `is_boss()` |
+| Power Core kinds (supplemental) | 3 | `PowerCoreKind::{Overdrive, ShieldCell, TeslaCharge}` — `EntityKind::PowerCore(kind)` hashes from base `1100 + kind` (neutral pickup: non-faction, non-boss, non-structure) |
 
 **Tuning ledger (conversions & caps, for the Loop 5 balance critic):** Warden brace 0.55 · EMP siphon 0.55 (matches C6 debt) · Fever-Fork conversion 0.5 · Momentum Pickpocket 0.6 · Recital fork hop 0.6, max 6 · Turncoat egg escalation +1 s geometric · Herald speed = Frenzy +35% gated on Flow, caps unchanged · Apprentice debt 10 biomass/30 s, flesh fallback 10% HP · Storm-Warden parry fork 0.6 ×2 targets · Judgment flash-cool −1.5°C (vs Gaia Surge −6°C — strictly weaker) · Blight propagation 0.6 per hop, depth 4 floor · Black Blossom 12 × stacks (max 72) · Mirror bounce 0.6, max 2 · Echoing Acorn echo 0.6 · Chord shove hop 0.6 · ember-trail Fever +0.2°C/s per unique burning tile, cap 10 · cryptid budget ~80 ⚡ · strain farm ceiling ≤ 1.4× · Almanac 60 entries, 60–120 matches to complete.
 

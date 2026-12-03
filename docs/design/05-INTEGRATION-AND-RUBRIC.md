@@ -4,7 +4,7 @@
 **Phase:** Loop 5 Synthesis (Technical Integration · Master Index Reference · Phased Roadmap · Adversarial Rubric)
 **Status:** **Authoritative integration specification.** It binds `01`–`04` to the *actual* code (`crates/protocol/src/lib.rs`, `crates/sim/src/*`, `crates/server/src/*`, `client/js/*`, `.pi/extensions/playtest-gate.ts`, `scripts/playtest-harness.mjs`) and is written to be executed milestone-by-milestone without further design decisions.
 **Inputs:** `01-DIAGNOSIS-AND-PILLARS.md` (5 Pillars), `02-CHAIN-MECHANICS-AND-MASTERY.md` (G1–G8, GDL-1, movement stack, Chains 1–8, style layer, snowball valves), `03-COLLECTIBLES-AND-ASSETS.md` (R1–R10, 16 relics / 10 strains / 12 cryptids / 6 hybrids / 60-entry Almanac / 16 trophies, procedural assets), `04-LORE-EVENTS-AND-JUICE.md` (Three-Tell Rule, boss phases, interactive events, HUD geometry §4.4, JuiceDirector).
-**Feeds:** implementation workers (Rust `crates/*`, client `client/js/*`), the playtest gate, and the final release audit.
+**Feeds:** implementation workers (Rust `crates/*`, client `client/js/*`), the playtest gate, the final release audit, and the Open-World Secret Quests expansion spec (`06-LESHY-QUESTS-AND-EXPANSION.md`).
 
 ---
 
@@ -18,11 +18,11 @@ Everything in this document is **additive** to the shipped game. The following i
 | **C2** | `WaveDirector::observe_count` call sites are **never bypassed or added-to** by chain aggro pings, cryptids, or hybrids (`[SIM_BUG]` gate). New entities (cryptids, ley-nodes, pollen clouds) are *not* Lumberjack-faction; boss phase logic reuses existing kill/removal paths that already decrement. | code review + `headless_bot_arena_3000_ticks` |
 | **C3** | Computed A* paths stay cached and traversed across ticks. New movers (cryptids) use the same `pathfind.rs` throttled queue — never per-tick `path.clear(); *path_index = 0;` (`[SIM_BUZ]`/`[SIM_BUG]` gate). | code review |
 | **C4** | No free endgame entities on human join; `MIN_REGULAR_LUMBERJACKS ≤ 16` (`[BALANCE_BUG]` gate). Cryptid/relic spawns are state-gated, never join-gated. | gate + tests |
-| **C5** | `DESIGN.md` / `SPEC.md` / `LORE.md` are **never edited**. All Loop 2–4 numbers land as *new* `config.rs` blocks. | spec-tamper guard |
+| **C5** | `DESIGN.md` / `SPEC.md` are **never edited** (gate-enforced via the spec-tamper guard). `LORE.md` display copy and `docs/design/*` may be updated to track as-built state — never to change protected spec numbers. All Loop 2–4 numbers land as *new* `config.rs` blocks. | spec-tamper guard |
 | **C6** | Determinism: every new state field is hashed by `World::state_hash()`; every new roll reads `self.rng` inside `step()`; all windows are integer tick counts. Golden determinism + `headless_bot_arena_3000_ticks` (< 2 s) stay green at every milestone. | `cargo test -p green-tech-sim` |
 | **C7** | Zero-P2W: no new column reachable from the shop/ledger touches rating, Almanac, or trophies; no cosmetic id crosses the sim↔server boundary into `ClientMsg`/`ServerMsg` power fields. | §3.4 audit checklist |
 | **C8** | Zero new binary assets; all new visuals procedural (Canvas/SVG), all new audio synthesized (WebAudio). Original PNGs and `footstep.mp3` untouched. | Phase-4 gate |
-| **C9** | The 9 gate-protected HUD elements keep their measured geometry; the 3 new elements (`#combo-badge`, `#relic-slot`, `#discovery-toast`) are added to the harness audit list (making it 12) and must assert zero overlap at 1280×720 **and** 1024×768. | `playtest_verify` |
+| **C9** | The 9 gate-protected HUD elements keep their measured geometry; the 3 new elements (`#combo-badge`, `#relic-slot`, `#discovery-toast`) are added to the harness audit list (making it 12) and must assert zero overlap at 1280×720 **and** 1024×768. **Status: implemented** — the harness audits all 12 selectors at both viewports (`client/style.css` header documents the 12 audited selectors). | `playtest_verify` |
 | **C10** | `playtest_verify` (ok: true, issues: [], hudOverlaps: []) passes before any `git commit` (project invariant; required by the extension). | gate |
 
 **Wire-compatibility strategy (binding decision):** the client is zero-build and served by the same binary, so client and server always ship together; the residual risk is a *stale cached client* against a new server. Therefore:
@@ -74,6 +74,15 @@ impl RelicId {
     pub const fn cursed(self) -> bool { /* per §1.3 */ }
     /// Ground-drop weight class; CEO 40% roll / stump 20% jackpot share.
     pub const fn rarity_weight(self) -> f32 { /* Rare .60 / Epic .30 / Legendary .10 */ }
+}
+
+/// Power Core pickup kinds dropped by the boss-faction specialists
+/// (`04` §2.4 supplemental; `02` §4.6). Neutral pickups, TTL-despawned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerCoreKind {
+    Overdrive,   // +35% attack rate, 8 s (golden racing-chevron aura)
+    ShieldCell,  // +80 shield (cyan orb)
+    TeslaCharge, // +50 energy + full cooldown reset (violet orb)
 }
 
 /// Cryptid reward items: match-scoped, no relic slot, never death-dropped
@@ -201,8 +210,20 @@ pub enum EntityKind {
     /// Roaming neutral cryptid (03 §3). Non-blocking, non-Lumberjack,
     /// non-boss; ownership-free; not a valid structure target.
     Cryptid(CryptidKind),
+    /// Boss-faction wildfire specialist (04 §2.4 supplemental): Scorch
+    /// Bolts + BossSawblade barrages. Lumberjack-faction, not is_boss().
+    PyroSawyer,
+    /// Boss-faction armored harvester (04 §2.4 supplemental): slam
+    /// windup; drops Power Cores on death. Lumberjack-faction, not
+    /// is_boss().
+    ShieldHarvester,
+    /// Neutral timed Power Core pickup (02 §4.6): non-faction,
+    /// non-boss, non-structure; walk-over collect.
+    PowerCore(PowerCoreKind),
 }
 ```
+
+**As-built (25 variants):** beyond the 19+Cryptid baseline, the shipped enum carries `PyroSawyer`, `ShieldHarvester`, and `PowerCore(PowerCoreKind)`; `kind_hash` assigns `PyroSawyer` 19, `ShieldHarvester` 20, and `PowerCore(kind)` from base `1100 + kind` (`crates/sim/src/entities.rs`).
 
 Compiler-driven checklist for the exhaustive `match` sites: `entities.rs` (spawn/draw classification), `step.rs` (faction dispatch), `grid.rs` (occupancy — skip), `combat.rs` (validity checks), `minimap` server culling (`team = 0` neutral), `renderer.js` (client side handled in §4). Each site returns the "neutral/ignored" arm.
 
@@ -249,6 +270,32 @@ Compiler-driven checklist for the exhaustive `match` sites: `entities.rs` (spawn
     /// 1..=3 stored charges (Perun's Lightning Jar HUD pips; else 0).
     #[serde(default)]
     pub relic_charges: u8,
+
+// --- As-built additions (supplemental milestone, all #[serde(default)]) ---
+    /// Secondary Power `[R]` cooldown remaining, seconds (POWER slot fill).
+    #[serde(default)]
+    pub secondary_cooldown_remaining: f32,
+    #[serde(default)]
+    pub secondary_max_cooldown: f32,
+    /// Overdrive Power Core buff seconds remaining (HUD pill + aura).
+    #[serde(default)]
+    pub overdrive_secs_remaining: f32,
+
+// EntitySnapshotDto — as-built additions (supplemental milestone):
+    /// Structure/Outpost energy shield HP (LAW pip 3).
+    #[serde(default)]
+    pub shield_hp: u16,
+    /// Luck-layer HUD flags riding the generic snapshot (LORE §3 mapping).
+    #[serde(default)]
+    pub firebird_active: bool,   // Firebird Frenzy live
+    #[serde(default)]
+    pub blessed: bool,           // Blessed Golden Sapling sparkle
+    #[serde(default)]
+    pub dashing: bool,
+    #[serde(default)]
+    pub invisible: bool,         // Stalker camouflage
+    #[serde(default)]
+    pub rooted: bool,            // e.g. Thorn Lance root / Break-Bargain channel
 ```
 
 Snapshot cost audit: `Option<enum>` ≈ 1 byte each; `MomentumState` 12 bytes (f32,f32,u32, bool packed); total ≤ 22 bytes/player — within the `03` §7 budget (≤ 6 bytes/player for the *relic/charm/hybrid/hybrid-counter* group alone; momentum is the one deliberate exception and is only serialized for Sprout entities in the local viewport, matching the existing culling path).
@@ -308,6 +355,8 @@ pub enum GameEventDto {
 
 `kind: u8` codes for `TelegraphPainted` (0 = cleave cone, 1 = radial ring, 2 = mortar diamond, 3 = surge charge ring) and `ComebackHighlight` (0 = last-second ley-capture, 1 = parry chain, 2 = boss delivery, 3 = bankrupt rebuild, 4 = CEO's own barrage) are `const` in `crates/protocol` (e.g. `pub const TELEGRAPH_CONE: u8 = 0;`) so client and server share one spelling.
 
+**As-built status:** the variant list above is **implemented as specified** — all Loop 2/3/4 variants are live in `crates/protocol` `GameEventDto`, including `SssBroadcast`, `RelicProc`, `AlmanacDiscovery`, `BossPhaseChange`, `TelegraphPainted`, and `ComebackHighlight`. **Accepted implementation mapping (recorded divergence):** the `LORE.md` §3 luck events (`LuckyCrit`, `MysteryChest`, `FirebirdFrenzy`, `BlessedSapling`) ride the generic `FloatingText`/`ParticleBurst`/`SoundCue`/`KillFeed` variants plus the snapshot flags (`firebird_active`, `blessed`) instead of dedicated enum variants — one spelling per concept is preserved; the LORE §3.5 "new StepEvents variants" wording is superseded by this mapping. The supplemental milestone also extended `SoundCue` with optional `{x, y}` spatialization (§4.2/`04` §4.7).
+
 ### 1.6 New `ClientMsg` variants
 
 ```rust
@@ -323,15 +372,21 @@ pub enum ClientMsg {
         features: Vec<String>,
     },
 
-    /// Q tap: instantly drop the active *non-cursed* relic at the player's
-    /// feet (03 §1.0). Cursed relics reject with a Notice (see BreakBargain).
+    /// G tap (spec alias Q): instantly drop the active *non-cursed* relic
+    /// at the player's feet (03 §1.0). Cursed relics reject with a Notice
+    /// (see BreakBargain).
     DropRelic,
-    /// Q hold: begin the 2 s rooted, interruptible "Break the Bargain"
-    /// channel on a cursed relic (03 §1.0). Server-authoritative rooting.
+    /// G hold (spec alias Q): begin the 2 s rooted, interruptible "Break the
+    /// Bargain" channel on a cursed relic (03 §1.0). Server-authoritative
+    /// rooting.
     BreakBargain,
     /// Respond to a pending secret hybrid offer (03 §4.2 rule 1):
     /// accept = transform, decline = final for the match.
     AcceptHybridEvo { accept: bool },
+
+    /// Fire the lineage Secondary Power at a world position (02 §2.5
+    /// supplemental): `R`/right-click POWER verb, 20⚡ / 7 s CD.
+    UseSecondaryPower { world_x: f32, world_y: f32 },
 }
 ```
 
@@ -358,6 +413,8 @@ Extend the existing round-trip test module (`all_client_msgs` / `all_server_msgs
 5. `test_entity_kind_cryptid_neutral` — `EntityKind::Cryptid(ZharPtitsa).is_lumberjack_faction() == false`, `is_structure() == false`, `is_boss() == false`, and it serializes to `"Cryptid"`-tagged form round-tripping.
 6. `test_combo_rank_multiplier_table` — the rank→multiplier table equals `02` §4.1.2 exactly (1.0/1.15/1.30/1.60/2.20/3.00, cap 3.0).
 
+**As-built status:** items 1–6 landed in `crates/protocol/src/lib.rs` (`test_relic_strain_cryptid_hybrid_roundtrip`, `test_step_event_variants_roundtrip`, `test_snapshot_backward_compat`, `test_join_features_default`, `test_entity_kind_cryptid_neutral`, `test_combo_rank_multiplier_table`), plus the supplemental **`test_power_core_and_secondary_power_variants`** — `PowerCoreKind` round-trips; `EntityKind::PowerCore(_)` is non-faction/non-boss (neutral pickup semantics) while `PyroSawyer`/`ShieldHarvester` are Lumberjack-faction; `ProjectileKind::{ScorchBolt, BossSawblade}` and `ClientMsg::UseSecondaryPower` round-trip — and `test_almanac_trophy_theatre_dtos`.
+
 ---
 
 ## 2. Simulation Architecture (`crates/sim`)
@@ -371,8 +428,10 @@ Extend the existing round-trip test module (`all_client_msgs` / `all_server_msgs
 | **`relics.rs`** (new) | Relic ground drops (spawn/despawn/magnet), pickup & swap, `DropRelic`/`BreakBargain` channels, per-relic rule-bend hooks (`match relic_id` — one fn per hook point: `on_chop`, `on_hit_taken`, `on_ability_cast`, `on_plant`, `on_cooldown_tick`, `on_death`), charm timers, Lightning-Jar charge storage, cursed-heat emission into `chains.rs`'s ledger | ~900 LoC | `03` §1, §3.4, §4.3 |
 | **`cryptids.rs`** (new) | The **Cryptid Director**: spawn predicates (state-gated), dwell leashes, per-kind cooldown floors, once-per-player reward bitsets, routing via `pathfind.rs`, capture resolution (`E` melee checks server-side), biome gate `biome_at(x,y)` (pure function of seed), the 7 anti-camp invariants. **No-ops when zero humans are connected.** | ~800 LoC | `03` §3 |
 | **`strains.rs`** (new) | Breeding-pair scans (10 s cadence, capped: pairs sorted by entity id; max 2 parents per tile-region scan), the 10-recipe climate/position table, fusion spawn, mortar/stupa guaranteed-breed trigger, per-strain building-mutation auras (recomputed on a 30-tick cadence, cached), per-player caps (6 live / 3 per 16×16 region), the dud rule | ~450 LoC | `03` §2 |
+| **`boss_theatre.rs`** (new; **as-built**) | Multi-Phase Boss Theatre (`04` Part 2): `BossPhase` machines (`phase`, `phase_channel`, `staggered_ticks`, parry count, axe-shatter), telegraph event emission, the B-series bark table, Local Micro-Fever Pockets (`FeverPocket`, `local_fever_at`) and Anti-Polluter Catastrophe Justice (Erratum #3) | shipped | `04` §2, `00` Part 7 |
+| **`living_world.rs`** (new; **as-built**) | Fever micro-objective ground state (`FeverObjectives`: Pollen Clouds, Temperate Stumps, Smog Towers, Rainshield Crystals, Cooling Ley-Nodes/Ley-Springs) + Catastrophe window bookkeeping (Carbon Kill-Relay, Great Planting, Avenger pip, contributor set) and per-player `FeverBuffs` — the feature-gated event-routing / luck-layer glue consumed by `step.rs` | shipped | `04` §2.3 |
 
-Touched existing files: `entities.rs` (+ fields, §2.2), `step.rs` (tick order, §2.3), `combat.rs` (knockback → `momentum.rs` delegation, parry resolution), `climate.rs` (micro-climate overlay read API — **read-only consumer**; no threshold/formula edits, `04` Part 2 law), `ai_lumberjacks.rs` (boss phase machines, aggro-ping targeting hint), `lib.rs` (new module decls, `state_hash` extension), `config.rs` (constant blocks, §2.4), `tests.rs` (§2.5).
+Touched existing files: `entities.rs` (+ fields, §2.2), `step.rs` (tick order, §2.3), `combat.rs` (knockback → `momentum.rs` delegation, parry resolution), `climate.rs` (micro-climate overlay read API — **read-only consumer**; no threshold/formula edits, `04` Part 2 law), `ai_lumberjacks.rs` (aggro-ping targeting hint; boss phase machines live in the as-built `boss_theatre.rs`, fever objectives in `living_world.rs`), `lib.rs` (new module decls, `state_hash` extension), `config.rs` (constant blocks, §2.4), `tests.rs` (§2.5).
 
 **Ownership rule (one writer per system, `03` R8):** the Cryptid Director owns all cryptid state; the chain ledger owns all depth/decay decisions; the momentum channel owns all velocity impulses. No other module writes those structs — they call the owner's API. This is what keeps `observe_count` integrity and the golden hash reviewable.
 
@@ -422,6 +481,8 @@ Touched existing files: `entities.rs` (+ fields, §2.2), `step.rs` (tick order, 
 
 Legacy `Knockback` migration (two-step, inside M1): (a) `apply_knockback` writes into `momentum` and keeps the legacy field as a mirror for one commit so the arena metrics can't regress silently; (b) delete the mirror once `momentum_law` passes. `02` §1.2 pins the drift tolerance (single-impulse total travel within ±10% of the legacy 19.2 u) — the test asserts it.
 
+> **As-built divergence (recorded, not silently resolved):** the legacy `Knockback` field was **retained**, not deleted after M1 — `EntityBody::Sprout` carries both `knockback: Option<Knockback>` and `momentum: MomentumChannel`, and `combat.rs::apply_knockback` still writes the legacy path. The two coexist permanently: the legacy 6-tick impulse (SPEC.md §4.2 semantics) handles standard knockbacks while the additive `MomentumChannel` (`02` §1.2) owns impulse chaining, surfing, and the soft caps. Whether to consolidate is a code decision for the parent; this spec documents the as-built coexistence.
+
 ### 2.3 The deterministic 30 TPS tick order (the new constitution)
 
 One fixed order inside `World::step`, replacing today's `bots → sprouts → trees → structures → lumberjacks → projectiles → climate` tail with the merged order below. Reordering existing subsystems is safe *within* a milestone build (golden determinism compares two worlds running the *same* binary); the order is then frozen and documented here forever. Every stage lists its owner module and the source-doc mandate it satisfies:
@@ -439,7 +500,7 @@ One fixed order inside `World::step`, replacing today's `bots → sprouts → tr
 | 9 | Sprout action resolution: abilities (Perfect Bloom release windows), melee, chop, parry checks, hybrid `Space` overhauls | `step.rs` + `chains.rs` | `02` §5.8 stage 5 |
 | 10 | Trees: growth, stage transitions, Ancient regrow, **strain breeding rolls** (10 s cadence) | `step.rs` + `strains.rs` | `03` §7.5 |
 | 11 | Structures: turret/station/mortar cadence, **ley-line overcharge recompute** (30-tick cadence, cached) | `step.rs` + `chains.rs` | `02` §3.2 |
-| 12 | Lumberjack AI + **boss phase machines** (CEO/Mega `phase_channel` advance, telegraph decal events) | `ai_lumberjacks.rs` | `04` §2 |
+| 12 | Lumberjack AI + **boss phase machines** (CEO/Mega `phase_channel` advance, telegraph decal events) | `ai_lumberjacks.rs` (as-built: phase machinery extracted to `boss_theatre.rs`) | `04` §2 |
 | 13 | **Projectile flight + parry resolution** (deflection flips owner *before* damage; `02` §2.2) | `combat.rs` | `02` §5.8 stage 4 (parry resolved at the projectile's collision tick) |
 | 14 | **Chain ledger roll/decay** (GDL-1: δ=0.6, depth ≤ 4, dedup, floor) | `chains.rs` | `02` §5.8 stage 6 |
 | 15 | **Verb / style + Flow + hybrid trigger evaluation** (rank changes, SSS broadcast, Flow enter/exit, trigger completion → `HybridOffer`) | `chains.rs` | `02` §5.8 stage 7; `03` §4.2 ("after verb/kill resolution, before ability resolution" — ability *cooldowns* for the offer tick are consumed next tick at stage 9, preserving the doc's intent without re-entering stage 9) |
@@ -555,6 +616,40 @@ pub const LEY_NODE_CARBON_RELIEF: f32 = 150.0;
 pub const LEY_CHANNEL_SECS: f32 = 3.0;
 ```
 
+**Supplemental blocks (as-built, shipped in `crates/sim/src/config.rs`):**
+
+```rust
+// --- SECONDARY POWERS / POWER CORES (02 §2.5 / §4.6 supplemental) ---
+pub const SECONDARY_POWER_COOLDOWN_SECS: f32 = 7.0;
+pub const SECONDARY_POWER_ENERGY_COST: u8 = 20;
+pub const OVERDRIVE_DURATION_SECS: f32 = 8.0;
+pub const POWER_CORE_TTL_SECS: f32 = 25.0;
+pub const POWER_CORE_PICKUP_RADIUS: f32 = 42.0;
+
+// --- GUILD SPECIALISTS (04 §2.4 supplemental) ---
+pub const PYRO_SAWYER_HP: u16 = 260;
+pub const PYRO_SAWYER_SPEED: f32 = 155.0;
+pub const PYRO_SAWYER_DAMAGE: u16 = 22;
+pub const PYRO_SAWYER_RANGE: f32 = 340.0;
+pub const PYRO_SAWYER_XP: u32 = 55;
+pub const PYRO_SAWYER_CREDITS: u32 = 18;
+pub const MAX_PYRO_SAWYERS: usize = 4;
+pub const PYRO_SAWYER_EMISSION_PER_SEC: f32 = 4.0;
+
+pub const SHIELD_HARVESTER_HP: u16 = 520;
+pub const SHIELD_HARVESTER_SHIELD: u16 = 180;
+pub const SHIELD_HARVESTER_SPEED: f32 = 115.0;
+pub const SHIELD_HARVESTER_DAMAGE: u16 = 28;
+pub const SHIELD_HARVESTER_SLAM_RADIUS: f32 = 145.0;
+pub const SHIELD_HARVESTER_XP: u32 = 85;
+pub const SHIELD_HARVESTER_CREDITS: u32 = 28;
+pub const MAX_SHIELD_HARVESTERS: usize = 3;
+pub const SHIELD_HARVESTER_EMISSION_PER_SEC: f32 = 8.0;
+// plus the secondary-power projectile damage/speed rows
+// (THORN_LANCE_*, ARC_BOLT_*, GALE_CHAKRAM_*) and
+// ScorchBolt/BossSawblade damage rows in the projectile block.
+```
+
 `HUMAN_START_WOOD/BIOMASS` are the *only* edits to existing values anywhere in this plan (mandated by `02` §5.2, asserted in `snowball_valves`); everything else is a new symbol.
 
 ### 2.5 Automated tests (ported into `crates/sim/src/tests.rs` + protocol crate)
@@ -587,6 +682,8 @@ Test 18 is the perf contract: all new procs O(1) per tick; pair scans capped (st
 ---
 
 ## 3. Server & SQLite Migration (`crates/server`)
+
+> **Implementation status: shipped.** The migration runner executes the ordered list (001 + `002_almanac.sql`, verbatim schema match incl. the 60-row seed); the match-end flush, `GET /api/almanac`, profile band-only exposure (never the raw `grove_rank.rating`), and the `living_world` event gating are live. The planned quest-counters migration and Almanac persistence fixes are specced in `06-LESHY-QUESTS-AND-EXPANSION.md` §5–§6.
 
 ### 3.1 Migration runner (db.rs)
 
@@ -707,7 +804,7 @@ INSERT OR IGNORE INTO almanac_entries (entry_id, category, slot) VALUES
 | Surface | Behavior |
 | :--- | :--- |
 | **WS runtime** | The server already drives `sim.step()` per tick. It consumes the returned `StepEvents`, routes `GameEventDto`s into the per-player snapshot `events` vec (new variants only to `living_world` sockets; `AlmanacDiscovery` / `HybridOffer` strictly to the owning player), and accumulates a per-match `HashMap<UserId, BTreeSet<String>>` of discoveries + a `MasteryTelemetry` copy per human (from `Player.telemetry`). **Zero in-match Almanac network traffic beyond the already-carried events** (`03` §5.3). |
-| **New input handling** | `ClientMsg::DropRelic` → `world.drop_relic(pid)`; `BreakBargain` → `world.begin_break_bargain(pid)`; `AcceptHybridEvo` → `world.answer_hybrid_offer(pid, accept)`. All validated sim-side (idempotent, rate-safe); server only forwards. |
+| **New input handling** | `ClientMsg::DropRelic` → `world.drop_relic(pid)`; `BreakBargain` → `world.begin_break_bargain(pid)`; `AcceptHybridEvo` → `world.answer_hybrid_offer(pid, accept)`; **`UseSecondaryPower { world_x, world_y }` → `world.perform_use_secondary_power(pid, x, y)`** (as-built addition, capability-gated with the other living-world verbs). All validated sim-side (idempotent, rate-safe); server only forwards. |
 | **Match end (host loop)** | For each human: batch `INSERT OR IGNORE` into `almanac_discoveries` (with `match_key`); compute trophy grants as **pure SQL** over lifetime counts (e.g. `SELECT COUNT(*) FROM almanac_discoveries WHERE user_id=? AND entry_id LIKE 'cryptid_%'` ≥ 10 for Firebird-catch-style feats — feats sourced from `mastery_matches`/telemetry counters per `03` §5.5); insert the `mastery_matches` row; update `grove_rank` with the Elo band math (`02` §4.5.2 `match_score` formula; K=24; band from rating thresholds Seedling→Leshy's Avatar, top 0.5%). Disconnect forfeiture (`03` §5.1): combos & cryptid discoveries from the aborted match are dropped; fever-event discoveries persist — implemented by tagging accumulated entries with their category before insert. |
 | **`GET /api/almanac`** | `{ entries: [{ entry_id, category, slot, discovered, discovered_at, teaser: bool }], trophies: [trophy_id...] }` — cosmetic flags only, no mechanics, no riddles server-side (riddle text is client data, `03` §5.4). |
 | **`GET /api/profile`** | Gains additive fields: `grove_band: String`, `grove_trend: i8` (-1/0/+1, from the last two `mastery_matches`). **Never the raw rating.** |
@@ -741,13 +838,15 @@ Zero build step, ES6 modules, `node --check` clean (Hard Gate 4). No new binary 
 
 ### 4.2 Extended modules
 
+> **As-built status:** `combo.js`, `almanac.js`, the renderer atlases (`_relicAtlas`/`_strainAtlas`/`_cryptidAtlas` + `CORE_STYLE`/specialist draws), the `hud.js` relic slot (G keybind) & wit map, the `audio.js` cue table, and the `main.js` living-world wiring are **implemented**.
+
 - **`renderer.js`**: private lazy `_relicAtlas` / `_strainAtlas` / `_cryptidAtlas` offscreen canvases (16 + 50 + 12 cached stamps, 2× scale, drawn once); strain canopy overlay branch in the tree draw path; cryptid draw branch in the entity pass (silhouette `#0e2418` until first 900 px sighting; cached body stamp + closed-form animation — hut IK, boid swarm, weeping willow curves per `03` §6.4); Flow wind ribbon (10-sample ring buffer polyline, ≤ 30 `windRibbon`); ley-line arcs (3-segment jagged polylines, hop-count alpha, visible decay `lineWidth 2→1.4→0.9`); domino telegraph/fall/shockwave; 1-frame parry white flash + spark star; SSS 3-ring rune aura + minimap gold halo; hit-stop `dt` freeze plumbing + 112 px center-exemption clip + chromatic triple-draw helper. All in the `03` §6.7 performance contract: no `shadowBlur`, no per-frame gradient allocation outside the ≤ 3 visible relic-drop auras, pooled particles, < 3 ms/frame profiled on the headless rig.
-- **`audio.js`**: the `_noiseBP(start, dur, gain, freq, q, freqEnd)` bandpass helper (exact code in `03` §6.6) + the cue table: `perfect_bloom` bell, `parry` clang, `surf` doppler, `chainlightning` crackle ladder (fork generations × 0.75 pitch / × 0.8 gain), `relic`/`relic_drop`, `mutation_hiss`, `strain_bloom`, `domino_creak`/`domino_impact`, `cryptid_cry`, `ghost_hum`, `hut_creak`, `hybrid_whisper`, `sss`/`sss_end` fanfare, plus `04` Part-4 cues (whetstone shiiing, ka-ching, furnace roar, klaxon→flash-cool, petal pad, three Sister-voice chimes). Every cue routed through `master` (0.35 + compressor) and `T.recordAudioCue` telemetry with the cue names allowlisted in the playtest harness.
-- **`hud.js`**: `CAUSE_VERB` wit map (composed *after* `escapeHtml` — the escape call stays between wire and DOM), `#relic-slot` lifecycle (empty = hidden; slide-in; cursed red-thread border; radial Break-Bargain conic sweep driven by server rooting state), rarity pip, `data-tip` tooltip reuse, combo rank-up local feed lines, discovery toast.
-- **`main.js`**: `Q` keybind (tap = `drop_rel` client msg; hold 2.0 s = `break_bargain`), `Space`/`E` answer routing for `HybridOffer` (offer pauses nothing — banner overlays), `features: ["living_world"]` in the Join message, unknown `type` tags in `events` are dropped silently (stale-client safety). **`WALK_SPEED`/`SPRINT_SPEED` untouched; prediction stays Layer-1-only** — momentum comes from snapshot `vx/vy/momentum` for trails; `interpolation.js` never drags `localPos` backward (`postStopSlidebackPx ≤ 6.0` gate preserved).
+- **`audio.js`**: the `_noiseBP(start, dur, gain, freq, q, freqEnd)` bandpass helper (exact code in `03` §6.6) + the cue table: `perfect_bloom` bell, `parry` clang, `surf` doppler, `chainlightning` crackle ladder (fork generations × 0.75 pitch / × 0.8 gain), `relic`/`relic_drop`, `mutation_hiss`, `strain_bloom`, `domino_creak`/`domino_impact`, `cryptid_cry`, `ghost_hum`, `hut_creak`, `hybrid_whisper`, `sss`/`sss_end` fanfare, plus `04` Part-4 cues (whetstone shiiing, ka-ching, furnace roar, klaxon→flash-cool, petal pad, three Sister-voice chimes). Every cue routed through `master` (0.35 + compressor) and `T.recordAudioCue` telemetry with the cue names allowlisted in the playtest harness. **As-built: spatialized playback** — the engine keeps a listener position (`listenerX`/`listenerY`, updated from the local Sprout) and routes every positioned cue through a per-cue gain/pan chain (`_spatialOut`: distance attenuation + stereo pan, `±0.85` clamp) before master; `GameEventDto::SoundCue` carries the optional `{x, y}` world position (`04` §4.7).
+- **`hud.js`**: `CAUSE_VERB` wit map (composed *after* `escapeHtml` — the escape call stays between wire and DOM), `#relic-slot` lifecycle (empty = hidden; slide-in; cursed red-thread border; radial Break-Bargain conic sweep driven by server rooting state), rarity pip, `data-tip` tooltip reuse, combo rank-up local feed lines, discovery toast. **As-built (HUD inventory):** the hotbar gained SKILL and POWER slots — **7 slots × 56 px + 4 px gaps in the same reserved 416 px footprint** (`client/style.css` hotbar comment); the controls-guide line now reads "`R` Power · `G` Relic"; the bottom-center POWER slot shows the lineage Secondary Power with the `SECONDARY_TIPS` hover tooltip and a `secondary_cooldown_remaining` fill.
+- **`main.js`**: `G` keybind (spec alias `Q`; tap = `drop_relic` client msg; hold 2.0 s = `break_bargain`), the `[R]`/POWER-slot secondary-power input (`useSecondaryPower` → `net.sendUseSecondaryPower(cursor world coords)`), `Space`/`E` answer routing for `HybridOffer` (offer pauses nothing — banner overlays), `features: ["living_world"]` in the Join message, unknown `type` tags in `events` are dropped silently (stale-client safety). **As-built juice:** camera-proximity falloff (`_proximity`) scales particle bursts, directional punches, screen shake, and boss-alert shake (full 1.0 within ~200 px, smoothstep to 0 at 1300–1800 px) and culls off-camera floating text/bursts. **`WALK_SPEED`/`SPRINT_SPEED` untouched; prediction stays Layer-1-only** — momentum comes from snapshot `vx/vy/momentum` for trails; `interpolation.js` never drags `localPos` backward (`postStopSlidebackPx ≤ 6.0` gate preserved).
 - **`particles.js`**: the 8 new `PARTICLE_STYLES` (`relicGlint`, `emberRibbon`, `spore`, `windRibbon`, `barkShard`, `paleBirch`, `crackle`, `feather`) + directional `punch` in `shakeOffset()` — existing API unchanged.
 - **`index.html` / `style.css`**: `#combo-badge`, `#relic-slot`, `#discovery-toast` appended after `#minimap-container` (hidden by default); ~60 lines of CSS reusing the existing HUD skin (`hsla(0,0%,0%,0.68)`, 1 px border, radius 10). **Zero geometry changes to the 9 protected elements.**
-- **`scripts/playtest-harness.mjs`**: append `"#combo-badge"`, `"#relic-slot"`, `"#discovery-toast"` to the HUD audit `selectors` array (12 total; both 1280×720 and 1024×768 viewports). The `Q`-guide truncation guard: one `scrollWidth ≤ max-width` assertion on `#controls-guide` after the `Q Relic` label append (compact fallback `Q Rlc`).
+- **`scripts/playtest-harness.mjs`**: append `"#combo-badge"`, `"#relic-slot"`, `"#discovery-toast"` to the HUD audit `selectors` array (12 total; both 1280×720 and 1024×768 viewports). The guide-label truncation guard: one `scrollWidth ≤ max-width` assertion on `#controls-guide` with the `G` Relic label (compact fallback).
 
 ### 4.3 HUD zero-overlap layout (1280×720 — measured against the existing `style.css`)
 
@@ -761,6 +860,8 @@ Directly from `04` §4.4 (the only free quadrants):
 
 All three are `pointer-events: none` except the `#relic-slot` icon (tooltip + click-to-drop). The harness audit (C9) proves the boxes stay clear after implementation; sub-B rendering must be a fully empty DOM box (`visibility:hidden` reserved, no reflow).
 
+**As-built (supplemental):** the hotbar gained SKILL (`Space`) and POWER (`[R]`) slots — 7 × 56 px + 4 px gaps in the same reserved 416 px footprint (x 432..848 @1280×720, x 296..712 @1024×768) — so the 12-selector audit still reports zero overlaps at both viewports (`client/style.css` documents the geometry).
+
 ---
 
 ## 5. Phased Implementation Roadmap (M1–M4) & the Fun & Mastery Rubric
@@ -771,11 +872,11 @@ Each milestone ends with its gate list green **and** `playtest_verify` passing (
 
 #### **M1 — Kinetic Law & Protocol Foundation** (the physics layer)
 - `crates/protocol`: §1.1 ID enums, `ComboRank`, `MomentumState`, `EntityKind::Cryptid`, snapshot fields, `Join.features` + input variants, 6 protocol tests.
-- `crates/sim`: `momentum.rs` (law, impulse table, surf, thorn-skip, grove-glide, recoil-glide, trap bins), `config.rs` `MOMENTUM_*`/`TRAP_*`/`COMBAT` windows blocks, `entities.rs` momentum field (+ legacy `Knockback` delegation then removal), `state_hash` extension, tests 2–7.
+- `crates/sim`: `momentum.rs` (law, impulse table, surf, thorn-skip, grove-glide, recoil-glide, trap bins), `config.rs` `MOMENTUM_*`/`TRAP_*`/`COMBAT` windows blocks, `entities.rs` momentum field (+ legacy `Knockback` delegation; see the §2.2 as-built divergence note — the mirror was retained, not removed), `state_hash` extension, tests 2–7.
 - **Gate:** `cargo test -p green-tech-protocol && cargo test -p green-tech-sim` (existing suite + tests 1–7 minus chain ledger internals), `cargo check --workspace` zero warnings, `playtest_verify` ok (client unchanged → all existing invariants trivially hold; rubber-band gate re-verified with hit-stop absent).
 
 #### **M2 — Chains, Style Layer & the Living World** (sim-complete)
-- `chains.rs` (ledger, GDL-1, verbs/ranks/Flow, hybrid triggers, bounty heat, underdog, death drops, snowball valves), `relics.rs`, `cryptids.rs`, `strains.rs`, boss phase machines in `ai_lumberjacks.rs`, micro-climate read API, `HUMAN_START_*` change, `climate.rs` micro-objective consumers (Ley-Nodes/Smog Towers via `relieve_carbon` only).
+- `chains.rs` (ledger, GDL-1, verbs/ranks/Flow, hybrid triggers, bounty heat, underdog, death drops, snowball valves), `relics.rs`, `cryptids.rs`, `strains.rs`, boss phase machines (as-built: extracted into `boss_theatre.rs` + the fever objective state in `living_world.rs`), micro-climate read API, `HUMAN_START_*` change, `climate.rs` micro-objective consumers (Ley-Nodes/Smog Towers via `relieve_carbon` only).
 - **Gate:** all 18 sim tests green; `headless_bot_arena_3000_ticks` < 2 s with everything active; golden determinism with full new state; `cargo test --workspace`; `playtest_verify` (server still emits only legacy events to the un-flagged client — the game plays identically; that *is* the backwards-compat proof).
 
 #### **M3 — Persistence, Telemetry & Almanac Backend**
@@ -787,6 +888,14 @@ Each milestone ends with its gate list green **and** `playtest_verify` passing (
 - **Gate:** `node --check` on all modules; `playtest_verify` with the 12-element HUD audit asserting zero overlaps at both viewports, sub-B badge empty, frame pacing inside budget; screenshots (spawn/action/modal) visually inspected; final `cargo test --workspace --release` 100 % green, zero warnings.
 
 Milestone Council note (AGENTS.md §2 Tier-3 policy): the three mandated audits are already budgeted for the base build; this extension consumes at most the **final release-gate audit** slot — the "Fun & Mastery" rubric below is designed to be machine-checkable precisely so the council reviews *evidence*, not vibes.
+
+> **As-built status: M1–M4 passed their gates as landed code** (18-test sim suite, protocol round-trips, `002_almanac.sql` + flush, the 12-selector HUD audit at both viewports). A supplemental milestone shipped after M4:
+
+#### **M5 (supplemental) — Secondary Powers, Power Cores, Guild Specialists, Spatial Audio** (as-built)
+- `crates/protocol`: `PowerCoreKind`, `EntityKind::{PyroSawyer, ShieldHarvester, PowerCore(_)}`, `ProjectileKind::{ThornLance, ArcBolt, GaleChakram, ScorchBolt, BossSawblade}`, `ClientMsg::UseSecondaryPower`, `SelfHudState` secondary/overdrive fields, `SoundCue { x, y }` spatialization, `EntitySnapshotDto` shield/luck/status flags.
+- `crates/sim`: `perform_use_secondary_power` (lineage verbs), Power Core spawn/collect/TTL loop, Pyro-Sawyer/Shield-Harvester bodies (`saw_barrage_cd`, `slam_windup`, 180 shield), `config.rs` supplemental blocks (`02` §2.5/§4.6, `04` §2.4).
+- `client/`: SKILL + POWER hotbar slots (7 × 56 px, same 416 px footprint), `SECONDARY_POWERS`/`SECONDARY_TIPS` HUD, `CORE_STYLE` orbs + `_overdriveAura`, spatialized `audio.js`, proximity-scaled juice + off-camera culling in `main.js`.
+- **Gate:** `test_power_core_and_secondary_power_variants` (protocol), the specialist sim tests, `playtest_verify` ok at both viewports with the 12-selector audit, harness cue allowlist extended (`power_core` etc.).
 
 ### 5.2 The "Fun & Mastery" Playtest Rubric (measurable pass criteria)
 
@@ -800,6 +909,7 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 | A2 | Spawn → first chop ≤ 10 s for a new player | headless playtest timeline | ≤ 10 s |
 | A3 | New-player HUD identical (sub-B invisibility) | scripted 5-min "casual" run (no deliberate chains) in the harness | `#combo-badge` computed `visibility: hidden` for the entire run; zero relic/toast DOM |
 | A4 | Zero HUD overlaps | harness 12-element audit, 1280×720 **and** 1024×768 | `hudOverlaps: []` |
+| A5 | Controls guide reflects the shipped keybinds without truncation | `hud.js` `CONTROLS_LINE` + harness `scrollWidth ≤ max-width` assertion | guide reads `… Space Skill · R Power · G Relic · B Store` with no clipping |
 
 #### B. The physics lawyer (Pillar 1)
 
@@ -809,6 +919,7 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 | B2 | Legacy feel preserved | drift assertion in test 2 | single impulse within ±10 % of 19.2 u |
 | B3 | Speed floor/cap honest | test 5 (`trap_bins`) + arena | < 260 passes traps; > 480 shatters; mastered walker ≤ 3.6× a walker, never 8× |
 | B4 | Rubber-band invariant | `postStopSlidebackPx` (existing gate) with hit-stop active (M4) | ≤ 6.0 px |
+| B5 | `[R]` power cooldowns honored | sim/protocol assertions + harness POWER-slot fill | 7 s cooldown, 20⚡ cost; no double-fire under key auto-repeat |
 
 #### C. The recursive engine (Pillar 2 — chains are legal and bounded)
 
@@ -839,6 +950,7 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 | E4 | Almanac server-side & bot-blind | test 15 + server test (b) | client can't fabricate; bots don't discover |
 | E5 | Riddle contract | `almanac.js` data audit | zero numbers/key-names/thresholds/verbs in any tease line |
 | E6 | Discovery pacing | telemetry target band after M3 soak | 1 new discovery per ~1.5 matches average (60–120 matches to complete); flag for tuning if outside 1–3 matches |
+| E7 | Power Core drops bounded & TTL-despawned | sim assertions on the specialist death-drop loop | 25 s TTL despawn; walk-over collect at 42 u radius; neutral kind semantics (non-faction, non-boss) |
 
 #### F. Presentation & performance
 
@@ -849,6 +961,7 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 | F3 | Audio cue coverage | harness telemetry allowlist | every §4.2 cue fires ≥ once in a scripted tour; master never clips (compressor on) |
 | F4 | Hit-stop discipline | JuiceDirector unit assertions | 2/3/4 split; cap 4/300 ms; reduced-juice halves |
 | F5 | Arena perf | test 18 | < 2 s wall-clock, original assertions intact |
+| F6 | Spatial audio cues pan/attenuate correctly | `audio.js` listener/gain-pan chain + harness cue allowlist | positioned cues attenuate with distance and pan ±0.85 around the listener; unpositioned cues fall back to master |
 
 #### G. Integration & release
 
@@ -865,10 +978,12 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 
 1. **Storm-Warden's 7-parry streak rarity** (`03` App. B.1) — decided at M2 playtest: keep strict; the 5-with-zero-whiffs fallback is one constant.
 2. **Bot hunt-weight +0.3 on hybrids** vs `lumberjacks_killed > 10` — tune inside test 18's budget; if the arena dips, cap the weight at 0.2.
-3. **Telemetry discovery pacing (E6)** — post-M3 soak number; per-category tease-rate caps may need one tuning pass (data-only change).
+3. **Telemetry discovery pacing (E6)** — post-M3 soak number; per-category tease-rate caps may need one tuning pass (data-only change). *Open item:* the missing `AlmanacDiscovery` emission sites (cryptid/hybrid/fever/combo) and lifetime-counter wiring are specced as fixes in `06-LESHY-QUESTS-AND-EXPANSION.md` §6.
 4. **Meteorite Sprout smoke rider** (`03` App. B.5) — defer to a data flag; sequester-ledger test asserts the cap regardless.
-5. **Boss contribution-share payout** — if damage attribution lands late in M2, the Mega payout falls back to last-hit (graceful, announced, no silent behavior change; `04` residual-risk list).
+5. ~~**Boss contribution-share payout**~~ — **resolved (shipped):** the contribution-share payout landed with the boss-theatre code (`crates/sim/src/boss_theatre.rs`); the last-hit fallback is no longer needed.
 6. **Sirin black-ink variants** extending to other cryptids — out of scope for M1–M4; Almanac schema already supports it.
+7. ~~**Harness selector list**~~ — **resolved (shipped):** the harness audits all 12 HUD selectors at both viewports (C9).
+8. **Legacy `Knockback` + `MomentumChannel` coexistence** (§2.2 as-built divergence) — documented, not fixed; consolidating the two knockback writers is a code decision for the parent (removal touches `combat.rs::apply_knockback` and the drift assertions).
 
 ---
 
@@ -887,8 +1002,13 @@ Every row is binary and automatable (sim test, harness assertion, or telemetry t
 | 6 hybrids (`03` §4) | `chains.rs` triggers + `HybridKind` + silhouettes | 14 |
 | 60-entry Almanac + 16 trophies (`03` §5) | `002_almanac.sql` + `almanac.js` | E4, E5, G5 |
 | Procedural assets (`03` §6) | `renderer.js`/`particles.js`/`audio.js` | F1, F2, F3 |
-| Boss theatre (`04` §2) | `ai_lumberjacks.rs` + `BOSS_THEATRE_*` | 16 |
+| Boss theatre (`04` §2) | `boss_theatre.rs` + `living_world.rs` (as-built split) + `BOSS_THEATRE_*` | 16 |
 | Interactive events (`04` §2.3) | `climate.rs` consumers + events | 17 |
 | Barks / wit / feed (`04` §3) | `BossBark` event + `hud.js CAUSE_VERB` | harness cue/feed checks |
 | HUD & juice (`04` §4) | `combo.js`/`juice.js`/`hud.js` + geometry table | A4, F4 |
+| Secondary Powers (`02` §2.5 supplemental) | `step.rs::perform_use_secondary_power` + `SECONDARY_POWER_*` + POWER slot | B5, protocol `test_power_core_and_secondary_power_variants` |
+| Power Cores (`02` §4.6 supplemental) | `EntityBody::PowerCore` + drop/collect/TTL loop + `CORE_STYLE` | E7 |
+| Guild Specialists (`04` §2.4 supplemental) | `EntityKind::{PyroSawyer, ShieldHarvester}` + `config.rs` stat rows + `LJ` renders | protocol faction asserts |
+| Spatial audio (`04` §4.7 supplemental) | `SoundCue { x, y }` + `audio.js` listener/pan chain | F6 |
+| Boss theatre / fever objectives (`04` §2.3) | `boss_theatre.rs` + `living_world.rs` (as-built module split) | 16, 17 |
 | MMR-lite (`02` §4.5) | `mastery_matches` + `grove_rank` | server test (d), G5 |

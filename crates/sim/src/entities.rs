@@ -94,6 +94,27 @@ pub struct Player {
     pub heat: PlayerHeat,
     /// Koschei's Hollow Needle death-refusal state (`03` §1.2.1).
     pub needle: NeedleState,
+    /// Active quest-blessing bitmask (`06` §2.1). Low 5 bits = full
+    /// blessings; bits 5..9 = 50% Echo attunements (upgraded away by a
+    /// full completion). Survives death (the shrine's gift, not the body).
+    pub blessings: u16,
+    /// Which shrines still offer a free Talisman Echo attunement this
+    /// match (`06` §2.3; the earned-talisman mask loaded at Join).
+    pub echo_ready: u16,
+    /// 1 Hz-cached biome code (the `Biome` discriminant; `06` §4.3).
+    pub current_biome: u8,
+    /// Per-player cryptid first-contact seen bitmask (`06` §6.1).
+    pub cryptid_seen: u16,
+    /// Per-player named-combo seen bitmask (`06` §6.1).
+    pub combo_seen: u16,
+    /// Per-player climate-event fever seen bitmask (`06` §6.1).
+    pub fever_seen: u8,
+    /// Per-player visited-biome bitmask (`06` §6.1 combo_09).
+    pub biomes_visited: u8,
+    /// Continuous idle-ticks near a live GhostSapling (`06` §6.1 combo_10).
+    pub silent_grove_ticks: u16,
+    /// Earned secret trophy mask loaded at Join (`06` §2.3 Talisman Echo).
+    pub earned_talismans: u8,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).
@@ -297,10 +318,17 @@ pub enum EntityBody {
         kind: green_tech_protocol::PowerCoreKind,
         ttl: f32,
     },
+    /// A fixed, world-placed neutral quest shrine (`06` §1.1). Positions
+    /// are pure functions of the seed; indestructible by construction
+    /// (nothing targets neutral kinds), non-blocking, non-targetable.
+    QuestShrine {
+        kind: green_tech_protocol::QuestShrineKind,
+    },
 }
 
 /// Legacy `moveBy` knockback: an impulse vector applied over 6 ticks
-/// (`200ms`), from `reference/green-tech/sprites/lumberjack.js`.
+/// (`200ms`), coexisting with the additive `MomentumChannel` (`docs/design/02` §1.2)
+/// which owns impulse chaining.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Knockback {
     pub vx: f32,
@@ -388,6 +416,7 @@ pub(crate) fn kind_hash(kind: EntityKind) -> u64 {
         EntityKind::PyroSawyer => 19,
         EntityKind::ShieldHarvester => 20,
         EntityKind::PowerCore(k) => 1100 + (k as u64),
+        EntityKind::QuestShrine(k) => 1200 + (k as u64),
     }
 }
 

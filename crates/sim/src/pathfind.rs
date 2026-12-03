@@ -1,7 +1,6 @@
-//! Throttled A* pathfinding over the tile grid, ported from
-//! `reference/green-tech/component/pathfind.js` with the legacy bugs fixed.
+//! Throttled A* pathfinding over the tile grid with the legacy bugs fixed.
 //!
-//! **Legacy Bug Fix #1 (SPEC.md §4.1.1):** the original code computed
+//! **Legacy Bug Fix #1 (SPEC.md §4.1.1):** the legacy implementation computed
 //! `const dy = neighbourTile.y - neighbourTile.y;` (always 0), so the
 //! diagonal corner-cutting check never fired. Here `dx`/`dy` are the actual
 //! deltas between the current and next tile, and a diagonal step

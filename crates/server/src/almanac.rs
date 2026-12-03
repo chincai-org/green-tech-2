@@ -38,6 +38,18 @@ pub const TROPHY_IDS: [&str; 16] = [
     "trophy_fortunes_favorite",
 ];
 
+/// The 5 secret-quest trophy slugs (06 §2.2). A SEPARATE list: `TROPHY_IDS`
+/// stays at 16 (Q9) — these badges live in the same open-TEXT id space of
+/// `almanac_trophies` but are never mixed into the 16-trophy book response
+/// (`AlmanacResponse.trophies`); they surface via `secret_trophies`.
+pub const SECRET_TROPHY_IDS: [&str; 5] = [
+    "trophy_secret_drowned_bell",   // Q-1
+    "trophy_secret_antler_gate",    // Q-2
+    "trophy_secret_ash_kiln",       // Q-3
+    "trophy_secret_storm_stone",    // Q-4
+    "trophy_secret_weeping_font",   // Q-5
+];
+
 /// Elo K-factor for the Grove Rank update (05 §3.3 match-end path).
 const GROVE_K: f64 = 24.0;
 /// Starting (and floor) hidden rating.
@@ -122,6 +134,13 @@ pub struct MatchDiscoveries {
     pub cryptid_counts: std::collections::BTreeMap<i64, std::collections::BTreeMap<String, u32>>,
     /// Zero-player-kill flag per user (naturalist's vow companion).
     pub zero_kills: std::collections::BTreeSet<i64>,
+    /// Secret-quest trophy slugs completed this match (06 §5.2) —
+    /// `(user_id, slug)` granted once-ever at match end.
+    pub secret_quests: std::collections::BTreeSet<(i64, String)>,
+    /// Per-match lifetime-counter deltas per user (06 §5.2): keys are
+    /// `'cryptid_01'..'cryptid_12'` and `'jackpot'`; values accumulate into
+    /// the `almanac_counters` lifetime ledger at flush.
+    pub counters: std::collections::BTreeMap<i64, std::collections::BTreeMap<String, u32>>,
 }
 
 impl MatchDiscoveries {
@@ -141,6 +160,10 @@ impl MatchDiscoveries {
 pub struct AlmanacResponse {
     pub entries: Vec<AlmanacEntryDto>,
     pub trophies: Vec<TrophyDto>,
+    /// The 5 secret-quest badges (06 §2.2) — separate from the 16-trophy
+    /// book, rendered as veiled silhouettes until earned.
+    #[serde(default)]
+    pub secret_trophies: Vec<TrophyDto>,
     /// Visible Grove Rank band only — never the hidden rating number.
     pub grove_band: String,
     /// Last-20-matches discovery trend (-1 shrinking / 0 flat / +1 growing).
@@ -296,12 +319,24 @@ fn almanac_response(conn: &Connection, user_id: i64) -> DbResult<AlmanacResponse
             }
         })
         .collect();
+    let secret_trophies: Vec<TrophyDto> = SECRET_TROPHY_IDS
+        .iter()
+        .map(|id| {
+            let at = earned.get(*id).copied();
+            TrophyDto {
+                trophy_id: id.to_string(),
+                earned: at.is_some(),
+                earned_at: at,
+            }
+        })
+        .collect();
 
     // Grove band + trend (band only; the rating number never leaves the DB).
     let (grove_band, grove_trend) = grove_band_and_trend(conn, user_id)?;
     Ok(AlmanacResponse {
         entries,
         trophies,
+        secret_trophies,
         grove_band,
         grove_trend,
     })
@@ -389,8 +424,8 @@ fn match_trophies(matches: &MatchDiscoveries) -> Vec<&'static str> {
 }
 
 /// Evaluates lifetime-count trophy feats as pure SQL over
-/// `almanac_discoveries` / `mastery_matches` / the per-match counts
-/// (`03` §5.5 table; 05 §3.3 match-end row). Returns the trophy ids newly
+/// `almanac_discoveries` / `almanac_counters` / the per-match deltas
+/// (`03` §5.5 table; 06 §5.2 lifetime ledger). Returns the trophy ids newly
 /// earned by `user_id`.
 fn evaluate_lifetime_trophies(
     conn: &Connection,
@@ -406,24 +441,28 @@ fn evaluate_lifetime_trophies(
         )
         .map_err(internal)
     };
-    let jackpots = match_data.jackpots.get(&user_id).copied().unwrap_or(0);
-    let jackpot_total: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(longest_chain), 0) FROM mastery_matches WHERE user_id = ?1",
-            params![user_id],
-            |r| r.get(0),
-        )
-        .map_err(internal)?;
-    let _ = jackpot_total;
-
-    let cryptid = |kind: &str| -> u32 {
-        match_data
-            .cryptid_counts
+    // Lifetime counter total for a key: the persisted `almanac_counters`
+    // value PLUS this match's delta (the flush upserts the delta after
+    // trophy evaluation, so the sum is the true lifetime total).
+    let lifetime_counter = |key: &str| -> i64 {
+        let stored: i64 = conn
+            .query_row(
+                "SELECT COALESCE(value, 0) FROM almanac_counters WHERE user_id = ?1 AND counter_key = ?2",
+                params![user_id, key],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let delta = match_data
+            .counters
             .get(&user_id)
-            .and_then(|m| m.get(kind))
+            .and_then(|m| m.get(key))
             .copied()
-            .unwrap_or(0)
+            .unwrap_or(0) as i64;
+        stored + delta
     };
+    // Cryptid lifetime resolution count for one cryptid kind.
+    let cryptid = |kind: &str| -> i64 { lifetime_counter(kind) };
+    let jackpots = lifetime_counter("jackpot");
     let mut earned: Vec<String> = Vec::new();
     let has = |id: &str| -> bool {
         conn.query_row(
@@ -482,10 +521,10 @@ fn evaluate_lifetime_trophies(
     if combos >= 10 && !has("trophy_combo_cartographer") {
         earned.push("trophy_combo_cartographer".into());
     }
-    // Lucky Stump jackpots: lifetime count (100) — the jackpot count of THIS
-    // match plus every prior match's total, tracked via mastery telemetry.
-    let lifetime_jackpots = jackpot_total + jackpots as i64;
-    if lifetime_jackpots >= 100 && !has("trophy_fortunes_favorite") {
+    // Lucky Stump jackpots: lifetime count (100) from the
+    // `alman_counters` ledger (06 §6.2 — replaces the bogus
+    // `SUM(longest_chain)` read).
+    if jackpots >= 100 && !has("trophy_fortunes_favorite") {
         earned.push("trophy_fortunes_favorite".into());
     }
     let _ = telemetry; // telemetry columns back the Elo update, not trophies
@@ -514,6 +553,28 @@ impl Database {
     pub fn get_almanac_response_by_user(&self, user_id: i64) -> DbResult<AlmanacResponse> {
         let conn = self.lock_for_almanac()?;
         almanac_response(&conn, user_id)
+    }
+
+    /// Talisman Echo bitmask for `user_id` (06 §2.3): one bit per earned
+    /// secret-quest trophy, `SECRET_TROPHY_IDS` order → bits `0..5`. Read
+    /// once at Join (never in the 30 TPS loop). Guests pass `0`.
+    pub fn earned_talismans_mask_for_user(&self, user_id: i64) -> DbResult<u8> {
+        let conn = self.lock_for_almanac()?;
+        let mut mask: u8 = 0;
+        for (bit, slug) in SECRET_TROPHY_IDS.iter().enumerate() {
+            let earned: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = ?2",
+                    params![user_id, slug],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            if earned.is_some() {
+                mask |= 1 << bit;
+            }
+        }
+        Ok(mask)
     }
 
     /// `GET /api/ratings` leaderboard (MMR-lite Grove Rank bands).
@@ -567,7 +628,25 @@ impl Database {
             new_entries += changed;
         }
 
-        // 2. Trophies: match-stream feats + lifetime-count feats, granted
+        // 2. Secret-quest badges (06 §5.2): once-ever grants, same pattern
+        //    as the trophy grants below.
+        for (uid, slug) in &match_data.secret_quests {
+            if *uid != user_id {
+                continue; // one flush per user; the set is shared per match
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO almanac_trophies (user_id, trophy_id, earned_at) \n                 VALUES (?1, ?2, ?3)",
+                params![uid, slug, now],
+            )
+            .map_err(internal)?;
+        }
+
+        // 3. (reserved — the lifetime counter upsert lives at step 4b,
+        //    AFTER `evaluate_lifetime_trophies`, which reads the stored
+        //    lifetime value plus this match's delta; persisting first would
+        //    double-count.)
+
+        // 4. Trophies: match-stream feats + lifetime-count feats, granted
         //    exactly once (INSERT OR IGNORE + pre-check).
         let mut grants: Vec<String> = match_trophies(match_data)
             .into_iter()
@@ -597,7 +676,23 @@ impl Database {
             .map_err(internal)?;
         }
 
-        // 3. The mastery_matches row (written once, never updated).
+        // 4b. Lifetime counter ledger (06 §5.2): upsert this match's
+        //     cryptid / jackpot deltas into `almanac_counters` — after
+        //     evaluation so the next flush reads the new lifetime totals.
+        for (uid, deltas) in &match_data.counters {
+            if *uid != user_id {
+                continue; // one flush per user; the map is shared per match
+            }
+            for (key, delta) in deltas {
+                tx.execute(
+                    "INSERT INTO almanac_counters (user_id, counter_key, value) \n                     VALUES (?1, ?2, ?3) \n                     ON CONFLICT(user_id, counter_key) \n                     DO UPDATE SET value = value + excluded.value",
+                    params![uid, key, *delta as i64],
+                )
+                .map_err(internal)?;
+            }
+        }
+
+        // 5. The mastery_matches row (written once, never updated).
         let score = telemetry.match_score();
         let current: f64 = tx
             .query_row(
@@ -711,12 +806,13 @@ mod tests {
                 .unwrap();
             assert_eq!(got, want, "category {category}");
         }
-        // The 002 tables exist and are empty for a fresh user.
+        // The 002/003 tables exist and are empty for a fresh user.
         for table in [
             "almanac_discoveries",
             "almanac_trophies",
             "mastery_matches",
             "grove_rank",
+            "almanac_counters",
         ] {
             let got: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -724,15 +820,18 @@ mod tests {
             assert_eq!(got, 0, "{table} starts empty");
         }
         assert_eq!(TROPHY_IDS.len(), 16, "16 feat trophies (03 §5.5)");
+        assert_eq!(SECRET_TROPHY_IDS.len(), 5, "5 secret-quest badges (06 §2.2)");
     }
 
     #[test]
     fn migration_is_idempotent_on_replay() {
-        // The runner executes 002 on every boot; replaying it (and its seed
-        // inserts) must be a no-op.
+        // The runner executes 002/003 on every boot; replaying them (and
+        // 002's seed inserts) must be a no-op.
         let db = fresh_db();
         let conn = db.lock_for_almanac().unwrap();
         conn.execute_batch(include_str!("../migrations/002_almanac.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../migrations/003_quest_counters.sql"))
             .unwrap();
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM almanac_entries", [], |r| r.get(0))
@@ -751,6 +850,7 @@ mod tests {
             "almanac_trophies",
             "mastery_matches",
             "grove_rank",
+            "almanac_counters",
         ] {
             let mut stmt = conn
                 .prepare(&format!("PRAGMA foreign_key_list({table})"))
@@ -955,5 +1055,150 @@ mod tests {
             kills: 1,
             deaths: 1,
         }
+    }
+
+    // ---- 06 §5.2: secret quests, the lifetime counter ledger, talismans --
+
+    /// Two matches × 5 `cryptid_01` resolutions accumulate to a lifetime
+    /// total of 10 in `almanac_counters`, granting `trophy_ember_wing` on
+    /// the second flush (spec test 7).
+    #[test]
+    fn almanac_counters_accumulate_across_matches() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        for (i, key) in [(1, "match-a"), (2, "match-b")] {
+            let mut m = MatchDiscoveries::new();
+            for _ in 0..5 {
+                let counts = m.counters.entry(uid).or_default();
+                *counts.entry("cryptid_01".to_string()).or_insert(0) += 1;
+            }
+            db.flush_match_end(key, uid, 1000 * i, &m, &default_telemetry())
+                .unwrap();
+        }
+        let conn = db.lock_for_almanac().unwrap();
+        let value: i64 = conn
+            .query_row(
+                "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'cryptid_01'",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, 10, "5 + 5 lifetime cryptid_01 resolutions");
+        let earned: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_ember_wing'",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(earned, 1, "10 lifetime cryptid_01 = trophy_ember_wing");
+    }
+
+    /// Jackpot lifetime totals come from `almanac_counters['jackpot']` (06
+    /// §6.2), not `SUM(longest_chain)`: 100 accumulated jackpots grant
+    /// `trophy_fortunes_favorite` even with a low `longest_chain` telemetry.
+    #[test]
+    fn jackpot_lifetime_counter_grants_fortunes_favorite() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        for i in 0..4 {
+            let mut m = MatchDiscoveries::new();
+            let counts = m.counters.entry(uid).or_default();
+            *counts.entry("jackpot".to_string()).or_insert(0) += 25;
+            m.jackpots.insert(uid, 25);
+            db.flush_match_end(&format!("jp-{i}"), uid, 1000, &m, &default_telemetry())
+                .unwrap();
+        }
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        let fortune = resp
+            .trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_fortunes_favorite")
+            .unwrap();
+        assert!(
+            fortune.earned,
+            "100 lifetime jackpots grant fortunes_favorite (longest_chain telemetry is only 3)"
+        );
+    }
+
+    /// Secret-quest badges grant once-ever via `secret_quests` and surface
+    /// in the `secret_trophies` response row — never in the 16-trophy book
+    /// (spec test 7 / 06 §2.2).
+    #[test]
+    fn secret_quests_grant_once_and_surface_in_secret_trophies() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let mut m = MatchDiscoveries::new();
+        m.secret_quests
+            .insert((uid, "trophy_secret_antler_gate".to_string()));
+        db.flush_match_end("sq-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        // Replayed match_key: no-op. New match_key with the same slug:
+        // INSERT OR IGNORE keeps the grant once-ever.
+        db.flush_match_end("sq-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        db.flush_match_end("sq-2", uid, 2000, &m, &default_telemetry())
+            .unwrap();
+
+        let conn = db.lock_for_almanac().unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_secret_antler_gate'",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "secret badge granted exactly once");
+        drop(conn);
+
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        assert_eq!(resp.secret_trophies.len(), 5, "all 5 badges listed");
+        let antler = resp
+            .secret_trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_secret_antler_gate")
+            .unwrap();
+        assert!(antler.earned, "earned badge is flagged");
+        assert!(antler.earned_at.is_some());
+        // The 16-trophy book never grows (Q9).
+        assert_eq!(resp.trophies.len(), 16);
+        assert!(!resp
+            .trophies
+            .iter()
+            .any(|t| t.trophy_id.contains("secret")));
+        // Veiled until earned.
+        let bell = resp
+            .secret_trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_secret_drowned_bell")
+            .unwrap();
+        assert!(!bell.earned && bell.earned_at.is_none());
+    }
+
+    /// `earned_talismans_mask_for_user` maps earned secret trophies to bits
+    /// 0..5 in `SECRET_TROPHY_IDS` order (06 §2.3 / spec test 8).
+    #[test]
+    fn earned_talismans_mask_maps_secret_trophy_bits() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        // No badges yet: mask is 0 (guests / fresh accounts).
+        assert_eq!(db.earned_talismans_mask_for_user(uid).unwrap(), 0);
+
+        let mut m = MatchDiscoveries::new();
+        m.secret_quests
+            .insert((uid, "trophy_secret_antler_gate".to_string())); // index 1 → bit 1
+        m.secret_quests
+            .insert((uid, "trophy_secret_weeping_font".to_string())); // index 4 → bit 4
+        db.flush_match_end("talis-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+
+        assert_eq!(
+            db.earned_talismans_mask_for_user(uid).unwrap(),
+            (1 << 1) | (1 << 4),
+            "antler (bit 1) + weeping font (bit 4)"
+        );
+        // A different user with no badges still reads 0.
+        let other = guest(&db);
+        assert_eq!(db.earned_talismans_mask_for_user(other).unwrap(), 0);
     }
 }

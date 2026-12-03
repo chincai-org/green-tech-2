@@ -21,16 +21,16 @@ Execute Phases 1 through 6 sequentially, running parallel `ilmucode/ilmu-glm-5.3
 
 - **Phase 1 (Workspace, Protocol & Assets):**
   - Scaffold the Cargo workspace (`crates/protocol`, `crates/sim`, `crates/server`) and `.env.example`.
-  - Copy all original sprites (`reference/green-tech/assets/img/*.png`) and audio (`reference/green-tech/assets/audio/footstep.mp3`) into `client/assets/` without modifying `reference/green-tech/`.
+  - All sprites and audio are vendored in `client/assets/` (sprout/tree/lumberjack PNGs, `footstep.mp3`); the repo is self-contained. New living-world visuals are procedural Canvas/SVG only.
   - Implement `crates/protocol` with full `ClientMsg`, `ServerMsg`, HUD/Entity/Climate DTOs, TechBranch/Hotbar/SproutClass enums, and Store SKU catalogs.
   - Gate 1: Run `cargo test -p green-tech-protocol`.
 
 - **Phase 2 (Deterministic PvPvE Simulation Engine & AI Ecosystem):**
   - Implement `crates/sim` at 30 TPS on a 200x200 tile grid (64u tiles).
-  - Fix the legacy `reference/green-tech` bugs documented in `SPEC.md` §4.1 (A* diagonal corner-clipping check, spatial grid occupancy, PoliceStation HP/collision).
+  - Fix the legacy pathfinding bugs documented in `SPEC.md` §4.1 (A* diagonal corner-clipping check, spatial grid occupancy, PoliceStation HP/collision).
   - Implement the full Tree lifecycle (Sapling 6s countdown -> Young -> Mature -> Ancient World Tree / Golden Eco-Shrine), 5-slot hotbar structures (Sapling, Police Station + Police officers with yellow tracer bullets, Solar Panel, Vine/Spike/Poison Wall, Eco-Turret/Seed Mortar), 3x3 Side-Box Tech Tree (`GROVE`, `LAW`, `TECH`), Sprout Class Evolutions at Levels 5/10/15, and 5 active `Space` abilities.
   - Implement the Global Carbon Emission Meter (`0..1000`), Global Temperature (`14.0°C..30.0°C`), and all 6 Climate Events (Gaia Bloom, Cool, Smog Haze, Acid Rain, Mega-Lumberjack Boss Alert, Climate Catastrophe).
-  - Implement the 24-player AI Bot fill (`Farmer`, `Raider`, `Eco-Guardian` personalities) and the Escalating AI Lumberjack Wave Director (`Regular Lumberjack` with `moveBy` knockback, `Chainsaw Brute`, `Bulldozer Mech`, `CEO Polluter Boss`, `Mega-Lumberjack`).
+  - Implement the 24-player AI Bot fill (`Farmer`, `Raider`, `Eco-Guardian` personalities) and the Escalating AI Lumberjack Wave Director (`Regular Lumberjack` with `moveBy` knockback, `Chainsaw Brute`, `Bulldozer Mech`, `CEO Polluter Boss`, `Mega-Lumberjack`, plus the Pyro-Sawyer and Shield-Harvester boss-faction specialists that drop Power Cores).
   - Gate 2: Run `cargo test -p green-tech-sim` (including deterministic replay test, A* corner-clipping test, and a 3,000-tick 24-bot arena simulation test), then run Milestone Audit #1 on `tokenharbor/deepseek-v4.1-flash` (`bifrost` or `omniroute`).
 
 - **Phase 3 (Authoritative Server, SQLite WAL, Google OAuth2 & In-Game Store):**
@@ -40,15 +40,15 @@ Execute Phases 1 through 6 sequentially, running parallel `ilmucode/ilmu-glm-5.3
   - Connect the 30 TPS simulation loop to `/ws` with viewport spatial culling, radar/leaderboard broadcasts, and live cosmetic synchronization.
   - Gate 3: Run `cargo test -p green-tech-server` covering Auth, Guest-to-Google upgrade, Idempotent Store Checkout, and WebSocket gameplay round-trip, then run Milestone Audit #2 on `tokenharbor/deepseek-v4.1-flash` (`bifrost` or `omniroute`).
 
-- **Phase 4 (Masterpiece HTML5 Canvas Client, Completed Legacy UI & WebAudio):**
-  - Build `client/index.html`, `client/style.css`, and modular ES6 scripts in `client/js/`.
-  - Preserve and complete every element of `reference/green-tech`:
+- **Phase 4 (Masterpiece HTML5 Canvas Client & WebAudio):**
+  - Build `client/index.html`, `client/style.css`, and modular ES6 scripts in `client/js/` realizing the Green Tech 2: Lukomorye's Last Grove identity:
     1. Top-left `.bars`: `#resources` (Wood & Biomass), `#carbon-emmision` (`0..1000`), and the completed `#temp` bar (`14.0°C..30.0°C` + active Climate Event badge).
     2. Bottom-left `#health-bar` (dynamic HSL color), Energy bar (`0..100`), and Level/XP bar.
     3. Bottom-center 5-slot `.inventory-container` with crisp icons, hotkeys `1–5` (`T/P/R`), costs, and cooldown overlays.
     4. Right-edge collapsible `#side-box-container` with the 3 branches (`GROVE`, `LAW`, `TECH`) × 3 clickable `.box` upgrade pips and live tooltips.
     5. Top-right `.menu` hamburger button opening the tabbed **Account (One-Click Google Login / Guest Link), Cosmetics Locker, Season 1 Battle Pass & In-Game Store Modal** (with interactive Sandbox Card Checkout & Carbon Credit purchases).
     6. Live Top-10 Leaderboard, Bounty Board, Kill/Climate Banner Feed, Evolution Picker overlay (Levels 5/10/15), and 200x200 Minimap.
+    7. Mastery layer: `#combo-badge` (B+ only), `#relic-slot` (G drop / Break-Bargain), `#discovery-toast`, hybrid-offer banner, and the live Almanac tab in the menu modal — plus the bottom-center SKILL and POWER slots for the Space ability and the `[R]` Secondary Power.
   - Implement 60 FPS snapshot interpolation, local movement prediction, pooled particle effects, floating combat/harvest text, screen shake, cosmetic skin rendering, and the hybrid WebAudio engine (`footstep.mp3` + procedural synth SFX & ambient music).
   - Gate 4: Validate all JS files with `node --check`.
 
@@ -96,3 +96,4 @@ Execute the following workflow now:
 
 1. **Zero-Config Local Run:** You do not need to set any environment variables at all—both Google Sign-In and Stripe In-Game Transactions automatically enable their interactive Dev/Sandbox modes when `.env` is absent.
 2. **Production Credentials (When Deploying):** Copy `.env.example` to `.env` and populate `GOOGLE_CLIENT_ID`, `STRIPE_SECRET_KEY`, and `STRIPE_WEBHOOK_SECRET` to switch from Sandbox mode to live Google OAuth and live Stripe Checkout with zero code changes.
+3. **Identity:** the game presents as *Lukomorye's Last Grove* (SMOKE/FEVER bar labels, Leshy/Iron-Tooth Guild copy per `LORE.md`); code identifiers remain the Green Tech 2 protocol names.

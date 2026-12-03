@@ -1,4 +1,4 @@
-// 60 FPS canvas renderer: legacy PNG sprites, rich structure/rock art, projectiles,
+// 60 FPS canvas renderer: vendored PNG sprites (`client/assets/img/`), rich structure/rock art, projectiles,
 // climate-tinted world, tile grid, aim/swing combat, build ghost, emote bubbles,
 // Sanctuary Core / raid-radar compass visuals.
 // Status FX: invisible (alpha), dashing (afterimages), shield (cyan ring),
@@ -32,7 +32,7 @@ const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, Gold
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
 const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
-const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6 };
+const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6, QuestShrine: 4 };
 // PowerCore pickup palettes: orb/glow/ring per PowerCoreKind (gold / cyan / violet).
 const CORE_STYLE = {
   Overdrive: { orb: "#ffd700", glow: "rgba(255,215,0,0.30)", ring: "#ffd700" },
@@ -237,7 +237,7 @@ export class Renderer {
     const seen = new Set(entities.map((e) => e.id));
     for (const id of this.lastHpById.keys()) if (!seen.has(id)) this.lastHpById.delete(id);
     for (const id of this.hitFlashById.keys()) if (!seen.has(id)) this.hitFlashById.delete(id); }
-  _gridLines(shake) { // Legacy 1px black grid, matching reference/green-tech/sketch.js.
+  _gridLines(shake) { // 1px black tile grid (64 u tiles) — the classic Lukomorye floor.
     const ctx = this.ctx, offX = ((this.camera.x - this.w / 2 + shake.x) % TILE + TILE) % TILE, offY = ((this.camera.y - this.h / 2 + shake.y) % TILE + TILE) % TILE;
     ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 1; ctx.beginPath();
     for (let x = -offX; x <= this.w; x += TILE) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, this.h); }
@@ -336,8 +336,10 @@ export class Renderer {
       if (e.invisible) ctx.globalAlpha = 0.38; // camouflage: ghosted sprite
       const cryptid = e.kind?.Cryptid; // EntityKind::Cryptid(k) wire form
       const core = e.kind?.PowerCore; // EntityKind::PowerCore(k) wire form
+      const shrine = e.kind?.QuestShrine; // EntityKind::QuestShrine(k) wire form
       if (cryptid) this._cryptid(ctx, e, s, cryptid, now);
       else if (core) this._powerCore(ctx, e, s, core, now);
+      else if (shrine) this._questShrine(ctx, e, s, shrine, now, state);
       else switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
@@ -357,8 +359,8 @@ export class Renderer {
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
-  /** Sort/draw key: Cryptid(k)/PowerCore(k) collapse for the ORDER table. */
-  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind; }
+  /** Sort/draw key: Cryptid(k)/PowerCore(k)/QuestShrine(k) collapse for the ORDER table. */
+  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind?.QuestShrine ? "QuestShrine" : e.kind; }
   _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
     const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
@@ -948,6 +950,120 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(0, 0, r, -0.9, 0.9); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
       ctx.restore();
       this._queueAura(s.x, s.y, size * 0.5, `rgba(0,229,255,${(0.16 * pulse).toFixed(2)})`); } }
+  /** Secret quest shrine (06 §7.2): 64×64 procedural silhouette per kind
+   *  with the quest accent + idle animation (sway / fireflies / embers /
+   *  sparks / ripples), a nameplate, and a glowing [F] Commune rune ring
+   *  while the local player stands within TILE_SIZE * 2.5 (160px). */
+  _questShrine(ctx, e, s, kind, now, state) {
+    const t = now * 0.001;
+    const acc = { DrownedBell: "#7fd4d9", AntlerGate: "#4a7c2f", AshKiln: "#808080", StormStone: "#cfe8ff", WeepingFont: "#9acd32" }[kind] ?? "#7fd4d9";
+    const accA = this._hexA(acc, 0.4);
+    this._queueAura(s.x, s.y, 40, this._hexA(acc, 0.12));
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, 24, 8, 0, 0, 6.284); ctx.fill();
+    ctx.save();
+    ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 2;
+    switch (kind) {
+      case "DrownedBell": { // cracked bronze bell in a whale-rib arch, 4s sway
+        const sway = Math.sin(t * 1.57) * 0.12; // ~2s half-period => 4s full
+        ctx.save(); ctx.translate(s.x, s.y - 26); ctx.rotate(sway);
+        ctx.strokeStyle = "rgba(214,214,214,0.75)"; ctx.lineWidth = 3; // whale-rib arch
+        ctx.beginPath(); ctx.moveTo(-24, 22); ctx.quadraticCurveTo(-26, -20, 0, -22); ctx.quadraticCurveTo(26, -20, 24, 22); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-14, 22); ctx.quadraticCurveTo(-15, -4, 0, -6); ctx.quadraticCurveTo(15, -4, 14, 22); ctx.stroke();
+        ctx.fillStyle = "#8a6d3b"; ctx.strokeStyle = "#5a4a23"; // bronze bell
+        ctx.beginPath(); ctx.moveTo(-12, -6); ctx.quadraticCurveTo(-14, 12, -12, 16); ctx.lineTo(12, 16); ctx.quadraticCurveTo(14, 12, 12, -6); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-3, -4); ctx.lineTo(0, 2); ctx.lineTo(-2, 8); ctx.stroke(); // crack
+        ctx.beginPath(); ctx.moveTo(0, 16); ctx.lineTo(0, 22); ctx.stroke(); // clapper stem
+        ctx.fillStyle = acc; ctx.beginPath(); ctx.arc(0, 23, 2.5, 0, 6.284); ctx.fill();
+        ctx.restore();
+        break; }
+      case "AntlerGate": { // two mossy antlers arched into a gate; 0.5Hz fireflies
+        ctx.strokeStyle = "#6b4f2a"; ctx.lineWidth = 3.2; ctx.lineCap = "round";
+        for (const dir of [-1, 1]) {
+          ctx.beginPath(); ctx.moveTo(s.x + dir * 8, s.y + 18);
+          ctx.quadraticCurveTo(s.x + dir * 30, s.y - 4, s.x + dir * 20, s.y - 30); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(s.x + dir * 26, s.y - 14); ctx.lineTo(s.x + dir * 36, s.y - 18); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(s.x + dir * 21, s.y - 22); ctx.lineTo(s.x + dir * 30, s.y - 28); ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(74,124,47,0.55)"; // moss on the tines
+        for (const [mx, my] of [[s.x - 34, s.y - 16], [s.x + 34, s.y - 16], [s.x - 24, s.y - 27], [s.x + 24, s.y - 27]]) {
+          ctx.beginPath(); ctx.arc(mx, my, 3.4, 0, 6.284); ctx.fill(); }
+        ctx.save(); ctx.globalCompositeOperation = "lighter"; // 0.5 Hz fireflies
+        for (let i = 0; i < 5; i++) {
+          const a = t * 3.14 + i * 1.256, rr = 26 + 6 * Math.sin(t * 2 + i);
+          const glow = 0.5 + 0.5 * Math.sin(t * 3.14 + i * 2.1);
+          ctx.fillStyle = `rgba(154,205,50,${(0.35 + 0.5 * glow).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * rr, s.y - 12 + Math.sin(a) * rr * 0.6, 2.2, 0, 6.284); ctx.fill(); }
+        ctx.restore();
+        break; }
+      case "AshKiln": { // ring of charred stones around a cold kiln mouth; embers
+        ctx.fillStyle = "#262626";
+        for (let i = 0; i < 7; i++) { const a = (i / 7) * 6.284 - 1.5708;
+          ctx.save(); ctx.translate(s.x + Math.cos(a) * 22, s.y - 4 + Math.sin(a) * 14); ctx.rotate(a);
+          ctx.beginPath(); ctx.moveTo(-4, -10); ctx.lineTo(4, -8); ctx.lineTo(5, 8); ctx.lineTo(-3, 9); ctx.closePath(); ctx.fill(); ctx.restore(); }
+        ctx.fillStyle = "#1a1a1a"; ctx.beginPath(); ctx.ellipse(s.x, s.y + 2, 14, 8, 0, 0, 6.284); ctx.fill(); // kiln mouth
+        ctx.strokeStyle = "rgba(128,128,128,0.5)"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(s.x, s.y + 2, 14, 8, 0, 0, 6.284); ctx.stroke();
+        ctx.save(); ctx.globalCompositeOperation = "lighter"; // rising embers
+        for (let i = 0; i < 5; i++) {
+          const ph = (t * 0.8 + i * 0.37) % 1, ea = i * 1.256;
+          ctx.fillStyle = `rgba(255,123,37,${(0.65 * (1 - ph)).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(s.x + Math.sin(ea + t) * 8, s.y - 2 - ph * 26, 2 - ph, 0, 6.284); ctx.fill(); }
+        ctx.restore();
+        break; }
+      case "StormStone": { // granite thumb-stone + frozen lightning bolt
+        ctx.fillStyle = "#7a8a94"; ctx.strokeStyle = "#4a5a64";
+        ctx.beginPath(); ctx.moveTo(s.x - 16, s.y + 18); ctx.lineTo(s.x - 12, s.y - 14); ctx.lineTo(s.x, s.y - 26); ctx.lineTo(s.x + 13, s.y - 12); ctx.lineTo(s.x + 16, s.y + 18); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#8f9fa8"; ctx.beginPath(); ctx.moveTo(s.x - 10, s.y - 8); ctx.lineTo(s.x - 4, s.y - 22); ctx.lineTo(s.x + 6, s.y - 16); ctx.lineTo(s.x + 2, s.y - 2); ctx.closePath(); ctx.fill(); // highlight facet
+        ctx.strokeStyle = acc; ctx.lineWidth = 2.4; ctx.lineJoin = "round"; // frozen bolt
+        ctx.beginPath(); ctx.moveTo(s.x + 2, s.y - 28); ctx.lineTo(s.x - 4, s.y - 16); ctx.lineTo(s.x + 3, s.y - 14); ctx.lineTo(s.x - 3, s.y - 2); ctx.stroke();
+        this._queueAura(s.x, s.y - 14, 18, this._hexA(acc, 0.18));
+        ctx.save(); ctx.globalCompositeOperation = "lighter"; // sparks on approach
+        for (let i = 0; i < 4; i++) { const sa = t * 4.2 + i * 1.57;
+          ctx.fillStyle = `rgba(207,232,255,${(0.4 + 0.4 * Math.abs(Math.sin(t * 7 + i))).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(s.x + Math.cos(sa) * 12, s.y - 14 + Math.sin(sa) * 10, 1.6, 0, 6.284); ctx.fill(); }
+        ctx.restore();
+        break; }
+      case "WeepingFont": { // moss basin fed by a weeping willow; 1Hz ripples
+        ctx.strokeStyle = "#4a7c2f"; ctx.lineWidth = 2; // willow fronds
+        for (let i = 0; i < 5; i++) { const wx = s.x - 14 + i * 7, sw = Math.sin(t * 1.8 + i) * 3;
+          ctx.beginPath(); ctx.moveTo(wx, s.y - 28); ctx.quadraticCurveTo(wx + sw, s.y - 10, wx + sw, s.y + 6); ctx.stroke(); }
+        ctx.fillStyle = "#3a5f4a"; ctx.strokeStyle = "#2a4034"; // basin
+        ctx.beginPath(); ctx.ellipse(s.x, s.y + 12, 20, 10, 0, 0, 6.284); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = accA; ctx.beginPath(); ctx.ellipse(s.x, s.y + 12, 16, 7, 0, 0, 6.284); ctx.fill(); // water
+        ctx.strokeStyle = acc; ctx.lineWidth = 1.5;
+        for (let i = 0; i < 3; i++) { const q = (t * 1.0 + i / 3) % 1; // 1 Hz ripple rings
+          ctx.globalAlpha = 0.7 * (1 - q);
+          ctx.beginPath(); ctx.ellipse(s.x, s.y + 12, 4 + q * 13, 2 + q * 6, 0, 0, 6.284); ctx.stroke(); }
+        ctx.globalAlpha = 1;
+        break; }
+      default: { // veiled fallback: rune stone
+        ctx.fillStyle = "#4a5a64";
+        ctx.beginPath(); ctx.moveTo(s.x - 12, s.y + 18); ctx.lineTo(s.x - 8, s.y - 16); ctx.lineTo(s.x + 8, s.y - 16); ctx.lineTo(s.x + 12, s.y + 18); ctx.closePath(); ctx.fill();
+        break; }
+    }
+    ctx.restore();
+    // Nameplate (server sets label = shrine name, 06 §3 item 8).
+    if (e.label) {
+      ctx.save(); ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(e.label, s.x, s.y - 38);
+      ctx.fillStyle = "#eaffea"; ctx.fillText(e.label, s.x, s.y - 38); ctx.restore(); }
+    // [F] Commune rune ring: only while the LOCAL sprout is within 2.5 tiles.
+    const self = state?.entities?.find?.((en) => en.id === state?.self_state?.entity_id);
+    if (self && Math.hypot(self.x - e.x, self.y - e.y) <= 160) {
+      const pulse = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+      ctx.save(); ctx.strokeStyle = acc; ctx.shadowColor = acc; ctx.shadowBlur = 10 * pulse;
+      ctx.lineWidth = 2.5; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -(now * 0.02) % 17;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 30, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.shadowBlur = 0; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      const txt = "[F] Commune";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(txt, s.x, s.y + 38); ctx.fillStyle = acc; ctx.fillText(txt, s.x, s.y + 38);
+      ctx.restore(); }
+  }
+
   _powerCore(ctx, e, s, coreKind, now) { // Power Core pickup: pulsing crystal orb + rotating ring + compact label
     const st = CORE_STYLE[coreKind] || CORE_STYLE.Overdrive;
     const t = now * 0.001, pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 3.6));

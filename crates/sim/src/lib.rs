@@ -33,6 +33,7 @@ pub mod grid;
 pub mod living_world;
 pub mod momentum;
 pub mod pathfind;
+pub mod quest_shrines;
 pub mod relics;
 pub mod rng;
 pub mod strains;
@@ -149,6 +150,9 @@ pub struct World {
     pub relic_drops: relics::RelicDrops,
     /// The Cryptid Director (`03` §3) — owns all cryptid state.
     pub cryptid_director: cryptids::CryptidDirector,
+    /// The Quest Shrine Director (`06` §1/§4.1) — 5 shrines + per-player
+    /// quest state (bots never commune).
+    pub quests: quest_shrines::QuestDirector,
     /// Vine Snares placed by players (`02` §1.8.1, Erratum #2).
     pub vine_snares: Vec<momentum::VineSnare>,
     /// Local Micro-Fever Pockets (Erratum #3): 18-tile radius overlays.
@@ -244,6 +248,7 @@ impl World {
             chain_ledger: chains::ChainLedger::default(),
             relic_drops: relics::RelicDrops::default(),
             cryptid_director: cryptids::CryptidDirector::default(),
+            quests: quest_shrines::QuestDirector::default(),
             vine_snares: Vec::new(),
             fever_pockets: Vec::new(),
             last_bark_tick: 0,
@@ -324,6 +329,12 @@ impl World {
             let (x, y) = ai_lumberjacks::spawn_position(&mut w.rng);
             w.spawn_lumberjack(EntityKind::RegularLumberjack, x, y);
         }
+        // The 5 secret quest shrines, placed last from the dedicated
+        // shrine RNG stream (`06` §1.1) so the legacy scatter draw order is
+        // unperturbed (Q4: golden determinism stays byte-identical).
+        let mut quests = std::mem::take(&mut w.quests);
+        quests.place_shrines(&mut w);
+        w.quests = quests;
         w
     }
 
@@ -389,6 +400,15 @@ impl World {
                 combo: chains::ComboChainState::new(),
                 heat: chains::PlayerHeat::new(),
                 needle: relics::NeedleState::default(),
+                blessings: 0,
+                echo_ready: 0,
+                current_biome: 0,
+                cryptid_seen: 0,
+                combo_seen: 0,
+                fever_seen: 0,
+                biomes_visited: 0,
+                silent_grove_ticks: 0,
+                earned_talismans: 0,
             },
         );
         player_id
@@ -642,6 +662,21 @@ impl World {
             .map(|p| p.unlocked_pips.grove)
             .unwrap_or(0);
         let growth = sapling_growth_secs(grove, self.climate.is_gaia_bloom());
+        // Leshy's Patience (Q-2 blessing, `06` §2.1 / §4.3): sapling growth
+        // acceleration — `growth_total × 0.80` full / `× 0.90` Echo.
+        let growth = if let Some(o) = owner {
+            let b = self.players.get(&o).map(|p| p.blessings).unwrap_or(0);
+            let bit = green_tech_protocol::QuestShrineKind::AntlerGate.blessing_bit();
+            if b & bit != 0 {
+                growth * 0.80
+            } else if b & (bit << 5) != 0 {
+                growth * 0.90
+            } else {
+                growth
+            }
+        } else {
+            growth
+        };
         let (x, y) = grid::tile_center(tx, ty);
         Some(self.alloc_entity(
             EntityKind::Tree,
@@ -1195,6 +1230,16 @@ impl World {
         }
     }
 
+    /// Loads the account's earned secret-trophy mask for the Talisman
+    /// Echo (`06` §2.3; called by the server right after
+    /// `add_human_player`). Bits map to `QuestShrineKind::ALL` index order.
+    pub fn set_player_earned_talismans(&mut self, player_id: PlayerId, mask: u8) {
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.earned_talismans = mask;
+            p.echo_ready = mask as u16;
+        }
+    }
+
     // -- Living-world public API (server-facing; 05 §3.3 input handling) --
 
     /// `ClientMsg::DropRelic`: instantly drops the active *non-cursed*
@@ -1345,6 +1390,15 @@ impl World {
         }
         self.pending_hybrid_offers.retain(|(pid, _)| *pid != player_id);
         if accept {
+            // Almanac discovery (`06` §6.1): every accepted transformation
+            // emits `hybrid_0N` — one transformation per player per match,
+            // so the dedupe is inherent.
+            if !self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true) {
+                self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                    player_id,
+                    entry_id: kind.entry_id().to_string(),
+                });
+            }
             // Broadcast rule (03 §4.2 rule 4): public only when bounty-
             // visible (Hunted+) or SSS-active; else private.
             let public = self
@@ -1417,6 +1471,18 @@ impl World {
             h.write_u64(p.heat.underdog_until_tick);
             h.write_u64(p.needle.cooldown_until);
             h.write_u8(p.needle.cracks);
+            // Quest layer (`06` §4.1): all per-player quest state is hashed
+            // (blessings, echo readiness, biome cache, discovery masks,
+            // silent-grove idle counter, earned talismans).
+            h.write_u16(p.blessings);
+            h.write_u16(p.echo_ready);
+            h.write_u8(p.current_biome);
+            h.write_u16(p.cryptid_seen);
+            h.write_u16(p.combo_seen);
+            h.write_u8(p.fever_seen);
+            h.write_u8(p.biomes_visited);
+            h.write_u16(p.silent_grove_ticks);
+            h.write_u8(p.earned_talismans);
         }
         for e in self.entities_iter() {
             h.write_u64(e.id);
@@ -1613,6 +1679,10 @@ impl World {
                     h.write_u64(*kind as u64);
                     h.write_f32(*ttl);
                 }
+                EntityBody::QuestShrine { kind } => {
+                    h.write_u64(9);
+                    h.write_u64(*kind as u64);
+                }
             }
             // Boss phase machine (04 Part 2): phase + channel + stagger.
             h.write_bool(e.boss_phase.is_some());
@@ -1669,6 +1739,8 @@ impl World {
         self.chain_ledger.state_hash(&mut h);
         self.relic_drops.state_hash(&mut h);
         self.cryptid_director.state_hash(&mut h);
+        // The quest shrine director (`06` §4.1) — full per-player state.
+        self.quests.state_hash(&mut h);
         h.write_u64(self.vine_snares.len() as u64);
         for s in &self.vine_snares {
             h.write_u64(s.owner);

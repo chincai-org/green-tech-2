@@ -2,7 +2,7 @@
 
 **Project:** Green Tech 2: Eco-Wars (*Lukomorye's Last Grove*)
 **Role:** Master index, executive synthesis, and binding cross-reference for the entire design corpus.
-**Status:** **Authoritative.** This document is the executive layer; the four numbered specs below it are the implementation layer. Where this document and a numbered spec disagree on a *number*, the numbered spec wins. Where they disagree on *direction*, this document wins.
+**Status:** **Authoritative (synced to the as-built code).** This document is the executive layer; the four numbered specs below it are the implementation layer. Where this document and a numbered spec disagree on a *number*, the numbered spec wins. Where they disagree on *direction*, this document wins. Loop 2–4 core content has shipped (M1–M4 plus the supplemental milestone: Secondary Powers `[R]`, Power Cores, Guild Specialists, spatial audio); the open extension is the Open-World Secret Quests & Talisman Blessings expansion (`06-LESHY-QUESTS-AND-EXPANSION.md`).
 **Readership:** Product/lead review (Parts 1, 2, 4, 6), Rust & client implementers (Parts 3, 5, 6), the Adversarial Milestone Critic (all of it).
 
 ---
@@ -63,6 +63,7 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | 12 Cryptids + Cryptid Director + Charms | `03` §3 |
 | 6 Hybrid Evolutions | `03` §4 |
 | Almanac (60 entries) + trophies + schema | `03` §5 |
+| Open-World Secret Quests, Talisman Blessings & secret trophies | `06-LESHY-QUESTS-AND-EXPANSION.md` (supplemental to `03`) |
 | Procedural art/audio specs + performance budget | `03` §6–§7 |
 | Lore codex, voice bible, five powers | `04` Part 1 |
 | Boss phase frames (CEO, Mega-Lumberjack) | `04` Part 2 §2 |
@@ -89,6 +90,10 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | Hybrid Evolutions | 6 | `hybrid_01`–`hybrid_06` | `03` §4 |
 | Almanac Entries | 60 | 16+10+12+6+6+10 across six categories | `03` §5.2 |
 | Multi-Phase Bosses | 2 | CEO Polluter (2,800 HP) · Mega-Lumberjack (4,800 HP) | `04` §2.1–§2.2 |
+| Boss-Faction Specialists | 2 | `PyroSawyer` (Scorch Bolt + BossSawblade barrage) · `ShieldHarvester` (slam windup; Power Core drops) | `04` §2.4 (supplemental) |
+| Power Core Pickups | 3 kinds | `Overdrive` (+35% attack rate, 8 s) · `ShieldCell` (+80 shield) · `TeslaCharge` (+50 energy, cooldown reset) | `02` §4.6 (supplemental) |
+| Secondary Powers (`[R]`) | 3 lineage verbs | Thorn Lance (Guardian) · Arc Bolt (Bio) · Gale Chakram (Stalker) — `20⚡ · 7 s CD` | `02` §2.5 (supplemental) |
+| Open-World Secret Quests | 5 shrines | Drowned Bell · Antler Gate · Ash Kiln · Storm Stone · Weeping Font (5 secret trophies + Talisman Echo) | `06-LESHY-QUESTS-AND-EXPANSION.md` (planned) |
 | Climate (Fever) Events | 6 | Gaia Bloom · Temperate · Smog Haze · Acid Rain · Iron Giant Alert · World Fever Catastrophe | `04` §2.3 |
 
 ### 3.2 How the systems interlock (the circulatory map)
@@ -133,9 +138,11 @@ Reading: the **row system's output is an input to the column system**; the cell 
 
 **Closure property:** every row also appears as a *counter* somewhere — traps counter movement, fire counters strains, "shoot the node" counters chains, parries counter style, cryptids counter ley-lines, fever-push counters Frost-Pine. The matrix has no uncounterable cell.
 
+**Supplemental arteries (as-built):** Power Cores close a boss-fight → buff loop — the Shield-Harvester/Pyro-Sawyer specialists drop timed `PowerCore` pickups (`Overdrive` speed/attack buff, `ShieldCell` shield, `TeslaCharge` overclock reset), so winning a specialist skirmish funds the next boss punish; the drops are TTL-despawned (25 s) and ground-anchored, making them bounded, contestable loot (Pillar 5). Secondary Powers `[R]` are a mid-cooldown combat verb that feeds the Eco-Combo distinct-verb registry (`chains.rs`): Thorn Lance roots (counters sprint), Arc Bolt punishes clumps (chain lightning to ≤ 3 enemies + overclocks your turrets/stations), Gale Chakram punishes corridors (returning disc, dual-pass hits, 1.5 s Overdrive).
+
 ### 3.4 Deterministic spine
 
-All of the above runs on one spine: `crates/sim` at 30 TPS, seeded `self.rng` for every roll/spawn/proc, integer tick windows, `state_hash()` covering every new field, WaveDirector `observe_count` accounting untouched, and the golden determinism + headless 24-bot arena tests as the hard gates (G2/R2; AGENTS.md Hard Gate 2).
+All of the above runs on one spine: `crates/sim` at 30 TPS, seeded `self.rng` for every roll/spawn/proc, integer tick windows, `state_hash()` covering every new field, WaveDirector `observe_count` accounting untouched, and the golden determinism + headless 24-bot arena tests as the hard gates (G2/R2; AGENTS.md Hard Gate 2). As-built, the `EntityKind` enum carries 25 variants including `Cryptid(CryptidKind)`, `PyroSawyer`, `ShieldHarvester`, and `PowerCore(PowerCoreKind)` (`crates/protocol/src/lib.rs`).
 
 ---
 
@@ -178,12 +185,12 @@ These are the constitution. Every implementation PR, balance patch, and asset is
 | **M1** | **No Stat Sticks** | Every collectible must answer *which rule does this bend?* Legal classes only: **A** Rule-Writers, **B** Weird Toys, **C** Cursed Bargains. "It makes a number bigger" is rejected on sight. Loop 3's reconciliation explicitly deleted discarded draft stat-stick tooltips. | `03` R1, §1 | Review gate: every relic/strain/charm/hybrid entry carries a Rule-Bend field; no numeric buff without a rule change or price. |
 | **M2** | **Geometric Decay `δ = 0.6`** | Any quantity hopping between chain systems decays `×0.6` per hop, terminates at `MAX_CHAIN_DEPTH = 4` (analytic ceiling `2.0625×`, practical mastered ceiling ≈ `1.6×`), self-feeding loops add `δ_env = 0.85`/cycle, one chain ≤ 85% of a target's max HP. Entry conversions inside a single system keep per-system constants ∈ `[0.5, 0.7]` at depth 0 (two-tier law R3). | `02` §3.1 (GDL-1 + GDL-C), `03` R3 | `crates/sim/src/tests.rs` asserts: chain ceiling, dedup rules, depth-4 cap, `chain_id` uniqueness; golden hash covers the Chain Ledger. |
 | **M3** | **Loud Power / Anti-Snowball** | Power is visible and dangerous to hold: chain output >150% of base → Bounty Board paint + aggro ping (C2); cursed relics emit +1..+4 heat/s; SSS is a map-wide beacon with doubled bounty and +25% boss aggro. Valves: structure biomass upkeep, Shrine Vulnerability Pulse, Carbon Inertia escalation, underdog comeback math. | `02` G8, §3.1.2, §4.1.5, §5.5; `03` R4, R6 | Bounty/heat fields in snapshot + state hash; acceptance tests for valve arithmetic. |
-| **M4** | **1280×720 Zero HUD Overlap** | All HUD additions (combo badge bottom-right, relic slot, discovery toast) live in the only free quadrant or non-blocking surfaces; zero bounding-box collisions with the 9 protected elements; the mastery HUD renders nothing below B. | `02` G7 §4.1.4; `03` R5; `04` §4.1–§4.4 | Playtest gate HUD overlap audit at 1280×720 (`[HUD_OVERLAP]` blocker, AGENTS.md §5.3). |
+| **M4** | **Zero HUD Overlap** | All HUD additions (combo badge bottom-right, relic slot, discovery toast, SKILL + POWER hotbar slots) live in the only free quadrant or non-blocking surfaces; zero bounding-box collisions across the 12 harness-audited selectors (9 original + `#combo-badge`, `#relic-slot`, `#discovery-toast`), at both 1280×720 and 1024×768; the mastery HUD renders nothing below B. | `02` G7 §4.1.4; `03` R5; `04` §4.1–§4.4 | Playtest gate HUD overlap audit (`[HUD_OVERLAP]` blocker, AGENTS.md §5.3) — the shipped `client/style.css` header documents the 12 audited selectors and the hotbar's 7×56 px slots in the same reserved 416 px footprint. |
 | **M5** | **100% Determinism** | Every roll, proc, spawn, and window is integer-tick, seeded `self.rng`, server-authoritative, inside `step()`, and covered by `state_hash()`. Zero client trust surfaces (parries, captures, kills resolved in sim). No wall-clock anywhere. | `02` G2, §5.8; `03` R2; AGENTS.md Hard Gate 2 | `golden_determinism_test` (1,000 ticks, identical hashes) + `headless_bot_arena_3000_ticks` (>1,500 TPS, bounds asserts). |
 | **M6** | **One Momentum Law, Soft Caps** | Knockback, dash, recoil, and wind are one additive impulse channel: friction `0.78`/tick, channel cap `480 u/s`, composed soft cap (`0.25` slope, `640` asymptote); dash is the only writer of `540`. Masters are at most ~3.6× a walker. | `02` G1, G4, §1.2 | Speed-stack audit table in `02` §1.2 becomes sim asserts; `[NETCODE_BUG]` walk/sprint parity check. |
 | **M7** | **Every Tech Has a Tell and a Counter** | No uncounterable mechanic: visible tells (G3), the Binned Trap Law for speed demons, "shoot the node" for geometry chains, parries as the anti-style weapon, fire as the anti-flora, fever-push as the anti-Frost. | `02` G3, §1.7; `03` §2.3; `04` Three-Tell Rule | Adversarial review checklist; the cross-matrix closure property (Part 3.3). |
 | **M8** | **No P2W / Cosmetic Orthogonality** | Almanac, trophies, ratings, and badges derive only from in-match telemetry; cosmetic IDs never enter client→server messages; SQLite separation from power columns and the shop/ledger. | `02` G6, §4.5; `03` R7 | Schema audit (one-way dataflow); no feat achievable in private lobbies. |
-| **M9** | **Performance Budget** | Zero new binary assets; all new art is procedural Canvas/SVG, all audio WebAudio synthesis; cached stamps, pooled particles, no `shadowBlur`, no per-frame gradient allocation; hit-stop hard cap 4 frames / 300 ms. | `03` R9, §6; `04` §4.5 | 60 FPS playtest gate; Phase 4 hard gate. |
+| **M9** | **Performance Budget** | Zero new binary assets; all new art is procedural Canvas/SVG, all audio WebAudio synthesis; cached stamps, pooled particles, no `shadowBlur`, no per-frame gradient allocation; hit-stop hard cap 4 frames / 300 ms. As-built: the SKILL/POWER hotbar slot icons and the Power Core pickup orbs (gold/cyan/violet `CORE_STYLE`) are procedural — compliant. | `03` R9, §6; `04` §4.5 | 60 FPS playtest gate; Phase 4 hard gate. |
 | **M10** | **Spec Integrity** | `DESIGN.md`/`SPEC.md` are immutable; lore is display copy only (the Lore Law); boss theatre is *additive on top of the golden baseline*, never a baseline edit. | `04` preamble; AGENTS.md §5.6 | Playtest-gate spec-tampering blocker. |
 
 ---
@@ -200,13 +207,14 @@ These are the constitution. Every implementation PR, balance patch, and asset is
 ### 6.2 Residual risks (carried, not new)
 
 - **Tuning risk:** GDL-1's "felt ≈ math" band (`0.6`) is validated by reasoning, not playtests yet — the 10 sim acceptance tests in `02` §5 are the mitigation.
-- **Scope risk:** the corpus is large (16+10+12+6+60 rosters); `05` must sequence it into shippable slices without silently cutting canonical rosters.
+- ~~**Almanac schema / boss theatre / cryptid director risk**~~ — **resolved (shipped):** `crates/server/migrations/002_almanac.sql` (60 seeded entries, trophies, `mastery_matches`, `grove_rank`), `crates/sim/src/boss_theatre.rs` (phase machines, telegraph emission, barks, fever pockets), and `crates/sim/src/cryptids.rs` (the director) are live in the codebase.
+- **Scope risk:** the corpus is large (16+10+12+6/60 rosters); the shipped supplemental milestone (Secondary Powers, Power Cores, Guild Specialists, spatial audio) plus the planned `06` expansion (5 shrines, secret trophies, Talisman Echo) must stay sequenced into shippable slices without silently cutting canonical rosters.
 - **Onboarding risk:** casual invisibility depends on tells reading as *mysterious* rather than *broken*; `04` §4.6's environmental-cue list is the guard.
-- **Open questions** live in `03` Appendix B; anything unresolved there is not blocked on this document.
+- **Open questions** live in `03` Appendix B; anything unresolved there is not blocked on this document. The `05` §2.2 legacy-`Knockback` retention divergence (both `knockback` and `momentum` coexist on `EntityBody::Sprout`) is recorded there and is a code decision, not a docs fix.
 
 ### 6.3 Recommended next step
 
-Produce `05-INTEGRATION-AND-RUBRIC.md`: the Rust/client implementation order (momentum law → chain ledger → climate micro-climates → relic frame → strains → cryptid director → almanac migration → boss theatre → client juice), the wire/protocol deltas in one table, and the Adversarial Milestone Critic rubric derived directly from Part 3.3 and Part 5.
+Produce `05-INTEGRATION-AND-RUBRIC.md`: the Rust/client implementation order (momentum law → chain ledger → climate micro-climates → relic frame → strains → cryptid director → almanac migration → boss theatre → client juice), the wire/protocol deltas in one table, and the Adversarial Milestone Critic rubric derived directly from Part 3.3 and Part 5. That step shipped (`05` is authoritative and the M1–M4 roadmap landed); the forward-looking companion is `06-LESHY-QUESTS-AND-EXPANSION.md` — the Open-World Secret Quests & Talisman Blessings expansion (5 seed-stable shrines, `[F]` commune, 3-stage riddle quests, match-scoped Quest Blessings, 5 secret trophies, cross-match Talisman Echo, and the Almanac persistence wiring fixes) that extends `03`'s collectible corpus without touching the 60-entry book.
 
 ---
 

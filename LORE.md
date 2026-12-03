@@ -15,10 +15,19 @@
 **The Iron-Tooth Guild (the enemy faction).** From beyond the fiery river marches the **Iron-Tooth Guild**, sworn to **Koschei the Deathless** — the withered skeletal merchant-king whose death is hidden in a needle inside an egg inside a duck, so *he cannot be killed, only bankrupted*. Koschei's lust is gold and smoke: he pays mortal mercenaries to grind Lukomorye into charcoal credits.
 - **🪓 Lumberjacks** — hired choppers in gray (existing `Regular Lumberjack`).
 - **⛓️ Chainsaw Brutes** — Guild enforcers with iron teeth (from Baba Yaga's epithet *"with iron teeth"*, reframed as the Guild's signature iron jaws).
+- **🔥 Pyro-Sawyer** — Guild wildfire contractor; hurls Scorch Bolts and whirling Boss Sawblades in barrages (`saw_barrage_cd`).
+- **🛡️ Shield-Harvester** — Guild repo-man in armored plate; telegraphs a slam windup and, when felled, spills its **Power Cores** (`Overdrive` / `ShieldCell` / `TeslaCharge`) — Koschei's payroll, literally leaking.
 - **🚜 Bulldozer Mechs** — Guild siege engines.
 - **🎩 The CEO Polluter** — Koschei's tax-collector, a mortal magnate in a top hat who burns groves for quarterly profit.
 - **🔥 The Mega-Lumberjack** — the Guild's iron giant, unleashed when the Fever runs hot.
 **All existing entity IDs/HP/speeds/damage tables in `DESIGN.md` §5.2 remain unchanged — this is a pure rename of *display strings* only.**
+
+**The Sprouts' Second Gift (`[R]` Secondary Powers).** As a Sprout's evolution deepens, Leshy grants a second gift — a lineage verb on `R` / right-click (`20⚡`, 7 s cooldown), distinct from the `Space` class ability:
+- **🌿 Thorn Lance** (Guardian line) — a piercing root-lance that roots foes `1.5 s` and heals nearby friendly flora `+25 HP`.
+- **⚡ Arc Bolt** (Bio line) — chain lightning arcing to `3` nearby enemies that overclocks your turrets/stations (+fire rate).
+- **🌪 Gale Chakram** (Stalker line) — a returning boomerang disc that hits on both passes and grants `1.5 s` of Overdrive speed.
+
+**Living-World Canon (Open-World Secret Quests).** Beneath the PvPvE grove war lies the deeper game — the secret-quest identity documented in `docs/design/03` and `docs/design/06-LESHY-QUESTS-AND-EXPANSION.md`: **16 cursed relics**, **10 mutated tree strains**, **12 roaming cryptids**, **6 secret hybrid evolutions**, and the persistent **60-entry Almanac** of discoveries, trophies, and Grove Rank. These are discovered, never taught — Leshy's forest keeps its secrets, and only players who wander, experiment, and remember earn the book that remembers them back.
 
 **Why the world heats up.** Guild smoke pushes **Smoke (Carbon)** up; living trees pull it down. Fever triggers the six **Fever Events** (existing climate events, re-labeled in UI copy only): **🌸 Gaia Bloom** (Leshy's blessing returns), **🌤️ Temperate**, **🌫️ Smog Haze**, **🌧️ Acid Rain**, **🪓 Iron Giant Alert** (Mega-Lumberjack), **🔥 World Fever Catastrophe**.
 
@@ -114,14 +123,19 @@ All rolls use the **existing seeded `self.rng`** (`World`'s deterministic RNG). 
 - **Visual:** golden trunk tint + sparkle motes + `✨` above it while a sapling. **Event:** `BlessedSapling { pos }`.
 - **Note:** cannot double-dip with GROVE Pip 1 (`3.5s`) — apply as `min(3.5s, base/2)` for stage 1 to keep GROVE Pip 1 meaningful. Yields stack multiplicatively with GROVE Pip 1 `+25%` (golden luck is meant to feel huge).
 
-### 3.5 Implementation Checklist (for the Rust worker)
-1. `crates/sim/src/config.rs`: add `LUCKY_CRIT_CHANCE: f64 = 0.15`, `LUCKY_CRIT_MULT: f64 = 2.5`, `FIREBIRD_DROP_CHANCE: f64 = 0.10`, `FIREBIRD_DURATION_TICKS: u32 = 300` (10s × 30 TPS), `FIREBIRD_SPEED_BONUS: f64 = 0.35`, `FIREBIRD_DMG_BONUS: f64 = 0.50`, `STUMP_JACKPOT_CHANCE: f64 = 0.25`, `BLESSED_SAPLING_CHANCE: f64 = 0.08`, `SPEED_BONUS_CAP: f64 = 0.50`.
-2. `entities.rs`: `firebird_until: Option<u64>` (tick) on Sprout; `blessed: bool` on Tree.
-3. `combat.rs` / `economy.rs`: insert the four roll points, **always after** cost/state mutation, using `self.rng` (never a new RNG — determinism invariant).
-4. `lib.rs` `StepEvents`: add `LuckyCrit`, `FirebirdFrenzy`, `MysteryChest`, `BlessedSapling` variants (serde; JSON+MsgPack round-trip tests per Hard Gate 1).
-5. `step.rs`: expire `firebird_until` when `tick > firebird_until`; cap total speed bonus at `+50%`.
-6. Tests: (a) seeded statistical test — 100k crit rolls over N harvests lands in `15% ± 0.3%`; (b) determinism hash still identical across two worlds; (c) `headless_bot_arena_3000_ticks` still < 2s (rolls are O(1), no perf risk); (d) firebird expiry restores base speed exactly.
-7. Client: `client/js/effects.js` — floating gold text queue, frenzy banner div, aura ring, chest pop; all driven by the four new events in the snapshot stream. Intro card in `client/js/intro.js`.
+### 3.5 Implementation Checklist — as-built status ledger
+
+> Status: all sim/server/client items **implemented** (as of the current release). One accepted implementation divergence: the luck outcomes of §3.1–§3.4 are routed through the generic juice events (`FloatingText`, `ParticleBurst`, `SoundCue`, kill-feed/banner layers) plus HUD/snapshot flags (`firebird_active`, `blessed`, `firebird_secs_remaining`) instead of the dedicated `StepEvents` variants item 4 originally specified — deterministic rolls, effects, and client juice are all live; only the enum shape differs.
+
+| Item | Original plan | As-built status |
+| :--- | :--- | :--- |
+| 1. `config.rs` luck constants (`LUCKY_CRIT_CHANCE`, `FIREBIRD_*`, `STUMP_JACKPOT_CHANCE`, `BLESSED_SAPLING_CHANCE`, `SPEED_BONUS_CAP`, …) | ✅ implemented | constants live in `crates/sim/src/config.rs` |
+| 2. `firebird_until` on Sprout; `blessed` on Tree | ✅ implemented | `crates/sim/src/entities.rs`; exposed via snapshot flags |
+| 3. Roll points in `combat.rs` / `economy.rs` after cost/state mutation | ✅ implemented | deterministic `self.rng` rolls, hash-covered |
+| 4. Dedicated `StepEvents` luck variants | ⚠️ implemented via mapping | generic `FloatingText`/`ParticleBurst`/`SoundCue` juice events + snapshot flags carry the luck outcomes (see note above) |
+| 5. `step.rs` expiry + `+50%` speed cap | ✅ implemented | firebird expiry and cap in `crates/sim/src/step.rs` |
+| 6. Tests (statistics, determinism, arena perf, expiry) | ✅ implemented | covered by the workspace suites (`cargo test --workspace --release`) |
+| 7. Client juice (`effects`/banner/aura/chest pop, intro card) | ✅ implemented | `client/js/effects.js`-equivalent juice in `client/js/{hud,main,particles,renderer}.js`; intro card in `client/js/intro.js` |
 
 ---
 

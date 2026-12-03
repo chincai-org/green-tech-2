@@ -232,6 +232,15 @@ mod tests {
             combo: crate::chains::ComboChainState::new(),
             heat: crate::chains::PlayerHeat::new(),
             needle: crate::relics::NeedleState::default(),
+            blessings: 0,
+            echo_ready: 0,
+            current_biome: 0,
+            cryptid_seen: 0,
+            combo_seen: 0,
+            fever_seen: 0,
+            biomes_visited: 0,
+            silent_grove_ticks: 0,
+            earned_talismans: 0,
         }
     }
 

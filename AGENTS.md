@@ -1,6 +1,6 @@
 # AGENTS.md — Autonomous Orchestration & Engineering Constitution for `green-tech-2`
 
-Welcome, Orchestrator and Subagents. This repository (`green-tech-2`) is configured for **100% autonomous, end-to-end game production** of **Green Tech 2: Eco-Wars (.io)**—a full-featured, high-concurrency Rust multiplayer PvPvE territory/base-builder and class-evolution `.io` game inspired by `reference/green-tech/`.
+Welcome, Orchestrator and Subagents. This repository (`green-tech-2`) is configured for **100% autonomous, end-to-end game production** of **Green Tech 2: Eco-Wars (.io)**—a full-featured, high-concurrency Rust multiplayer PvPvE territory/base-builder and class-evolution `.io`.
 
 Read this file before taking any action. Every rule here is a hard invariant.
 
@@ -8,14 +8,14 @@ Read this file before taking any action. Every rule here is a hard invariant.
 
 ## 1. Source of Truth Documents
 
-Before delegating or writing code, understand the 4 foundational documents in the repository root:
+Before delegating or writing code, understand the 6 foundational source-of-truth layers:
 
-1. **`AGENTS.md` (this file):** Model routing, subagent orchestration rules, worktree isolation, 7-Phase execution pipeline, and mandatory verification gates.
+1. **`AGENTS.md` (this file):** Model routing, subagent orchestration rules, worktree isolation, 6-Phase execution pipeline, and mandatory verification gates.
 2. **`SPEC.md`:** Technical specification—Cargo workspace architecture (`crates/protocol`, `crates/sim`, `crates/server`), network wire protocol, deterministic simulation engine, SQLite WAL persistence, Google OAuth2/OIDC (with zero-config local mock fallback), Stripe Checkout + local Sandbox transaction ledger, and automated verification test suites.
-3. **`DESIGN.md`:** Complete mathematical game design, legacy preservation from `reference/green-tech`, economy formulas, 5-slot hotbar, 3×3 side-box upgrade tree, class evolutions, AI Sprout bot personalities, escalating Lumberjack waves, climate/temperature events, visual juice, and WebAudio synthesizer spec.
+3. **`DESIGN.md`:** Complete mathematical game design — economy formulas, 5-slot hotbar, 3×3 side-box upgrade tree, class evolutions, AI Sprout bot personalities, escalating Lumberjack waves, climate/temperature events, visual juice, and WebAudio synthesizer spec.
 4. **`SYSTEM_PROMPT.md`:** The master copy-paste one-shot prompt and autonomous execution checklist used to drive the Orchestrator from an empty workspace to a verified, production-ready `.io` game.
-
-> **Immutable Reference Rule:** Never modify or delete anything inside `reference/green-tech/`. Copy its assets (`reference/green-tech/assets/img/*.png` and `reference/green-tech/assets/audio/footstep.mp3`) into `client/assets/` during Phase 1.
+5. **`LORE.md`:** Lukomorye's Last Grove narrative layer — Leshy/Iron-Tooth Guild/Koschei cast, display-string rename table, luck systems, and the 3-second zero-tutorial clarity contract. Display copy only; code/protocol identifiers untouched.
+6. **`docs/design/` (00–06):** The 5-Loop design bible — `00-MASTER-SPEC.md` (executive index), `01-DIAGNOSIS-AND-PILLARS.md`, `02-CHAIN-MECHANICS-AND-MASTERY.md`, `03-COLLECTIBLES-AND-ASSETS.md`, `04-LORE-EVENTS-AND-JUICE.md`, `05-INTEGRATION-AND-RUBRIC.md`, and `06-LESHY-QUESTS-AND-EXPANSION.md` (the Open-World Secret Quests layer). `00` is the executive index; `05` binds the corpus to the actual code.
 
 ---
 
@@ -27,7 +27,7 @@ You must strictly enforce this exact model routing across all `subagent` tool ca
 | :--- | :--- | :--- | :--- |
 | **Tier 1: Master Orchestrator** | `vertex/gemini-4-argon` *(e.g. `bifrost/vertex/gemini-4-argon` or `omniroute/vertex/gemini-4-argon`)* | Main parent session (`you`), `oracle` (only if critical) | Owns the master state machine, phase transitions, integration verification, and conflict resolution. Never waste main-session turns writing boilerplate when `ilmucode` workers can do it in parallel. |
 | **Tier 2: Heavy Workers, Scouts, Researchers & Code Reviewers** | `ilmucode/ilmu-glm-5.3` *(or `ilmucode/ilmu-glm-5.3-flash`, under `bifrost/` or `omniroute/`)* | `worker`, `coder`, `implementer`, `reviewer`, `researcher`, `scout` | **1.3 Billion Token Budget.** Use liberally! Always pass `model: "ilmucode/ilmu-glm-5.3"` (or prefixed with the active provider `bifrost/` or `omniroute/`) explicitly in every `subagent` call because user global defaults in `~/.pi/agent/settings.json` may point `worker` or `scout` elsewhere. |
-| **Tier 3: Milestone Council / Sparse Design Critic** | `tokenharbor/deepseek-v4.1-flash` *(under `bifrost/` or `omniroute/`)* | `advisor` or read-only `reviewer` | **Strict $2.00 Total Quota Cap.** NEVER use for scouting, coding, or routine per-step checks. Invoke **at most 3 times total** across the entire build: (1) Post-Phase 2 Sim/Balance Audit, (2) Post-Phase 4 Auth/Economy Security Audit, and (3) Final Phase 7 Release Gate Audit. |
+| **Tier 3: Milestone Council / Sparse Design Critic** | `tokenharbor/deepseek-v4.1-flash` *(under `bifrost/` or `omniroute/`)* | `advisor` or read-only `reviewer` | **Strict $2.00 Total Quota Cap.** NEVER use for scouting, coding, or routine per-step checks. Invoke **at most 3 times total** across the entire build: (1) Post-Phase 2 Sim/Balance Audit, (2) Post-Phase 3 Auth/Economy Security Audit, and (3) Final Phase 6 Release Gate Audit. |
 
 ### Mandatory `subagent` Call Rule
 Because `~/.pi/agent/settings.json` maps `scout` to `deepseek-v4.1-flash` and `worker` to `gemini-4-argon` by default, **you MUST explicitly pass `model: "ilmucode/ilmu-glm-5.3"` (or `bifrost/ilmucode/ilmu-glm-5.3` / `omniroute/ilmucode/ilmu-glm-5.3`) on every worker, scout, researcher, and routine reviewer call.** Never omit the `model` field on a subagent call!
@@ -50,32 +50,32 @@ Because `~/.pi/agent/settings.json` maps `scout` to `deepseek-v4.1-flash` and `w
    - `subagent` runs are async by default. After launching a child or parallel workflow, yield control and wait for the native completion notification. Do not poll or sleep in bash loops.
 4. **Never Stop Early:**
    - Do not ask the human operator *"Would you like me to proceed to Phase 2?"* or *"Should I implement the UI now?"*
-   - Proceed automatically from Phase 1 through Phase 7 until every single acceptance test, headless simulation benchmark, API integration test, and headless browser check passes.
+   - Proceed automatically from Phase 1 through Phase 6 until every single acceptance test, headless simulation benchmark, API integration test, and headless browser check passes.
 
 ---
 
-## 4. The 7-Phase Autonomous Execution Pipeline
+## 4. The 6-Phase Autonomous Execution Pipeline
 
-The Orchestrator must execute the project in **7 sequential phases**, using parallel `ilmucode/ilmu-glm-5.3` subagents inside each phase and verifying the phase's hard gate before advancing.
+The Orchestrator must execute the project in **6 sequential phases**, using parallel `ilmucode/ilmu-glm-5.3` subagents inside each phase and verifying the phase's hard gate before advancing.
 
 ### Phase 1: Workspace Scaffolding, Shared Protocol & Asset Migration
 - **Deliverables:**
   - Root `Cargo.toml` workspace (`crates/protocol`, `crates/sim`, `crates/server`), `.env.example`, and SQLite migration SQL files (`crates/server/migrations/`).
-  - Copy original assets from `reference/green-tech/assets/img/*.png` and `reference/green-tech/assets/audio/footstep.mp3` into `client/assets/img/` and `client/assets/audio/`.
+  - All art/audio assets are vendored under `client/assets/img/` (`sproutFront/Back/Left/Right.png`, `tree.png`, `lumberjack.png`) and `client/assets/audio/footstep.mp3`; the repository is self-contained with no external reference tree. New living-world art is procedural Canvas/SVG only (`docs/design/03` §6, M9 performance budget).
   - Complete `crates/protocol` with all client-to-server (`ClientMsg`) and server-to-client (`ServerMsg`) types, entity snapshots, delta compression structs, upgrade/tech-tree enums, and cosmetic/shop SKU definitions.
 - **Hard Gate 1:** `cargo test -p green-tech-protocol` passes round-trip JSON and MessagePack serialization tests for every message variant.
 
 ### Phase 2: Deterministic Simulation Core (`crates/sim`) & AI Ecosystem
 - **Deliverables:**
   - Complete 100% deterministic, I/O-free simulation engine in `crates/sim` operating at 30 TPS across a `200×200` tile world (`64.0` units/tile).
-  - Spatial grid & tile occupancy index (ported and upgraded from `reference/green-tech/sprites/tile.js` and `baseSprite.js`, fixing the legacy bugs noted in `DESIGN.md`).
+  - Spatial grid & tile occupancy index with the legacy diagonal corner-clipping bug fixed (`SPEC.md` §4.1.1 Legacy Bug Fix #1).
   - Throttled A* pathfinding queue with binary min-heap (`pathfind.rs`) and Chebyshev heuristic.
   - All entities & mechanics from `DESIGN.md`:
     - Sprouts (walk/sprint, melee chop/attack, knockback physics `moveBy`, 3-tier Class Evolution at levels 5/10/15, 5 active abilities on `Space`).
     - 5-slot hotbar placement: Sapling -> Young -> Mature -> Ancient World Tree / Golden Eco-Shrine; Police Station -> SWAT Barracks -> Eco-Ranger Outpost; Solar Panel / Wind Capacitor; Spike / Vine / Poison Wall; Eco-Turret / Seed Mortar.
     - 3×3 Side-Box Tech Tree (`GROVE`, `LAW`, `TECH` branches, 3 pips each, purchased with Carbon Credits).
     - Global Carbon Emission Meter (`0..=1000`), Global Temperature (`14.0°C..=30.0°C`), and the 6 Climate Events (Gaia Bloom, Cool, Smog Haze, Acid Rain, Mega-Lumberjack Boss Wave, Climate Catastrophe).
-    - AI Ecosystem: Rival Sprout AI Bots (`Farmer`, `Raider`, `Eco-Guardian`) filling lobby to 24 players + Escalating Lumberjack Faction (`Regular Lumberjack`, `Chainsaw Brute`, `Bulldozer Mech`, `CEO Polluter Boss`, `Mega-Lumberjack`).
+    - AI Ecosystem: Rival Sprout AI Bots (`Farmer`, `Raider`, `Eco-Guardian`) filling lobby to 24 players + Escalating Lumberjack Faction (`Regular Lumberjack`, `Chainsaw Brute`, `Bulldozer Mech`, `CEO Polluter Boss`, `Mega-Lumberjack`), plus the boss-faction specialist units **Pyro-Sawyer** (Scorch Bolt ranged + saw-barrage cadence) and **Shield-Harvester** (slam windup; drops Power Cores).
 - **Hard Gate 2:**
   - `cargo test -p green-tech-sim` passes:
     1. `golden_determinism_test`: Two worlds with identical seeds and input streams produce identical state hashes after 1,000 ticks.
@@ -104,7 +104,7 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
 
 ### Phase 4: Masterpiece HTML5 Canvas Client, Original UI Completion & WebAudio (`client/`)
 - **Deliverables:**
-  - Zero-build-step modular ES6 client (`client/index.html`, `client/style.css`, `client/js/*.js`) faithfully preserving and completing the original `reference/green-tech` aesthetic while elevating it to a modern `.io` masterpiece.
+  - Zero-build-step modular ES6 client (`client/index.html`, `client/style.css`, `client/js/*.js`) realizing Green Tech 2's original dark-emerald bioluminescent forest identity (glassmorphic HUD, emerald/gold accents) while elevating it to a modern `.io` masterpiece.
   - **Completed Original UI:**
     - Top-left `.bars`: `#resources` (Wood `#7c521d` + Biomass `#2e8b57`), `#carbon-emmision` (`hsl(18, 40%, 35%)`), and the newly completed `#temp` bar (dynamic thermometer gradient `14°C–30°C` + active Climate Event badge).
     - Bottom-left `#health-bar` (dynamic `hsl` color) + Energy bar (`0/100`) + XP/Level progress bar.
@@ -113,9 +113,9 @@ The Orchestrator must execute the project in **7 sequential phases**, using para
     - Top-right `.menu` hamburger button wired to a sleek **Account, Google Login, Cosmetics Locker, Battle Pass & In-Game Store Modal**, plus live Top-10 Leaderboard, Kill/Event Feed, Bounty Board, and 200×200 Minimap with territory/pollution heatmap.
   - **60 FPS Canvas Renderer & Game Feel ("Juice"):**
     - Smooth snapshot interpolation + client-side movement prediction.
-    - Original PNG sprites (`sproutFront/Back/Left/Right.png`, `tree.png`, `lumberjack.png`) enhanced with cosmetic skin shaders/overlays, procedural animations, directional knockback trails, floating damage/resource numbers, screen shake, particle bursts (wood chips, leaves, bullets, acid rain, blossoms), and boss health bars.
+    - Vendored PNG sprites (`client/assets/img/`) enhanced with cosmetic skin shaders/overlays, procedural animations, directional knockback trails, floating damage/resource numbers, screen shake, particle bursts (wood chips, leaves, bullets, acid rain, blossoms), boss health bars, and living-world render passes — strain/cryptid/hybrid overlays, telegraph decals (cone/ring/diamond/charge), domino falls, ley arcs, parry flashes, snare shimmer, boss phase rings, and Power Core pickup orbs (gold/cyan/violet).
   - **Hybrid Audio Engine (`client/js/audio.js`):**
-    - Uses original `assets/audio/footstep.mp3` for movement + procedural WebAudio API synthesis for tree chopping, planting, police laser shots, upgrade chimes, bounty alerts, acid rain thunder, and ambient eco-synth background music.
+    - Uses vendored `assets/audio/footstep.mp3` for movement + procedural WebAudio API synthesis for tree chopping, planting, police laser shots, upgrade chimes, bounty alerts, acid rain thunder, and ambient eco-synth background music, with spatialized cue playback (`SoundCue { x, y }` → distance/pan attenuation around the listener position).
 - **Hard Gate 4:** All JS modules pass `node --check`, all assets exist and resolve with HTTP 200 from the running Rust server.
 
 ### Phase 5: End-to-End Live Server & Headless Browser Verification (`playtest_verify`)
@@ -146,7 +146,7 @@ To prevent blind code-only patching loops, the project-local extension `.pi/exte
 2. **Zero Client/Server Speed Drift (`[NETCODE_BUG]` / `[FEEL_FAIL]`):**
    - `WALK_SPEED` (`180.0`) and `SPRINT_SPEED` (`320.0`) in `client/js/main.js` must exactly match `crates/sim/src/config.rs`, and `client/js/interpolation.js` must not drag `localPos` backward (`postStopSlidebackPx <= 6.0px`).
 3. **Zero HUD Bounding-Box Overlaps at Both Viewports (`[HUD_OVERLAP]`):**
-   - `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, and `#account-badge` must have **zero bounding-box collisions and zero clipping at both `1280×720` and `1024×768`** (the harness audits both viewports).
+   - `.bars`, `#controls-guide`, `.health-bars`, `#inventory-container`, `#side-box-container`, `#leaderboard-panel`, `#minimap-container`, `#menu-button`, `#account-badge`, plus `#combo-badge`, `#relic-slot`, and `#discovery-toast` (12 total audited selectors) must have **zero bounding-box collisions and zero clipping at both `1280×720` and `1024×768`** (the harness audits both viewports).
    - Never stack `#side-box-container` on top of `#leaderboard-panel`, and ensure `.health-bars` does not collide with `#inventory-container`.
 4. **Simulation & AI Loop Integrity (`[SIM_BUG]`):**
    - `WaveDirector::observe_count(kind, -1)` must be called whenever a Lumberjack dies (`kill_lumberjack` and climate removals) so wave/boss spawns never starve.

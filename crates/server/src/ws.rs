@@ -162,13 +162,29 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                         world.add_human_player(display_name, credits, pips, cosmetics, supporter)
                     };
 
-                    // Link the DB account <-> arena player id for persistence.
+                    // Link the DB account <-> arena player id for persistence,
+                    // load the Talisman Echo mask, and seed zero-kill
+                    // eligibility (06 §5.3 / §6.2).
                     if let Some(uid) = user_id {
                         if let (Ok(mut u2p), Ok(mut p2u)) =
                             (state.user_to_player.lock(), state.player_to_user.lock())
                         {
                             u2p.insert(uid, player_id);
                             p2u.insert(player_id, uid);
+                        }
+                        // Talisman Echo (06 §2.3): one DB read at Join (never
+                        // in the 30 TPS loop) — the mask of already-earned
+                        // secret badges rides the world player so a first
+                        // commune at the matching shrine grants the 50%
+                        // Echo blessing. Guests (no account) pass 0.
+                        let mask =
+                            state.db.earned_talismans_mask_for_user(uid).unwrap_or(0);
+                        lock_world(&state).set_player_earned_talismans(player_id, mask);
+                        // Naturalist's Vow seeding (06 §6.2): every linked
+                        // human starts zero-kill eligible; any attributed
+                        // kill removes them.
+                        if let Ok(mut acc) = state.match_discoveries.lock() {
+                            acc.zero_kills.insert(uid);
                         }
                     }
 
@@ -272,7 +288,8 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                     ClientMsg::DropRelic
                     | ClientMsg::BreakBargain
                     | ClientMsg::AcceptHybridEvo { .. }
-                    | ClientMsg::UseSecondaryPower { .. } => {
+                    | ClientMsg::UseSecondaryPower { .. }
+                    | ClientMsg::Commune { .. } => {
                         let gated = state
                             .living_world_players
                             .lock()
@@ -447,6 +464,21 @@ fn flush_almanac_for_player(state: &AppState, user_id: i64, player_id: PlayerId)
                 if uid == user_id {
                     mine.cryptid_counts.insert(uid, kinds);
                 }
+            }
+            // Secret-quest badges (06 §5.3 item 4): drain this player's
+            // completions alongside the other fields.
+            m.secret_quests.retain(|(uid, slug)| {
+                if *uid == user_id {
+                    mine.secret_quests.insert((*uid, slug.clone()));
+                    false
+                } else {
+                    true
+                }
+            });
+            // Lifetime counter deltas (06 §5.3 item 4): the whole per-user
+            // map moves to the flush.
+            if let Some(deltas) = m.counters.remove(&user_id) {
+                mine.counters.insert(user_id, deltas);
             }
             if m.zero_kills.contains(&user_id) {
                 mine.zero_kills.insert(user_id);
@@ -646,18 +678,29 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                         .map(|p| p.viewport)
                         .unwrap_or(DEFAULT_VIEWPORT);
                     // Per-player spatial event cull: drop positional events
-                    // beyond EVENT_CULL_RADIUS of this player's camera.
+                    // beyond EVENT_CULL_RADIUS of this player's camera, and
+                    // route owner-only events (QuestDialogue) to the owning
+                    // player alone (06 §5.3 item 5).
                     let culled_events: Vec<green_tech_protocol::GameEventDto> =
                         match camera_pos.get(&player_id) {
                             Some(&(cx, cy)) => step_events
                                 .events
                                 .iter()
-                                .filter(|e| keep_event_for_player(e, cx, cy))
+                                .filter(|e| {
+                                    keep_event_for_player(e, cx, cy)
+                                        && keep_owner_routed_event(e, player_id)
+                                })
                                 .cloned()
                                 .collect(),
                             // No camera known yet (e.g. fresh join before the
-                            // first step): keep everything.
-                            None => step_events.events.clone(),
+                            // first step): keep everything (owner routing
+                            // still applies).
+                            None => step_events
+                                .events
+                                .iter()
+                                .filter(|e| keep_owner_routed_event(e, player_id))
+                                .cloned()
+                                .collect(),
                         };
                     world.build_snapshot_for_player(player_id, vw, vh, &culled_events)
                 };
@@ -737,20 +780,70 @@ fn accumulate_discoveries(
                     acc.record(*uid, entry_id);
                 }
             }
-            GameEventDto::CryptidEvent { kind, phase, .. } => {
-                // phase 2 (fading/reward resolved) counts as a resolution.
+            GameEventDto::CryptidEvent {
+                kind,
+                phase,
+                player,
+                ..
+            } => {
+                // phase 2 (fading/reward resolved) counts as a resolution;
+                // the attributed player feeds the lifetime counter ledger
+                // (06 §5.3 item 3).
                 if *phase == 2 {
-                    // Owner attribution is not on the event; the per-user
-                    // count is advanced for every linked account whose
-                    // player is alive — refined in a later slice once the
-                    // event carries the resolving player id.
+                    if let Some(pid) = player {
+                        if let Some(uid) = p2u.get(pid) {
+                            let entry = kind.entry_id().to_string();
+                            acc.cryptids_resolved
+                                .entry(*uid)
+                                .or_default()
+                                .insert(entry.clone());
+                            *acc.cryptid_counts
+                                .entry(*uid)
+                                .or_default()
+                                .entry(entry.clone())
+                                .or_insert(0) += 1;
+                            *acc.counters
+                                .entry(*uid)
+                                .or_default()
+                                .entry(entry)
+                                .or_insert(0) += 1;
+                        }
+                    }
                 }
-                let _ = kind;
             }
-            GameEventDto::KillFeed { killer, .. } => {
+            GameEventDto::LuckyStump { player_id } => {
+                // Jackpot counter (06 §5.3 item 3): feeds both the per-match
+                // jackpot count and the lifetime `almanac_counters` ledger.
+                if let Some(uid) = p2u.get(player_id) {
+                    *acc.jackpots.entry(*uid).or_insert(0) += 1;
+                    *acc.counters
+                        .entry(*uid)
+                        .or_default()
+                        .entry("jackpot".to_string())
+                        .or_insert(0) += 1;
+                }
+            }
+            GameEventDto::QuestCompleted { player_id, quest } => {
+                // Secret-quest badge (06 §5.3 item 3): granted once-ever at
+                // the match-end flush.
+                if let Some(uid) = p2u.get(player_id) {
+                    acc.secret_quests
+                        .insert((*uid, quest.entry_trophy().to_string()));
+                }
+            }
+            GameEventDto::KillFeed {
+                killer,
+                killer_id,
+                ..
+            } => {
                 // Zero-kill tracking for the Naturalist's Vow: any kill by a
-                // named human disqualifies them for this match.
-                if let Some(uid) = resolve_user_by_name(state, &p2u, killer) {
+                // named human disqualifies them for this match. The
+                // attributed `killer_id` path is exact (06 §5.3 item 3);
+                // the display-name fallback covers legacy events.
+                let uid = killer_id
+                    .and_then(|pid| p2u.get(&pid).copied())
+                    .or_else(|| resolve_user_by_name(state, &p2u, killer));
+                if let Some(uid) = uid {
                     acc.zero_kills.remove(&uid);
                 }
             }
@@ -811,6 +904,19 @@ fn is_living_world_variant(e: &green_tech_protocol::GameEventDto) -> bool {
             | GameEventDto::ClimateBanner { .. }
             | GameEventDto::BossAlert { .. }
             | GameEventDto::EmoteBubble { .. }
+    )
+}
+
+/// Owner-routed events (`06` §3 item 4): `QuestDialogue` is a reply to one
+/// commune and is delivered only on the owning player's snapshot.
+fn keep_owner_routed_event(
+    e: &green_tech_protocol::GameEventDto,
+    player_id: PlayerId,
+) -> bool {
+    use green_tech_protocol::GameEventDto;
+    !matches!(
+        e,
+        GameEventDto::QuestDialogue { player_id: pid, .. } if *pid != player_id
     )
 }
 
@@ -953,6 +1059,7 @@ mod event_cull_tests {
                 killer: "A".into(),
                 victim: "B".into(),
                 cause: "chop".into(),
+                killer_id: None,
             },
             CAM.0,
             CAM.1
@@ -973,6 +1080,424 @@ mod event_cull_tests {
             },
             CAM.0,
             CAM.1
+        ));
+    }
+}
+
+/// Spec tests 7–8 (`06` §8): the accumulate → flush secret-quest/counters
+/// wiring and the Talisman Echo Join path.
+#[cfg(test)]
+mod quest_almanac_ws_tests {
+    use super::{
+        accumulate_discoveries, flush_almanac_for_player, keep_owner_routed_event,
+    };
+    use crate::state::{AppConfig, AppState};
+    use green_tech_protocol::{
+        CryptidKind, EquippedCosmeticsDto, GameEventDto, PlayerId, QuestShrineKind,
+        UnlockedPipsDto,
+    };
+
+    /// A fresh AppState: in-memory DB, no simulation loop (tests drive the
+    /// accumulate/flush helpers directly, exactly like the WS task would).
+    fn test_state() -> AppState {
+        let db = crate::db::Database::open_in_memory().expect("in-memory db");
+        AppState::new(db, AppConfig::for_test())
+    }
+
+    /// Creates a linked guest user, joins the arena world for them, and
+    /// wires the DB ↔ player maps like `handle_socket` does on Join
+    /// (including the Talisman Echo load and zero-kill seeding).
+    fn join_new_user(state: &AppState, match_no: u64) -> (i64, PlayerId) {
+        // Distinct seed per simulated match.
+        *state.world.lock().unwrap() = green_tech_sim::World::new(2026 + match_no);
+        let session = state
+            .db
+            .create_guest_user(Some("Quest Tester"))
+            .expect("guest user");
+        join_session(state, session.user.id, &session.profile)
+    }
+
+    /// The SAME account re-joins a fresh match (a new world seed, as on a
+    /// server restart): `create_guest_user` never runs again, the uid is
+    /// stable, and the Join wiring (echo mask + zero-kill seed) re-applies.
+    fn rejoin(state: &AppState, uid: i64, match_no: u64) -> PlayerId {
+        *state.world.lock().unwrap() = green_tech_sim::World::new(2026 + match_no);
+        let profile = state.db.get_profile(uid).expect("profile");
+        let (_, player_id) = join_session(state, uid, &profile);
+        player_id
+    }
+
+    /// Shared Join wiring for both paths (06 §5.3 item 1).
+    fn join_session(
+        state: &AppState,
+        uid: i64,
+        profile: &green_tech_protocol::ProfileDto,
+    ) -> (i64, PlayerId) {
+        let (player_id, _entity_id) = {
+            let mut world = state.world.lock().unwrap();
+            world.add_human_player(
+                "Quest Tester".into(),
+                profile.carbon_credits,
+                profile.unlocked_pips.clone(),
+                profile.equipped_cosmetics.clone(),
+                profile.supporter_pass,
+            )
+        };
+        state.user_to_player.lock().unwrap().insert(uid, player_id);
+        state.player_to_user.lock().unwrap().insert(player_id, uid);
+        // Join-time wiring (06 §5.3 item 1): the Talisman Echo mask load
+        // and the zero-kill seed.
+        let mask = state.db.earned_talismans_mask_for_user(uid).unwrap_or(0);
+        state
+            .world
+            .lock()
+            .unwrap()
+            .set_player_earned_talismans(player_id, mask);
+        state
+            .match_discoveries
+            .lock()
+            .unwrap()
+            .zero_kills
+            .insert(uid);
+        (uid, player_id)
+    }
+
+    /// Spec test 7 (`accumulate_and_flush_secret_quests`): synthetic
+    /// `QuestCompleted` / `LuckyStump` / attributed `CryptidEvent` events
+    /// flow through `accumulate_discoveries` → `flush_almanac_for_player`
+    /// into `almanac_trophies` (once-ever) and `almanac_counters`
+    /// (accumulating across matches), and the lifetime thresholds fire.
+    #[test]
+    fn accumulate_and_flush_secret_quests() {
+        let state = test_state();
+        let (uid, player_id) = join_new_user(&state, 1);
+
+        // One match: a quest completion, a jackpot, and one attributed
+        // cryptid_01 resolution.
+        let events = vec![
+            GameEventDto::QuestCompleted {
+                player_id,
+                quest: QuestShrineKind::AntlerGate,
+            },
+            GameEventDto::LuckyStump { player_id },
+            GameEventDto::LuckyStump { player_id },
+            GameEventDto::CryptidEvent {
+                kind: CryptidKind::ZharPtitsa,
+                phase: 2,
+                x: 6400.0,
+                y: 6400.0,
+                player: Some(player_id),
+            },
+        ];
+        accumulate_discoveries(&state, &events);
+
+        // The accumulation is pure in-memory (zero DB writes mid-match).
+        {
+            let acc = state.match_discoveries.lock().unwrap();
+            assert_eq!(
+                acc.secret_quests,
+                [(uid, "trophy_secret_antler_gate".to_string())]
+                    .into_iter()
+                    .collect()
+            );
+            assert_eq!(acc.jackpots.get(&uid), Some(&2));
+            assert_eq!(acc.counters.get(&uid).and_then(|m| m.get("jackpot")), Some(&2));
+            assert_eq!(
+                acc.counters.get(&uid).and_then(|m| m.get("cryptid_01")),
+                Some(&1)
+            );
+            assert_eq!(
+                acc.cryptid_counts
+                    .get(&uid)
+                    .and_then(|m| m.get("cryptid_01")),
+                Some(&1)
+            );
+            assert!(acc.cryptids_resolved
+                .get(&uid)
+                .map(|s| s.contains("cryptid_01"))
+                .unwrap_or(false));
+        }
+
+        // Flush match 1: the secret badge is granted; the counters persist.
+        flush_almanac_for_player(&state, uid, player_id);
+        {
+            let db = &state.db;
+            let granted = db
+                .earned_talismans_mask_for_user(uid)
+                .expect("mask read");
+            assert_eq!(granted, 1 << 1, "antler gate badge earned (bit 1)");
+            let conn = db.lock_for_almanac().unwrap();
+            let jackpots: i64 = conn
+                .query_row(
+                    "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'jackpot'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(jackpots, 2);
+            let cryptid_01: i64 = conn
+                .query_row(
+                    "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'cryptid_01'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cryptid_01, 1);
+        }
+
+        // Match 2 (a fresh join — the same account, new player id): 4 more
+        // cryptid_01 resolutions + 1 jackpot. The badge grant stays
+        // once-ever while the counters accumulate to the 10× threshold
+        // (`trophy_ember_wing`).
+        let player2 = rejoin(&state, uid, 2);
+        let events2: Vec<GameEventDto> = (0..4)
+            .map(|_| GameEventDto::CryptidEvent {
+                kind: CryptidKind::ZharPtitsa,
+                phase: 2,
+                x: 6400.0,
+                y: 6400.0,
+                player: Some(player2),
+            })
+            .chain(std::iter::once(GameEventDto::LuckyStump {
+                player_id: player2,
+            }))
+            .chain(std::iter::once(GameEventDto::QuestCompleted {
+                player_id: player2,
+                quest: QuestShrineKind::AntlerGate,
+            }))
+            .collect();
+        accumulate_discoveries(&state, &events2);
+        flush_almanac_for_player(&state, uid, player2);
+
+        {
+            let db = &state.db;
+            let conn = db.lock_for_almanac().unwrap();
+            let cryptid_01: i64 = conn
+                .query_row(
+                    "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'cryptid_01'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cryptid_01, 5, "5 cryptid_01 resolutions lifetime");
+            let ember_wing: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_ember_wing'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(ember_wing, 0, "5 < 10 threshold: not yet granted");
+            let antler_rows: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_secret_antler_gate'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(antler_rows, 1, "secret badge granted exactly once");
+        }
+
+        // Two more matches with 3 + 2 cryptid_01 resolutions: the lifetime
+        // total crosses 10 and `trophy_ember_wing` grants.
+        let player3 = rejoin(&state, uid, 3);
+        let events3: Vec<GameEventDto> = (0..5)
+            .map(|_| GameEventDto::CryptidEvent {
+                kind: CryptidKind::ZharPtitsa,
+                phase: 2,
+                x: 6400.0,
+                y: 6400.0,
+                player: Some(player3),
+            })
+            .collect();
+        accumulate_discoveries(&state, &events3);
+        flush_almanac_for_player(&state, uid, player3);
+        {
+            let db = &state.db;
+            let conn = db.lock_for_almanac().unwrap();
+            let ember_wing: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_ember_wing'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(ember_wing, 1, "10 cryptid_01 lifetime grants ember_wing");
+        }
+
+        // A second user accumulates nothing from another player's events
+        // (attribution is per-player).
+        let (other_uid, other_pid) = join_new_user(&state, 4);
+        let events4 = vec![GameEventDto::LuckyStump { player_id: other_pid }];
+        accumulate_discoveries(&state, &events4);
+        flush_almanac_for_player(&state, other_uid, other_pid);
+        {
+            let db = &state.db;
+            let conn = db.lock_for_almanac().unwrap();
+            let other_jackpots: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(value, 0) FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'jackpot'",
+                    rusqlite::params![other_uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(other_jackpots, 1, "other user's own jackpot only");
+        }
+
+        // The flush is per-user: user 1's data was drained from the shared
+        // map (their uid no longer appears anywhere).
+        {
+            let acc = state.match_discoveries.lock().unwrap();
+            assert!(!acc.counters.contains_key(&uid));
+            assert!(!acc.secret_quests.iter().any(|(u, _)| *u == uid));
+            assert!(!acc.jackpots.contains_key(&uid));
+        }
+    }
+
+    /// Spec test 8 (`talisman_echo_join`): a user with
+    /// `trophy_secret_antler_gate` joins → the world player carries the
+    /// echo bit; one commune at the Antler Gate grants the 50% Echo
+    /// blessing; a second commune (same shrine, same match) does nothing
+    /// further.
+    #[test]
+    fn talisman_echo_join() {
+        let state = test_state();
+        let (uid, player_id) = join_new_user(&state, 1);
+
+        // Pre-earn the antler-gate badge out-of-match (a previous match's
+        // flush), as `06` §2.3 assumes.
+        {
+            let mut m = crate::almanac::MatchDiscoveries::new();
+            m.secret_quests
+                .insert((uid, "trophy_secret_antler_gate".to_string()));
+            let telemetry = crate::almanac::MatchTelemetry {
+                placement_percentile: 0.5,
+                peak_combo_rank: 0,
+                carbon_earned: 0.0,
+                carbon_lost: 0.0,
+                credits_per_min: 0.0,
+                territory_score: 0.0,
+                objective_score: 0.0,
+                survival_integrity: 1.0,
+                peak_flow_speed: 0.0,
+                longest_chain: 0,
+                relics_stolen: 0,
+                bosses_redirected: 0,
+                kills: 0,
+                deaths: 0,
+            };
+            state
+                .db
+                .flush_match_end("echo-pre", uid, 1000, &m, &telemetry)
+                .expect("pre-match flush");
+        }
+
+        // Join a NEW match with the same account: the mask loads onto the
+        // world player.
+        let (player2, _eid2) = {
+            let mut world = state.world.lock().unwrap();
+            let (pid, eid) = world.add_human_player(
+                "Echo Tester".into(),
+                150,
+                UnlockedPipsDto::default(),
+                EquippedCosmeticsDto::default(),
+                false,
+            );
+            let mask = state.db.earned_talismans_mask_for_user(uid).unwrap_or(0);
+            assert_eq!(mask, 1 << 1, "antler gate badge → bit 1");
+            world.set_player_earned_talismans(pid, mask);
+            (pid, eid)
+        };
+        {
+            let world = state.world.lock().unwrap();
+            let p = world.player(player2).unwrap();
+            assert_eq!(p.earned_talismans, 1 << 1, "world player carries the echo bit");
+            assert_eq!(p.echo_ready, 1 << 1, "echo readiness mirrors the bit");
+            // The player from the first join has no mask (guests before the
+            // grant read 0): the world holds both without cross-talk.
+            assert_eq!(world.player(player_id).unwrap().earned_talismans, 0);
+        }
+
+        // Walk to the Antler Gate and commune: one commune grants the 50%
+        // Echo blessing (Leshy's Patience bit 1 << 1 + the Echo bit at
+        // 1 << 6).
+        let (shrine_id, shrine_x, shrine_y) = {
+            let world = state.world.lock().unwrap();
+            let shrine = world
+                .quests
+                .shrines
+                .iter()
+                .find(|s| s.kind == QuestShrineKind::AntlerGate)
+                .copied()
+                .expect("Antler Gate placed");
+            (shrine.entity_id, shrine.x, shrine.y)
+        };
+        {
+            let mut world = state.world.lock().unwrap();
+            let eid = world.player(player2).unwrap().entity_id.unwrap();
+            let e = world.entity_mut(eid).unwrap();
+            e.x = shrine_x;
+            e.y = shrine_y;
+        }
+        {
+            let mut world = state.world.lock().unwrap();
+            world.apply_client_msg(
+                player2,
+                green_tech_protocol::ClientMsg::Commune { shrine_id },
+            );
+        }
+        {
+            let world = state.world.lock().unwrap();
+            let p = world.player(player2).unwrap();
+            // Full blessing bit 1<<1 plus the Echo bit 1<<6 (bit << 5).
+            assert_eq!(p.blessings, (1 << 1) | (1 << 6), "50% Echo blessing granted");
+            let stage = world.quests.stage_of(player2, QuestShrineKind::AntlerGate);
+            assert_eq!(stage, 1, "echo commune advanced the stage to 1");
+        }
+
+        // Second commune (same shrine, same match): the echo is one-shot —
+        // the rate limit plus `echoes_used` make it a no-op (no double
+        // grant, no stage regression).
+        // Second commune (same shrine, same match) after the 30-tick
+        // rate-limit window: the echo is one-shot (`echoes_used`), so it
+        // neither re-grants the 50% blessing nor advances the stage (the
+        // stage-II condition is unmet).
+        {
+            let mut world = state.world.lock().unwrap();
+            for _ in 0..31 {
+                world.step(&[]);
+            }
+        }
+        {
+            let mut world = state.world.lock().unwrap();
+            world.apply_client_msg(
+                player2,
+                green_tech_protocol::ClientMsg::Commune { shrine_id },
+            );
+        }
+        {
+            let world = state.world.lock().unwrap();
+            let p = world.player(player2).unwrap();
+            assert_eq!(
+                p.blessings,
+                (1 << 1) | (1 << 6),
+                "second commune does not double-grant"
+            );
+            let stage = world.quests.stage_of(player2, QuestShrineKind::AntlerGate);
+            assert_eq!(stage, 1, "stage stays at 1 (stage II condition unmet)");
+        }
+
+        // The dialogue reply is owner-routed (06 §5.3 item 5): only the
+        // communing player's snapshot sees it.
+        let dialogue = GameEventDto::QuestDialogue {
+            player_id: player2,
+            quest: QuestShrineKind::AntlerGate,
+            stage: 1,
+        };
+        assert!(keep_owner_routed_event(&dialogue, player2));
+        assert!(!keep_owner_routed_event(
+            &dialogue,
+            player2.wrapping_add(1)
         ));
     }
 }

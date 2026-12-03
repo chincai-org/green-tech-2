@@ -10,8 +10,8 @@
 use green_tech_protocol::{
     xp_for_level, BotPersonality, ClientMsg, Direction, EntityId, EntityKind, EntitySnapshotDto,
     GameEventDto, HotbarSlot, LeaderboardEntryDto, MinimapPointDto, PlayerId, ProjectileDto,
-    ProjectileKind, ServerMsg, SproutClass, TreeStage, UnlockedPipsDto, EVOLUTION_LEVELS,
-    TILE_SIZE,
+    ProjectileKind, QuestShrineKind, ServerMsg, SproutClass, TreeStage, UnlockedPipsDto,
+    EVOLUTION_LEVELS, TILE_SIZE,
 };
 
 use crate::config::*;
@@ -376,6 +376,13 @@ impl World {
             ClientMsg::AcceptHybridEvo { accept } => {
                 self.accept_hybrid_evo(player_id, accept);
             }
+            ClientMsg::Commune { shrine_id } => {
+                // Secret quest shrine commune (`06` §1.3). Server-
+                // authoritative validation lives in the QuestDirector.
+                let mut quests = std::mem::take(&mut self.quests);
+                quests.commune(self, player_id, shrine_id);
+                self.quests = quests;
+            }
         }
     }
 
@@ -425,6 +432,10 @@ impl World {
         } else {
             melee_dmg
         };
+        // Kiln-Forged Bark (Q-3 blessing, `06` §4.3): +12% / +6% Echo melee
+        // damage vs the Lumberjack faction. Applied when the swing resolves
+        // against an LJ target (below) so PvP damage stays untouched.
+        let kiln_bonus = self.kiln_forged_melee_bonus(player_id);
 
         // Ranged primary for the Stalker line.
         if matches!(
@@ -547,9 +558,15 @@ impl World {
                 EntityKind::OvergrowthPatch => self.harvest_overgrowth(id, &p),
                 _ => {
                     let mut killed = false;
+                    // Kiln-Forged Bark applies only vs Lumberjack faction.
+                    let dmg = if kind.is_lumberjack_faction() {
+                        ((melee_dmg as f32) * (1.0 + kiln_bonus)).round() as u16
+                    } else {
+                        melee_dmg
+                    };
                     if let Some(e) = self.entity_mut(id) {
                         e.last_hit_by = Some(eid);
-                        killed = e.take_damage(melee_dmg);
+                        killed = e.take_damage(dmg);
                     }
                     if kind.is_lumberjack_faction() {
                         if let Some(e) = self.entity_mut(id) {
@@ -564,7 +581,7 @@ impl World {
                     self.pending_events.push(GameEventDto::FloatingText {
                         x: tx,
                         y: ty,
-                        text: format!("-{melee_dmg}"),
+                        text: format!("-{dmg}"),
                         color: "#ffffff".into(),
                     });
                     self.pending_events.push(GameEventDto::ParticleBurst {
@@ -591,6 +608,95 @@ impl World {
                 x: Some(target_x),
                 y: Some(target_y),
             });
+        }
+        if !hit_any {
+            // E-tap Axe-Parry (`02` §2.2, wired `06` §4.2): a whiffed swing
+            // is a parry attempt. A hostile projectile within
+            // `MELEE_REACH × 1.25` and a ±45° frontal arc is deflected:
+            // ownership flips to the parrying player, velocity ×1.25,
+            // redirected at the nearest Lumberjack-faction entity. The
+            // trade costs the swing (0.5 s melee cooldown).
+            let (facing_dx, facing_dy) = {
+                let (nx, ny) = normalize(target_x - px, target_y - py);
+                (nx, ny)
+            };
+            let parry_reach = MELEE_REACH * 1.25;
+            let mut parried: Option<usize> = None;
+            for (i, pr) in self.projectiles.iter().enumerate() {
+                if !pr.hostile {
+                    continue;
+                }
+                let d = dist(pr.x, pr.y, px, py);
+                if d > parry_reach + pr.radius {
+                    continue;
+                }
+                // Frontal arc ±45°: the vector from the sprout toward the
+                // projectile dotted with the facing direction (you deflect
+                // what you swing toward).
+                let (ix, iy) = if d > 1e-5 {
+                    ((pr.x - px) / d, (pr.y - py) / d)
+                } else {
+                    (0.0, -1.0)
+                };
+                if ix * facing_dx + iy * facing_dy >= std::f32::consts::FRAC_1_SQRT_2 * 0.99 {
+                    parried = Some(i);
+                    break;
+                }
+            }
+            if let Some(idx) = parried {
+                // Redirect at the nearest Lumberjack-faction entity within
+                // 12 tiles (manual aim fallback: keep the reflect-normal).
+                let (mut ndx, mut ndy) = (facing_dx, facing_dy);
+                let mut best_d = TILE_SIZE * 12.0;
+                for e in self.entities_iter() {
+                    if !e.kind.is_lumberjack_faction() {
+                        continue;
+                    }
+                    let d = dist(e.x, e.y, px, py);
+                    if d < best_d {
+                        best_d = d;
+                        let (nx, ny) = normalize(e.x - px, e.y - py);
+                        ndx = nx;
+                        ndy = ny;
+                    }
+                }
+                let (pxx, pyy) = (px, py);
+                if let Some(pr) = self.projectiles.get_mut(idx) {
+                    let speed = pr.speed() * 1.25;
+                    pr.owner = player_id;
+                    pr.hostile = false;
+                    pr.x = pxx;
+                    pr.y = pyy;
+                    pr.vx = ndx * speed;
+                    pr.vy = ndy * speed;
+                }
+                // Storm-Touched parry-window bonus (`06` §4.3) extends the
+                // 7-tick window (+2 full / +1 Echo).
+                let window = PARRY_WINDOW_TICKS + self.storm_touched_parry_bonus(player_id);
+                let until = self.tick + window as u64;
+                if let Some(e) = self.entity_mut(eid) {
+                    if let EntityBody::Sprout { parry_until, .. } = &mut e.body {
+                        *parry_until = Some(until);
+                    }
+                }
+                // Parry costs the swing (02 §2.2: no melee refund).
+                if let Some(e) = self.entity_mut(eid) {
+                    if let EntityBody::Sprout { melee_cooldown, .. } = &mut e.body {
+                        *melee_cooldown = 0.5;
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParryLanded {
+                    player_id,
+                    x: px,
+                    y: py,
+                });
+                // Q-4 Storm Stone hook (`06` §4.2): parries within 6 tiles
+                // of the stone count toward stage II.
+                let mut quests = std::mem::take(&mut self.quests);
+                quests.on_parry_landed(self, player_id, px, py);
+                self.quests = quests;
+                return;
+            }
         }
         if !hit_any && !p.is_bot {
             // Out-of-reach hint: a choppable thing is near the click point,
@@ -647,6 +753,13 @@ impl World {
         }
         let gaia = self.climate.is_gaia_bloom();
         let (wood, biomass) = economy::harvest_yield(player, stage, gaia);
+        // Font's Purity blessing (`06` §2.1 / §4.3): biomass yield ×1.20
+        // (full) / ×1.10 (Echo), floor-rounded. Wood is untouched.
+        let font_bonus = self.font_purity_biomass_mult(player.player_id);
+        let (wood, biomass) = (
+            wood,
+            ((biomass as f32) * font_bonus).floor() as u16,
+        );
         let melee_dmg = player.sprout_class.base_stats().0;
         // Punchy 2-hit Young Tree / 3-hit Mature Tree chopping.
         let tree_dmg = (melee_dmg.saturating_mul(3)).max(55);
@@ -765,6 +878,22 @@ impl World {
         }
         self.metrics.trees_harvested += 1;
         self.grant_xp_to(player.player_id, XP_HARVEST);
+        // Q-3 Ash Kiln hook (`06` §4.2): chopping trees within 10 tiles of
+        // the kiln counts toward stage III (3 chops, then commune).
+        {
+            let mut quests = std::mem::take(&mut self.quests);
+            quests.on_tree_chopped(self, player.player_id, x, y);
+            self.quests = quests;
+        }
+        // combo_04 — the Domino Timber Cascade (`06` §6.1): felling a
+        // Mature+ tree by chop resolves the archetype for the chopper (the
+        // aimed-crush setup only exists on the killing blow).
+        if matches!(
+            stage,
+            TreeStage::Mature | TreeStage::AncientWorldTree | TreeStage::GoldenEcoShrine
+        ) {
+            self.emit_combo_discovery(player.player_id, 4);
+        }
         if stage == TreeStage::AncientWorldTree {
             if let Some(e) = self.entity_mut(tree_id) {
                 if let EntityBody::Tree { regrow_in, .. } = &mut e.body {
@@ -796,19 +925,35 @@ impl World {
             None => return,
         };
         self.remove_entity(patch_id);
+        // Font's Purity blessing (`06` §2.1 / §4.3): biomass ×1.20 full /
+        // ×1.10 Echo, floor-rounded.
+        let font_bonus = self.font_purity_biomass_mult(player.player_id);
+        let yield_bio = ((OVERGROWTH_BIOMASS_YIELD as f32) * font_bonus).floor() as u16;
         if let Some(p) = self.players.get_mut(&player.player_id) {
-            economy::grant(p, 0, OVERGROWTH_BIOMASS_YIELD);
+            economy::grant(p, 0, yield_bio);
         }
         self.grant_xp_to(player.player_id, OVERGROWTH_XP);
         self.pending_events.push(GameEventDto::FloatingText {
             x,
             y,
-            text: format!("+{OVERGROWTH_BIOMASS_YIELD} biomass"),
+            text: format!("+{yield_bio} biomass"),
             color: "#2e8b57".into(),
         });
+        // Q-5 Weeping Font hook (`06` §4.2): harvesting within 8 tiles of
+        // the font counts toward stage II (5 harvests, then commune).
+        {
+            let mut quests = std::mem::take(&mut self.quests);
+            quests.on_overgrowth_harvested(self, player.player_id, x, y);
+            self.quests = quests;
+        }
 
         // Leshy's Lucky Stump: 25% jackpot, one of four uniform rewards.
         if self.rng.next_f32() < STUMP_JACKPOT_CHANCE {
+            // Jackpot counter fix (`06` §6.2): every jackpot arm exit emits
+            // `LuckyStump` so the lifetime ledger accumulates.
+            self.pending_events.push(GameEventDto::LuckyStump {
+                player_id: player.player_id,
+            });
             // Stump Jackpot relic share (03 §1.1): the jackpot roll has a
             // 20% chance to award a *relic* instead of the 1/4 reward.
             if self.rng.next_f32() < STUMP_JACKPOT_RELIC_CHANCE {
@@ -1891,14 +2036,30 @@ impl World {
         if kind.is_boss() {
             self.metrics.boss_kills += 1;
             self.climate.relieve_carbon(boss_carbon_relief(kind));
+            // combo_05 — the Guild-Bribe / Pied-Piper Exploit (`06` §6.1):
+            // a credited boss kill resolves the boss-kiting archetype.
+            if let Some(pid) = credited {
+                self.emit_combo_discovery(pid, 5);
+            }
             self.pending_events.push(GameEventDto::KillFeed {
                 killer: credited
                     .and_then(|pid| self.players.get(&pid).map(|p| p.display_name.clone()))
                     .unwrap_or_else(|| "The Grove".into()),
                 victim: lumberjack_display_name(kind).into(),
                 cause: "boss".into(),
+                killer_id: credited,
             });
         }
+        // --- Q-3 Ash Kiln hook (`06` §4.2): a PyroSawyer dying within 12
+        // tiles of the kiln advances the killer's stage II (the guardian
+        // spawn guarantees availability). Human-only (Q5: bots never
+        // commune, so their stage is 0 and this no-ops).
+        if kind == EntityKind::PyroSawyer {
+            let mut quests = std::mem::take(&mut self.quests);
+            quests.on_lumberjack_death(self, kind, x, y, credited);
+            self.quests = quests;
+        }
+
         // Notify the WaveDirector BEFORE removal so wave/boss spawn pacing
         // never starves (every Lumberjack death must decrement the director).
         self.director.observe_count(kind, -1);
@@ -2119,6 +2280,11 @@ impl World {
                 x: None,
                 y: None,
             });
+            // combo_08 — the Golden Goose Ransom (`06` §6.1: collecting a
+            // bounty payout resolves the ransom archetype for the killer).
+            if let Some(k) = killer {
+                self.emit_combo_discovery(k, 8);
+            }
         }
 
         if let Some(p) = self.players.get_mut(&victim_pid) {
@@ -2168,6 +2334,7 @@ impl World {
             killer: killer_name,
             victim: victim_name,
             cause: cause.into(),
+            killer_id: killer,
         });
         self.pending_events.push(GameEventDto::ParticleBurst {
             x,
@@ -2417,7 +2584,7 @@ impl World {
         kind: green_tech_protocol::PowerCoreKind,
         x: f32,
         y: f32,
-    ) {
+    ) -> EntityId {
         let (x, y) = grid::clamp_to_world(x, y, TILE_SIZE * 0.5);
         let id = self.alloc_entity(
             EntityKind::PowerCore(kind),
@@ -2443,6 +2610,7 @@ impl World {
             x: Some(x),
             y: Some(y),
         });
+        id
     }
 
     /// Steps all Power Core pickups: TTL countdown, despawn, and pickup by
@@ -2733,6 +2901,10 @@ impl World {
                     let (tx, ty) = grid::tile_of(p.x, p.y);
                     if let Some((sx, sy)) = self.find_free_tile_near(tx, ty, 2) {
                         self.spawn_sapling(Some(p.owner), sx, sy);
+                        // combo_03 — the Offensive Terraforming Loop (`06`
+                        // §6.1: a mortar shell sprouting a sapling resolves
+                        // the archetype for its owner).
+                        self.emit_combo_discovery(p.owner, 3);
                     }
                 }
                 self.pending_events.push(GameEventDto::ParticleBurst {
@@ -2753,21 +2925,31 @@ impl World {
                     .entity(id)
                     .map(|e| e.kind == EntityKind::Tree || e.kind.is_structure())
                     .unwrap_or(false);
+            // Thorn Lance roots hit enemies for 1.5 s.
+            let mut thorn_rooted_lj = false;
             if let Some(e) = self.entity_mut(id) {
                 e.last_hit_by = Some(p.id);
                 if let Some((frac, secs)) = p.slow {
                     e.statuses.slowed = secs;
                     e.statuses.slow_factor = frac;
                 }
-                // Thorn Lance roots hit enemies for 1.5 s.
                 if p.kind == ProjectileKind::ThornLance {
                     e.statuses.rooted = THORN_LANCE_ROOT_SECS;
+                    if e.kind.is_lumberjack_faction() {
+                        thorn_rooted_lj = true;
+                    }
                 }
                 killed = e.take_damage(if scorch_target {
                     ((p.damage as f32) * SCORCH_BOLT_STRUCTURE_FACTOR).round() as u16
                 } else {
                     p.damage
                 });
+            }
+            // combo_06 — the Cryo-Net Debt Prison (`06` §6.1): rooting a
+            // Lumberjack with a friendly Thorn Lance resolves the control
+            // archetype for its owner.
+            if thorn_rooted_lj {
+                self.emit_combo_discovery(p.owner, 6);
             }
             // Arc Bolt: chain lightning to up to 3 nearby enemies + overclock
             // friendly turrets/stations around the impact.
@@ -2990,6 +3172,8 @@ impl World {
         // bots"); the micro-climate overlay is a read-only consumer.
         self.step_climate();
         self.step_cryptids();
+        // Quest shrine 1 Hz scan + almanac discovery wiring (`06` §4.1/§6.1).
+        self.step_quest_and_discoveries();
         self.step_relics_and_bargains();
         self.step_bots();
         self.step_sprouts();
@@ -3047,6 +3231,7 @@ impl World {
                             phase: 3,
                             x: e.x,
                             y: e.y,
+                            player: None,
                         });
                     }
                     self.remove_entity(eid);
@@ -3102,11 +3287,147 @@ impl World {
                             phase: 0,
                             x,
                             y,
+                            player: None,
                         });
                     } else {
                         self.remove_entity(eid);
                     }
                     break;
+                }
+            }
+        }
+    }
+
+    /// 1 Hz quest-shrine scan + the `06` §6.1 almanac discovery wiring:
+    /// the Q-4 Storm Stone attunement (via the QuestDirector), the biome
+    /// cache + `combo_09` Biome Reader, and `combo_10` Silent Grove.
+    /// Fever-event discoveries fire at the climate transition site
+    /// (`step_climate`), hybrid accepts at `accept_hybrid_evo`, cryptid
+    /// contact at the cryptid resolution sites. Bots never discover
+    /// (`03` §5.1) and never touch quests (Q5).
+    fn step_quest_and_discoveries(&mut self) {
+        if !self.tick.is_multiple_of(30) {
+            return;
+        }
+        // Q-4 attunement tracking (humans only, `06` §4.1).
+        let mut quests = std::mem::take(&mut self.quests);
+        quests.step_1hz(self);
+        self.quests = quests;
+
+        // Per-human 1 Hz biome cache + discovery scans.
+        let ghost_saplings: Vec<(f32, f32)> = self
+            .entities_iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    EntityKind::Cryptid(green_tech_protocol::CryptidKind::GhostSapling)
+                )
+            })
+            .map(|e| (e.x, e.y))
+            .collect();
+        let pids: Vec<PlayerId> = self
+            .players
+            .values()
+            .filter(|p| !p.is_bot)
+            .map(|p| p.player_id)
+            .collect();
+        for pid in pids {
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let Some(e) = self.entity(eid) else { continue };
+            let (ex, ey) = (e.x, e.y);
+            let (tx, ty) = grid::tile_of(ex, ey);
+            let biome = cryptids::biome_at(self.seed, tx, ty) as u8;
+            let idle = self
+                .players
+                .get(&pid)
+                .map(|p| p.last_input.move_x == 0.0 && p.last_input.move_y == 0.0)
+                .unwrap_or(false);
+            if let Some(p) = self.players.get_mut(&pid) {
+                p.current_biome = biome;
+                p.biomes_visited |= 1 << biome;
+            }
+            // combo_09 (Secret — Biome Reader): all 4 biome bits set.
+            let visited = self
+                .players
+                .get(&pid)
+                .map(|p| p.biomes_visited)
+                .unwrap_or(0);
+            if visited == 0x0F {
+                if let Some(p) = self.players.get_mut(&pid) {
+                    if p.combo_seen & (1 << 8) == 0 {
+                        p.combo_seen |= 1 << 8;
+                        self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                            player_id: pid,
+                            entry_id: "combo_09".into(),
+                        });
+                    }
+                }
+            }
+            // combo_10 (Secret — Silent Grove): idle 90 continuous ticks
+            // (3 s of 1 Hz scans) within 5 tiles of a live Ghost Sapling.
+            let near_ghost = ghost_saplings
+                .iter()
+                .any(|&(gx, gy)| dist(ex, ey, gx, gy) <= 5.0 * TILE_SIZE);
+            if let Some(p) = self.players.get_mut(&pid) {
+                if idle && near_ghost {
+                    p.silent_grove_ticks = p.silent_grove_ticks.saturating_add(30);
+                } else {
+                    p.silent_grove_ticks = 0;
+                }
+                if p.silent_grove_ticks >= 90 && p.combo_seen & (1 << 9) == 0 {
+                    p.combo_seen |= 1 << 9;
+                    self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                        player_id: pid,
+                        entry_id: "combo_10".into(),
+                    });
+                }
+            }
+        }
+
+        // Cryptid first-contact discoveries (`06` §6.1): contact = within
+        // 8 tiles of a live cryptid of that kind; set `cryptid_seen` bit.
+        let cryptids_live: Vec<(green_tech_protocol::CryptidKind, f32, f32)> = self
+            .entities_iter()
+            .filter_map(|e| match e.kind {
+                EntityKind::Cryptid(k) => Some((k, e.x, e.y)),
+                _ => None,
+            })
+            .collect();
+        if !cryptids_live.is_empty() {
+            let pids: Vec<PlayerId> = self
+                .players
+                .values()
+                .filter(|p| !p.is_bot && p.entity_id.is_some())
+                .map(|p| p.player_id)
+                .collect();
+            for pid in pids {
+                let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                    continue;
+                };
+                let Some(e) = self.entity(eid) else { continue };
+                let (ex, ey) = (e.x, e.y);
+                for (kind, cx, cy) in &cryptids_live {
+                    let bit = 1u16 << (*kind as u16);
+                    let seen = self
+                        .players
+                        .get(&pid)
+                        .map(|p| p.cryptid_seen)
+                        .unwrap_or(0);
+                    if seen & bit != 0 {
+                        continue;
+                    }
+                    if dist(ex, ey, *cx, *cy) <= 8.0 * TILE_SIZE {
+                        let entry_id = kind.entry_id().to_string();
+                        if let Some(p) = self.players.get_mut(&pid) {
+                            p.cryptid_seen |= bit;
+                        }
+                        self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                            player_id: pid,
+                            entry_id,
+                        });
+                    }
                 }
             }
         }
@@ -3326,6 +3647,10 @@ impl World {
                         player_id: o,
                         entry_id: strain.entry_id().to_string(),
                     });
+                    // combo_07 — the Biomass Fermentation Bomb (`06` §6.1:
+                    // breeding a mutated strain resolves the mutant-flora
+                    // archetype for its cause).
+                    self.emit_combo_discovery(o, 7);
                 }
             }
         }
@@ -3874,6 +4199,9 @@ impl World {
                 x: 0.0,
                 y: 0.0,
             });
+            // combo_01 — the Ley-Line Overcharge (`06` §6.1: the first
+            // Ley-Node capture resolves the archetype for its owner).
+            self.emit_combo_discovery(pid, 1);
             self.pending_events.push(GameEventDto::ComebackHighlight {
                 kind: green_tech_protocol::COMEBACK_LAST_SECOND_LEY,
                 player_id: pid,
@@ -3937,8 +4265,8 @@ impl World {
                             <= SMOG_TOWER_REWARD_RADIUS_TILES * TILE_SIZE
                     })
                     .collect();
-                for pid in rewarded {
-                    if let Some(p) = self.players.get_mut(&pid) {
+                for pid in &rewarded {
+                    if let Some(p) = self.players.get_mut(pid) {
                         p.credits += SMOG_TOWER_CREDIT_REWARD;
                     }
                 }
@@ -3948,6 +4276,12 @@ impl World {
                     text: "\u{1f3ed} SMOG TOWER TOPPLED! -60 SMOKE".into(),
                     color: "#a8e6ff".into(),
                 });
+                // combo_02 — the Pyro-Sequester Paradox (`06` §6.1):
+                // toppling a Smog Tower resolves the archetype for every
+                // credited contributor in radius.
+                for pid in rewarded {
+                    self.emit_combo_discovery(pid, 2);
+                }
             }
             if !dead_towers.is_empty() {
                 let live_ids: Vec<u64> = self
@@ -4389,6 +4723,11 @@ impl World {
             speed_bonus = speed_bonus.min(SPEED_BONUS_CAP);
             let mut speed = if sprint { SPRINT_SPEED } else { WALK_SPEED };
             speed *= 1.0 + speed_bonus;
+            // Tidebinder's Toll (Q-1 blessing, `06` §4.3): +12% / +6% Echo
+            // in the Coastal Fringe — applied downstream of the constants
+            // (Q8: `WALK_SPEED`/`SPRINT_SPEED` untouched), via the 1 Hz
+            // biome cache so the hot path stays branch-light.
+            speed *= self.tidebinder_speed_mult(owner);
             if slowed {
                 speed *= 1.0 - e.statuses.slow_factor.min(0.9);
             }
@@ -4533,21 +4872,12 @@ impl World {
             } else {
                 self.cached_solar_bonus.get(&owner).copied().unwrap_or(0.0)
             };
+            // Storm-Touched (Q-4 blessing, `06` §4.3): energy regen
+            // ×1.10 full / ×1.05 Echo, applied at the regen site.
+            let storm_mult = self.storm_touched_regen_mult(owner);
             if let Some(p) = self.players.get_mut(&owner) {
-                if sprint {
-                    p.energy -= SPRINT_ENERGY_PER_SEC * DT;
-                    if p.energy < 0.0 {
-                        p.energy = 0.0;
-                    }
-                    // Biomass drain: SPRINT_BIOMASS_PER_SEC (4.0) is a rate no
-                    // integer-tick counter can hit exactly, so drain 1 biomass
-                    // every 8th tick (3.75/s at 30 TPS) instead of 1/tick.
-                    if self.tick.is_multiple_of(8) {
-                        p.biomass = p.biomass.saturating_sub(1);
-                    }
-                }
                 p.energy =
-                    (p.energy + (ENERGY_REGEN_PER_SEC + solar_boost) * DT).min(100.0);
+                    (p.energy + (ENERGY_REGEN_PER_SEC + solar_boost) * storm_mult * DT).min(100.0);
                 if gaia {
                     p.credits += GAIA_CREDITS_PER_SEC * DT;
                 }
@@ -4575,6 +4905,124 @@ impl World {
             .filter(|e| matches!(&e.body, EntityBody::Structure { owner: o, .. } if *o == owner))
             .count() as f32;
         (panels * SOLAR_ENERGY_PER_PANEL).min(5.0)
+    }
+
+    // -- Almanac discovery helper (`06` §6.1) ---------------------------
+
+    /// Emits the once-per-player-per-match named-combo discovery
+    /// `combo_0N` for chain archetype `n` (1..=8, `06` §6.1), guarded by
+    /// the `combo_seen` bitmask. Humans only.
+    fn emit_combo_discovery(&mut self, pid: PlayerId, n: u8) {
+        if !(1..=8).contains(&n) {
+            return;
+        }
+        if self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true) {
+            return;
+        }
+        let bit = 1u16 << ((n - 1) as u16);
+        if let Some(p) = self.players.get_mut(&pid) {
+            if p.combo_seen & bit != 0 {
+                return;
+            }
+            p.combo_seen |= bit;
+        }
+        let entry_id = format!("combo_{n:02}");
+        self.pending_events.push(GameEventDto::AlmanacDiscovery {
+            player_id: pid,
+            entry_id,
+        });
+    }
+
+    // -- Quest blessing readers (`06` §2.1 / §4.3) ----------------------
+
+    /// Font's Purity (Q-5) biomass multiplier: ×1.20 full / ×1.10 Echo.
+    fn font_purity_biomass_mult(&self, pid: PlayerId) -> f32 {
+        let b = self
+            .players
+            .get(&pid)
+            .map(|p| p.blessings)
+            .unwrap_or(0);
+        let bit = QuestShrineKind::WeepingFont.blessing_bit();
+        if b & bit != 0 {
+            1.20
+        } else if b & (bit << 5) != 0 {
+            1.10
+        } else {
+            1.0
+        }
+    }
+
+    /// Kiln-Forged Bark (Q-3) melee damage bonus vs Lumberjack faction:
+    /// +12% full / +6% Echo.
+    fn kiln_forged_melee_bonus(&self, pid: PlayerId) -> f32 {
+        let b = self
+            .players
+            .get(&pid)
+            .map(|p| p.blessings)
+            .unwrap_or(0);
+        let bit = QuestShrineKind::AshKiln.blessing_bit();
+        if b & bit != 0 {
+            0.12
+        } else if b & (bit << 5) != 0 {
+            0.06
+        } else {
+            0.0
+        }
+    }
+
+    /// Storm-Touched (Q-4) parry-window extension in ticks: +2 full / +1
+    /// Echo over the 7-tick base.
+    fn storm_touched_parry_bonus(&self, pid: PlayerId) -> u32 {
+        let b = self
+            .players
+            .get(&pid)
+            .map(|p| p.blessings)
+            .unwrap_or(0);
+        let bit = QuestShrineKind::StormStone.blessing_bit();
+        if b & bit != 0 {
+            2
+        } else if b & (bit << 5) != 0 {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Storm-Touched (Q-4) energy-regen multiplier: ×1.10 full / ×1.05 Echo.
+    fn storm_touched_regen_mult(&self, pid: PlayerId) -> f32 {
+        let b = self
+            .players
+            .get(&pid)
+            .map(|p| p.blessings)
+            .unwrap_or(0);
+        let bit = QuestShrineKind::StormStone.blessing_bit();
+        if b & bit != 0 {
+            1.10
+        } else if b & (bit << 5) != 0 {
+            1.05
+        } else {
+            1.0
+        }
+    }
+
+    /// Tidebinder's Toll (Q-1) movement multiplier: ×1.12 full / ×1.06 Echo
+    /// while inside the Coastal Fringe (biome read from the 1 Hz cache).
+    fn tidebinder_speed_mult(&self, pid: PlayerId) -> f32 {
+        let p = match self.players.get(&pid) {
+            Some(p) => p,
+            None => return 1.0,
+        };
+        if p.current_biome != cryptids::Biome::CoastalFringe as u8 {
+            return 1.0;
+        }
+        let bit = QuestShrineKind::DrownedBell.blessing_bit();
+        if p.blessings & bit != 0 {
+            1.12
+        } else if p.blessings & (bit << 5) != 0 {
+            1.06
+        } else {
+            1.0
+        }
     }
 
     /// Refreshes the per-player solar aura bonus cache once per second so
@@ -5998,6 +6446,7 @@ impl World {
     // =====================================================================
 
     fn step_climate(&mut self) {
+        use green_tech_protocol::ClimateEvent;
         // Register standing emissions each tick (scaled to per-second).
         let lj: Vec<EntityKind> = self
             .entities_iter()
@@ -6015,6 +6464,44 @@ impl World {
                 event,
                 message: format!("{} {}", "Climate event:", event.name()),
             });
+            // Fever-event discoveries (`06` §6.1): on each event transition,
+            // every human whose `fever_seen` bit for the event is clear
+            // gets the `fever_0N` entry. Mapping: GaiaBloom→1, Cool→2,
+            // SmogHaze→3, AcidRain→4, MegaLumberjackBoss→5,
+            // ClimateCatastrophe→6.
+            let fever_bit = match event {
+                ClimateEvent::GaiaBloom => 0u8,
+                ClimateEvent::Cool => 1,
+                ClimateEvent::SmogHaze => 2,
+                ClimateEvent::AcidRain => 3,
+                ClimateEvent::MegaLumberjackBoss => 4,
+                ClimateEvent::ClimateCatastrophe => 5,
+            };
+            let entry_id = match event {
+                ClimateEvent::GaiaBloom => "fever_01",
+                ClimateEvent::Cool => "fever_02",
+                ClimateEvent::SmogHaze => "fever_03",
+                ClimateEvent::AcidRain => "fever_04",
+                ClimateEvent::MegaLumberjackBoss => "fever_05",
+                ClimateEvent::ClimateCatastrophe => "fever_06",
+            };
+            let humans: Vec<PlayerId> = self
+                .players
+                .values()
+                .filter(|p| !p.is_bot)
+                .map(|p| p.player_id)
+                .collect();
+            for pid in humans {
+                if let Some(p) = self.players.get_mut(&pid) {
+                    if p.fever_seen & (1 << fever_bit) == 0 {
+                        p.fever_seen |= 1 << fever_bit;
+                        self.pending_events.push(GameEventDto::AlmanacDiscovery {
+                            player_id: pid,
+                            entry_id: entry_id.into(),
+                        });
+                    }
+                }
+            }
         }
         if self.climate.tick_catastrophe(DT) {
             // Era Reset: heavy structure damage + carbon relief.
@@ -6260,6 +6747,11 @@ impl World {
                         false,
                         None,
                     ),
+                    // Quest shrine label (`06` §3 item 8): the shrine rides
+                    // the existing `label` + `kind` fields.
+                    EntityBody::QuestShrine { kind } => {
+                        (Some(kind.name().to_string()), None, None, None, false, false, None)
+                    }
                     EntityBody::PowerCore { kind, .. } => {
                         let l = match kind {
                             green_tech_protocol::PowerCoreKind::Overdrive => {
@@ -6485,6 +6977,18 @@ impl World {
                 _ => None,
             })
             .unwrap_or(0);
+        // Quest HUD glyphs (`06` §2.1/§2.3): active full-strength blessing
+        // bits and the shrines that still offer a free Echo attunement
+        // (earned talisman, not yet used, not superseded by a full
+        // blessing).
+        let self_echo_ready = p.echo_ready
+            & !(p.blessings & 0x1F)
+            & !(self
+                .quests
+                .echoes_used
+                .get(&player_id)
+                .copied()
+                .unwrap_or(0) as u16);
 
         Some(ServerMsg::Snapshot {
             tick: self.tick,
@@ -6522,6 +7026,8 @@ impl World {
                 combo_window_secs: self_combo_window,
                 hybrid_offer: self_hybrid_offer,
                 relic_charges: self_relic_charges,
+                blessings: p.blessings & 0x1F,
+                echo_ready: self_echo_ready,
             },
             climate: self.climate.to_dto(),
             entities,
@@ -6631,6 +7137,100 @@ impl World {
             level,
             options: SproutClass::evolution_options(level).to_vec(),
         })
+    }
+
+    /// Test-only fixtures for the quest/almanac wiring (`06` §8 tests
+    /// 3–5): direct access to the private stage machinery the scripted
+    /// tests need (no runtime footprint outside `cargo test`).
+    #[cfg(test)]
+    pub(crate) fn test_spawn_power_core(
+        &mut self,
+        kind: green_tech_protocol::PowerCoreKind,
+        x: f32,
+        y: f32,
+    ) -> EntityId {
+        self.spawn_power_core(kind, x, y)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_harvest_overgrowth(
+        &mut self,
+        patch_id: EntityId,
+        player: &Player,
+    ) {
+        self.harvest_overgrowth(patch_id, player);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_chop_tree(&mut self, tree_id: EntityId, player: &Player) {
+        self.chop_tree(tree_id, player);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_alloc_patch(&mut self, tx: u16, ty: u16) -> EntityId {
+        let (x, y) = tile_center(tx, ty);
+        self.alloc_entity(
+            EntityKind::OvergrowthPatch,
+            x,
+            y,
+            30,
+            EntityBody::OvergrowthPatch {},
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_spawn_cryptid(
+        &mut self,
+        kind: green_tech_protocol::CryptidKind,
+        tx: u16,
+        ty: u16,
+    ) -> EntityId {
+        let (x, y) = tile_center(tx, ty);
+        self.alloc_entity(EntityKind::Cryptid(kind), x, y, 200, EntityBody::Cryptid { kind })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_force_hybrid_offer(
+        &mut self,
+        pid: PlayerId,
+        kind: green_tech_protocol::HybridKind,
+    ) {
+        let until = self.tick + 300;
+        let eid = self.players.get(&pid).and_then(|p| p.entity_id).unwrap();
+        if let Some(e) = self.entity_mut(eid) {
+            if let EntityBody::Sprout { hybrid_offer_until, .. } = &mut e.body {
+                *hybrid_offer_until = Some(until);
+            }
+        }
+        self.pending_hybrid_offers.push((pid, kind));
+    }
+
+    /// Spawns a hostile projectile aimed at the given world position (a
+    /// parry-test fixture: the sprout's whiff-swing deflects it).
+    #[cfg(test)]
+    pub(crate) fn test_spawn_hostile_projectile(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) {
+        // Spawn it already inside the parry reach, incoming from "above"
+        // (moving down toward the target) so a whiff-swing facing up
+        // deflects it in the same action tick.
+        self.fire_projectile(
+            u64::MAX, // no owner: hostile by construction
+            ProjectileKind::ScorchBolt,
+            x,
+            y - 60.0,
+            0.0,
+            1.0,
+            300.0,
+            10,
+            3.0,
+            true,
+            None,
+            None,
+            false,
+        );
     }
 }
 

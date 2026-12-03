@@ -262,6 +262,12 @@ export class NetClient {
     this._send({ type: "accept_hybrid_evo", accept: !!accept });
   }
 
+  /** [F] commune with a secret quest shrine (06 §1): advances the
+   *  player's stage when the server-authoritative condition holds. */
+  sendCommune(shrineId) {
+    this._send({ type: "commune", shrine_id: shrineId });
+  }
+
   /** GET /api/almanac — 60-entry book + 16 trophies (cosmetic flags only). */
   async getAlmanac() {
     return this._rest("GET", "/api/almanac");

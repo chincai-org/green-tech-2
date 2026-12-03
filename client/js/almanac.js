@@ -87,6 +87,87 @@ export const COMBOS = {
   combo_10: { name: "Secret Combo — Silent Grove", tease: "Grace, held perfectly still, beside a ghost." },
 };
 
+// -- Secret quest shrines (06 §1–§2): riddles are pure client flavor ----
+// Keys use the exact QuestShrineKind wire variant names (DrownedBell..
+// WeepingFont) in Q-1..Q-5 bit order (blessing_bit 1<<0..1<<4).
+export const SECRET_QUESTS = {
+  DrownedBell: {
+    id: "trophy_secret_drowned_bell", name: "The Drowned Bell of Sadko", accent: "#7fd4d9",
+    riddles: [
+      "The sea keeps every bell it swallows. Salt remembers the shape of thunder.",
+      "The Tsar's tithe is not paid in words. Bring the sky's coin to the ring.",
+      "One more toll and the tide gives back what it took. The sky must be weeping for it.",
+    ],
+    blessing: { name: "Tidebinder's Toll", desc: "The tide carries your steps along the salt rim." },
+  },
+  AntlerGate: {
+    id: "trophy_secret_antler_gate", name: "Leshy's Antler Gate", accent: "#4a7c2f",
+    riddles: [
+      "The forest does not open for the swift. It opens for the patient gardener.",
+      "Circle me in green, seed by seed, and I will count them.",
+      "What you planted, raise to fullness, and call the blossom-hour to witness.",
+    ],
+    blessing: { name: "Leshy's Patience", desc: "Your saplings hasten toward fullness." },
+  },
+  AshKiln: {
+    id: "trophy_secret_ash_kiln", name: "Koschei's Ash Kiln", accent: "#808080",
+    riddles: [
+      "Death hides his needle where fire learns to be patient. Warm your hands on my grief.",
+      "The kiln is fed by the burning ones. Silence one of the fire-carriers near my stones.",
+      "Ash asks for ash. Fell the old wood in my yard, then speak.",
+    ],
+    blessing: { name: "Kiln-Forged Bark", desc: "Your blows strike truer against the fire-carriers." },
+  },
+  StormStone: {
+    id: "trophy_secret_storm_stone", name: "Perun's Storm Stone", accent: "#cfe8ff",
+    riddles: [
+      "The thunder god does not honor bravery. He honors timing.",
+      "Turn their anger back at them, here, where the stone can see it.",
+      "Stand your ground through the sky's complaint. Do not leave, do not run.",
+    ],
+    blessing: { name: "Storm-Touched", desc: "The storm steadies your hands and your breath." },
+  },
+  WeepingFont: {
+    id: "trophy_secret_weeping_font", name: "The Weeping Font", accent: "#9acd32",
+    riddles: [
+      "The marsh grieves in green. Grief loves company.",
+      "Clear my banks of the choking mats. Five, no more, no less.",
+      "The font only takes what was freely found. Offer the forest's keepsake — not one that holds you.",
+    ],
+    blessing: { name: "Font's Purity", desc: "The marsh yields its green more generously." },
+  },
+};
+
+// 5 secret trophy badges (06 §2.2) — separate from the 16 TROPHIES; the
+// slug ids live in the same open-TEXT space of almanac_trophies.
+export const SECRET_TROPHIES = [
+  { id: "trophy_secret_drowned_bell", quest: "DrownedBell", name: "The Drowned Bell", glyph: "quest_bell", feat: "Toll the bell the sea kept" },
+  { id: "trophy_secret_antler_gate", quest: "AntlerGate", name: "The Antler Gate", glyph: "quest_antler", feat: "Open Leshy's gate" },
+  { id: "trophy_secret_ash_kiln", quest: "AshKiln", name: "The Ash Kiln", glyph: "quest_kiln", feat: "Warm Koschei's kiln" },
+  { id: "trophy_secret_storm_stone", quest: "StormStone", name: "The Storm Stone", glyph: "quest_bolt", feat: "Attune to Perun's stone" },
+  { id: "trophy_secret_weeping_font", quest: "WeepingFont", name: "The Weeping Font", glyph: "quest_basin", feat: "Still the font's grief" },
+];
+
+// Per-shrine procedural SVG glyph paths (24×24 viewBox; 06 §1.1 shapes:
+// bell arc, antler curve, kiln ring, bolt, basin). Shared by the Secret
+// Deeds badges (almanacIconSvg) and the quest dialogue portrait.
+const QUEST_GLYPHS = {
+  DrownedBell: `<path d="M12 4 C 8 6, 6 10, 6 15 L 18 15 C 18 10, 16 6, 12 4 Z" fill="ACC"/><line x1="9" y1="9" x2="11" y2="13" stroke="rgba(0,0,0,0.6)" stroke-width="1"/><circle cx="12" cy="17.5" r="1.6" fill="ACC"/><path d="M5 19 Q 12 22, 19 19" stroke="ACC" stroke-width="1.4" fill="none"/>`,
+  AntlerGate: `<path d="M7 20 C 7 12, 5 10, 6 4 M9 20 C 9 14, 7 11, 8 7" stroke="ACC" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M17 20 C 17 12, 19 10, 18 4 M15 20 C 15 14, 17 11, 16 7" stroke="ACC" stroke-width="2" fill="none" stroke-linecap="round"/>`,
+  AshKiln: `<circle cx="12" cy="12" r="8" stroke="ACC" stroke-width="1.8" fill="none" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="2.6" fill="ACC"/>`,
+  StormStone: `<path d="M13 3 L7 13 H11 L9 21 L17 10 H12 Z" fill="ACC"/>`,
+  WeepingFont: `<path d="M5 11 Q 12 19, 19 11 L 17 16 Q 12 21, 7 16 Z" fill="ACC"/><circle cx="12" cy="7" r="1.6" fill="ACC"/>`,
+};
+
+/** Bare procedural shrine silhouette (no badge plate) — the quest dialogue
+ *  portrait (06 §7.2). Zero binary assets (C8). */
+export function shrineSilhouetteSvg(quest, accent) {
+  const a = esc(accent || "#7fd4d9");
+  const g = QUEST_GLYPHS[quest];
+  if (!g) return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="${a}"/></svg>`;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">${g.replaceAll("ACC", a)}</svg>`;
+}
+
 // 16 mastery trophies (03 §5.5). Earned flags come from the server.
 export const TROPHIES = [
   { id: "trophy_ember_wing", name: "Ember-Wing", icon: "🔥", feat: "Catch the Firebird many times" },
@@ -127,6 +208,11 @@ export function almanacIconSvg(accent, category, discovered) {
     fever: `<path d="M12 4 V20" stroke="${a}" stroke-width="2.4"/><path d="M7 8 L12 4 L17 8" fill="none" stroke="${a}" stroke-width="1.6"/><path d="M7 16 L12 20 L17 16" fill="none" stroke="${a}" stroke-width="1.6"/>`,
     hybrid: `<path d="M12 3 L14 10 L21 12 L14 14 L12 21 L10 14 L3 12 L10 10 Z" fill="${a}"/>`,
     combo: `<path d="M6 18 Q 12 6, 18 18" stroke="${a}" stroke-width="2.4" fill="none"/><circle cx="12" cy="7.5" r="2" fill="#ffd700"/>`,
+    quest_bell: QUEST_GLYPHS.DrownedBell.replaceAll("ACC", a),
+    quest_antler: QUEST_GLYPHS.AntlerGate.replaceAll("ACC", a),
+    quest_kiln: QUEST_GLYPHS.AshKiln.replaceAll("ACC", a),
+    quest_bolt: QUEST_GLYPHS.StormStone.replaceAll("ACC", a),
+    quest_basin: QUEST_GLYPHS.WeepingFont.replaceAll("ACC", a),
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="5" fill="rgba(20,32,24,0.85)" stroke="${a}" stroke-width="1.5" opacity="${opacity}"/>${glyphs[category] ?? glyphs.relic}</svg>`;
 }
@@ -138,6 +224,7 @@ export class AlmanacStore {
     this.net = netClient;
     this.entries = [];   // [{ entry_id, category, slot, discovered, discovered_at, teaser }]
     this.trophies = [];  // [{ trophy_id, earned, earned_at }]
+    this.secretTrophies = []; // [{ trophy_id, earned, earned_at }] (06 §2.2)
     this._lastFetch = 0;
     this._seen = new Set(); // entry ids toasted this session (dedupe)
   }
@@ -151,11 +238,13 @@ export class AlmanacStore {
     if (res?.ok && Array.isArray(res.data?.entries)) {
       this.entries = res.data.entries;
       this.trophies = res.data.trophies ?? [];
+      this.secretTrophies = res.data.secret_trophies ?? [];
       this._lastFetch = now;
     } else if (!this.entries.length) {
       // Static fallback: full book, everything veiled.
       this.entries = this._staticEntries();
       this.trophies = TROPHIES.map((t) => ({ trophy_id: t.id, earned: false, earned_at: null }));
+      this.secretTrophies = SECRET_TROPHIES.map((t) => ({ trophy_id: t.id, earned: false, earned_at: null }));
       this._lastFetch = now;
     }
     return this.entries;
@@ -233,5 +322,33 @@ export class AlmanacStore {
       div.title = t.feat;
       trophiesEl.appendChild(div);
     }
+
+    // Secret Deeds (06 §7.1): 5 veiled silhouettes below the 16 trophies.
+    const secretEl = el("almanac-secret-deeds");
+    if (secretEl) {
+      const secretEarned = new Set((this.secretTrophies.length ? this.secretTrophies : SECRET_TROPHIES.map((t) => ({ trophy_id: t.id, earned: false, earned_at: null })))
+        .filter((t) => t.earned).map((t) => t.trophy_id));
+      secretEl.innerHTML = "";
+      for (const t of SECRET_TROPHIES) {
+        const q = SECRET_QUESTS[t.quest];
+        const got = secretEarned.has(t.id);
+        const div = document.createElement("div");
+        div.className = "almanac-secret-trophy" + (got ? " earned" : "");
+        div.innerHTML = `<span class="almanac-icon">${almanacIconSvg(q?.accent, t.glyph, got)}</span><span class="secret-trophy-name">${got ? esc(q?.name ?? t.name) : "???"}</span><span class="trophy-state">${got ? "✔ Deed Done" : "veiled"}</span>`;
+        div.title = got ? `${q?.blessing?.name ?? ""} — ${q?.blessing?.desc ?? ""}` : "A hidden shrine keeps this deed.";
+        secretEl.appendChild(div);
+      }
+    }
+  }
+
+  /** QuestCompleted (06 §7.1): toast + forced refetch so the badge lights
+   *  up in the Secret Deeds row. Deduped per session via `_seen`. */
+  onQuestCompleted(quest) {
+    const q = SECRET_QUESTS[quest];
+    if (!q) return null;
+    if (this._seen.has(q.id)) return null;
+    this._seen.add(q.id);
+    this.load(true).catch(() => {}); // refetch so the badge lights up
+    return { glyph: "✦", name: q.name, quip: `✦ Blessed — ${q.blessing.name}: ${q.blessing.desc}` };
   }
 }

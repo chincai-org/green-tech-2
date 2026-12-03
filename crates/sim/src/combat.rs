@@ -26,7 +26,8 @@ pub fn apply_damage(target: &mut Entity, raw: u16) -> bool {
 /// Legacy `moveBy` knockback: pushes a Sprout away from the attacker with a
 /// velocity impulse decaying over `KNOCKBACK_TICKS` (6 ticks / 200ms),
 /// unless the Sprout is a knockback-immune `GaiaTitan` or dashing (i-frames)
-/// (`SPEC.md` §4.2, `reference/green-tech/sprites/lumberjack.js`).
+/// (`SPEC.md` §4.2); the additive momentum channel in `momentum.rs` layers on
+/// top of this legacy impulse.
 pub fn apply_knockback(target: &mut Entity, from_x: f32, from_y: f32) {
     let (knockback_immune, is_sprout) = match &target.body {
         EntityBody::Sprout { sprout_class, .. } => {

@@ -899,6 +899,95 @@ impl CryptidKind {
 }
 
 // ---------------------------------------------------------------------------
+// Secret quest shrines — the 5 kinds (06 §1; 05 §1.1)
+// ---------------------------------------------------------------------------
+
+/// The five fixed secret quest shrines (`06` §1.1). Positions are pure
+/// functions of the world seed; each carries a 3-stage riddle dialogue.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum QuestShrineKind {
+    /// Q-1: The Drowned Bell of Sadko (north coastal rim).
+    DrownedBell,
+    /// Q-2: Leshy's Antler Gate (DeepGrove mid-north).
+    AntlerGate,
+    /// Q-3: Koschei's Ash Kiln (SW interior block).
+    AshKiln,
+    /// Q-4: Perun's Storm Stone (DeepGrove high-north).
+    StormStone,
+    /// Q-5: The Weeping Font (SE interior block, MarshHollows).
+    WeepingFont,
+}
+
+impl QuestShrineKind {
+    /// The full shrine roster in quest order (Q-1..Q-5).
+    pub const ALL: [QuestShrineKind; 5] = [
+        QuestShrineKind::DrownedBell,
+        QuestShrineKind::AntlerGate,
+        QuestShrineKind::AshKiln,
+        QuestShrineKind::StormStone,
+        QuestShrineKind::WeepingFont,
+    ];
+
+    /// Secret trophy slug (`06` §2.2; lives in the open-TEXT id space of
+    /// `almanac_trophies`, separate from the 16 `TROPHY_IDS`).
+    pub const fn entry_trophy(self) -> &'static str {
+        match self {
+            QuestShrineKind::DrownedBell => "trophy_secret_drowned_bell",
+            QuestShrineKind::AntlerGate => "trophy_secret_antler_gate",
+            QuestShrineKind::AshKiln => "trophy_secret_ash_kiln",
+            QuestShrineKind::StormStone => "trophy_secret_storm_stone",
+            QuestShrineKind::WeepingFont => "trophy_secret_weeping_font",
+        }
+    }
+
+    /// Display name (also the shrine entity label, `06` §3 item 8).
+    pub const fn name(self) -> &'static str {
+        match self {
+            QuestShrineKind::DrownedBell => "The Drowned Bell of Sadko",
+            QuestShrineKind::AntlerGate => "Leshy's Antler Gate",
+            QuestShrineKind::AshKiln => "Koschei's Ash Kiln",
+            QuestShrineKind::StormStone => "Perun's Storm Stone",
+            QuestShrineKind::WeepingFont => "The Weeping Font",
+        }
+    }
+
+    /// Procedural-canvas accent color (`06` §1.1).
+    pub const fn accent(self) -> &'static str {
+        match self {
+            QuestShrineKind::DrownedBell => "#7fd4d9",
+            QuestShrineKind::AntlerGate => "#4a7c2f",
+            QuestShrineKind::AshKiln => "#808080",
+            QuestShrineKind::StormStone => "#cfe8ff",
+            QuestShrineKind::WeepingFont => "#9acd32",
+        }
+    }
+
+    /// Blessing bitmask bit (`06` §2.1; distinct powers of two, 1..16).
+    pub const fn blessing_bit(self) -> u16 {
+        match self {
+            QuestShrineKind::DrownedBell => 1 << 0,
+            QuestShrineKind::AntlerGate => 1 << 1,
+            QuestShrineKind::AshKiln => 1 << 2,
+            QuestShrineKind::StormStone => 1 << 3,
+            QuestShrineKind::WeepingFont => 1 << 4,
+        }
+    }
+
+    /// Blessing display name for the HUD glyph tooltip (`06` §2.1).
+    pub const fn blessing_name(self) -> &'static str {
+        match self {
+            QuestShrineKind::DrownedBell => "Tidebinder's Toll",
+            QuestShrineKind::AntlerGate => "Leshy's Patience",
+            QuestShrineKind::AshKiln => "Kiln-Forged Bark",
+            QuestShrineKind::StormStone => "Storm-Touched",
+            QuestShrineKind::WeepingFont => "Font's Purity",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Secret hybrid evolutions — the 6 kinds (03 §4.3; 05 §1.1)
 // ---------------------------------------------------------------------------
 
@@ -1182,6 +1271,10 @@ pub enum EntityKind {
     /// Roaming neutral cryptid (`03` §3). Non-blocking, non-Lumberjack,
     /// non-boss; ownership-free; not a valid structure target.
     Cryptid(CryptidKind),
+    /// Fixed secret quest shrine (`06` §1). Neutral, non-blocking,
+    /// non-targetable: rides the exact same occupancy semantics as
+    /// `EntityKind::Cryptid` (Q3).
+    QuestShrine(QuestShrineKind),
 }
 
 impl EntityKind {
@@ -1227,6 +1320,14 @@ impl EntityKind {
     pub const fn cryptid_kind(self) -> Option<CryptidKind> {
         match self {
             EntityKind::Cryptid(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// The quest shrine kind, if this is [`EntityKind::QuestShrine`].
+    pub const fn quest_shrine_kind(self) -> Option<QuestShrineKind> {
+        match self {
+            EntityKind::QuestShrine(kind) => Some(kind),
             _ => None,
         }
     }
@@ -1395,6 +1496,13 @@ pub struct SelfHudState {
     /// Overdrive buff seconds remaining (0 = inactive).
     #[serde(default)]
     pub overdrive_secs_remaining: f32,
+    /// Active quest-blessing bitmask (5 low bits, one per shrine; `06` §2.1).
+    #[serde(default)]
+    pub blessings: u16,
+    /// Which shrines still offer a free Talisman Echo attunement this match
+    /// (bitmask over `QuestShrineKind::ALL`; `06` §2.3).
+    #[serde(default)]
+    pub echo_ready: u16,
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -1545,10 +1653,14 @@ pub enum GameEventDto {
         y: Option<f32>,
     },
     /// Kill feed line: `killer` eliminated `victim` (victim -> killer bounty).
+    /// `killer_id` attributes the kill for lifetime counters / quests
+    /// (`06` §3 item 6); `None` in legacy/env deaths.
     KillFeed {
         killer: String,
         victim: String,
         cause: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        killer_id: Option<PlayerId>,
     },
     /// Climate event banner with the event name and description.
     ClimateBanner {
@@ -1639,11 +1751,15 @@ pub enum GameEventDto {
         strain: TreeStrain,
     },
     /// Cryptid lifecycle: spawn / contact / flee / despawn / reward phases.
+    /// `player` attributes the reward resolution to the counter ledger
+    /// (`06` §3 item 5); `None` on non-attributed phases.
     CryptidEvent {
         kind: CryptidKind,
         phase: u8,
         x: f32,
         y: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
     },
     /// Server-detected Almanac discovery (03 §5; routed to the local player
     /// only — the server accumulates the same event into match telemetry).
@@ -1693,6 +1809,30 @@ pub enum GameEventDto {
     /// Curated comeback highlight (04 §3.5) for the highlight reel.
     ComebackHighlight {
         kind: u8,
+        player_id: PlayerId,
+    },
+
+    // --- Loop 6: secret quest shrines (06) ---------------------------------
+    /// Reply to every commune: the next riddle line for the owning player
+    /// only (`06` §3 item 4).
+    QuestDialogue {
+        player_id: PlayerId,
+        quest: QuestShrineKind,
+        stage: u8,
+    },
+    /// A quest stage condition was resolved (stage advance confirmation).
+    QuestStageCleared {
+        player_id: PlayerId,
+        quest: QuestShrineKind,
+        stage: u8,
+    },
+    /// Quest fully completed (client toast + badge telemetry).
+    QuestCompleted {
+        player_id: PlayerId,
+        quest: QuestShrineKind,
+    },
+    /// Lucky Stump jackpot proc (lifetime jackpot counter, `06` §6.2).
+    LuckyStump {
         player_id: PlayerId,
     },
 }
@@ -1789,6 +1929,10 @@ pub enum ClientMsg {
     AcceptHybridEvo { accept: bool },
     /// Secondary power (right-click) aimed at a world position.
     UseSecondaryPower { world_x: f32, world_y: f32 },
+    /// [F] commune with a secret quest shrine (`06` §1): advances the
+    /// player's stage when the server-authoritative condition holds.
+    /// Rate-limited to 1 per 30 ticks; gated on "living_world".
+    Commune { shrine_id: EntityId },
 }
 
 // ---------------------------------------------------------------------------
@@ -2306,6 +2450,8 @@ mod tests {
             secondary_cooldown_remaining: 1.25,
             secondary_max_cooldown: 8.0,
             overdrive_secs_remaining: 6.5,
+            blessings: 0,
+            echo_ready: 0,
         }
     }
 
@@ -2469,6 +2615,7 @@ mod tests {
                     killer: "Eco Hero".to_string(),
                     victim: "Chainsaw Carl".to_string(),
                     cause: "seed_mortar".to_string(),
+                    killer_id: Some(7),
                 },
                 GameEventDto::ClimateBanner {
                     event: ClimateEvent::AcidRain,
@@ -2537,6 +2684,7 @@ mod tests {
                 world_x: 2048.0,
                 world_y: -1024.5,
             },
+            ClientMsg::Commune { shrine_id: 5150 },
         ]
     }
 
@@ -2720,6 +2868,7 @@ mod tests {
                 killer: "A".to_string(),
                 victim: "B".to_string(),
                 cause: "melee".to_string(),
+                killer_id: None,
             },
             GameEventDto::ClimateBanner {
                 event: ClimateEvent::GaiaBloom,
@@ -3429,6 +3578,7 @@ mod tests {
                 phase: 1,
                 x: 6400.0,
                 y: 6400.0,
+                player: None,
             },
             GameEventDto::AlmanacDiscovery {
                 player_id: 7,
@@ -3513,7 +3663,8 @@ mod tests {
                 kind: CryptidKind::Sirin,
                 phase: 0,
                 x: 0.0,
-                y: 0.0
+                y: 0.0,
+                player: None,
             }),
             "cryptid_event"
         );
@@ -3636,6 +3787,8 @@ mod tests {
         assert_eq!(hud.firebird_secs_remaining, 0.0);
         assert!(!hud.rooted);
         assert!(!hud.slowed);
+        assert_eq!(hud.blessings, 0);
+        assert_eq!(hud.echo_ready, 0);
 
         // MessagePack structs serialize as positional arrays (or named maps);
         // either way a legacy payload without the new fields deserializes via
@@ -3927,7 +4080,226 @@ mod tests {
         assert_eq!(hud.secondary_cooldown_remaining, 0.0);
         assert_eq!(hud.secondary_max_cooldown, 0.0);
         assert_eq!(hud.overdrive_secs_remaining, 0.0);
+        assert_eq!(hud.blessings, 0);
+        assert_eq!(hud.echo_ready, 0);
         roundtrip_both(&hud);
+    }
+
+    /// Quest shrine protocol additions (`06` §3): `QuestShrineKind`,
+    /// `EntityKind::QuestShrine`, `ClientMsg::Commune`, and the four new
+    /// `GameEventDto` variants round-trip through JSON + MessagePack, stay
+    /// wire-backward-compatible (optional fields omitted / defaulted), and
+    /// the shrine entity is neutral (Q3: no blocking, no faction, no boss).
+    #[test]
+    fn quest_shrine_roundtrip() {
+        // 1. Every QuestShrineKind value round-trips both formats.
+        for quest in QuestShrineKind::ALL {
+            roundtrip_both(&quest);
+            roundtrip_both(&EntityKind::QuestShrine(quest));
+        }
+        assert_eq!(QuestShrineKind::ALL.len(), 5);
+
+        // 2. Metadata helpers are total, unique, and match `06` §1.1/§2.1/§2.2.
+        let trophies: Vec<_> = QuestShrineKind::ALL.iter().map(|q| q.entry_trophy()).collect();
+        let names: Vec<_> = QuestShrineKind::ALL.iter().map(|q| q.name()).collect();
+        let accents: Vec<_> = QuestShrineKind::ALL.iter().map(|q| q.accent()).collect();
+        for list in [&trophies, &names, &accents] {
+            let unique: std::collections::HashSet<_> = list.iter().copied().collect();
+            assert_eq!(unique.len(), list.len(), "values must be unique");
+            assert!(list.iter().all(|v| !v.is_empty()));
+        }
+        assert_eq!(
+            QuestShrineKind::DrownedBell.entry_trophy(),
+            "trophy_secret_drowned_bell"
+        );
+        assert_eq!(
+            QuestShrineKind::AntlerGate.entry_trophy(),
+            "trophy_secret_antler_gate"
+        );
+        assert_eq!(QuestShrineKind::AshKiln.entry_trophy(), "trophy_secret_ash_kiln");
+        assert_eq!(
+            QuestShrineKind::StormStone.entry_trophy(),
+            "trophy_secret_storm_stone"
+        );
+        assert_eq!(
+            QuestShrineKind::WeepingFont.entry_trophy(),
+            "trophy_secret_weeping_font"
+        );
+        assert_eq!(QuestShrineKind::DrownedBell.accent(), "#7fd4d9");
+        assert_eq!(QuestShrineKind::AntlerGate.accent(), "#4a7c2f");
+        assert_eq!(QuestShrineKind::AshKiln.accent(), "#808080");
+        assert_eq!(QuestShrineKind::StormStone.accent(), "#cfe8ff");
+        assert_eq!(QuestShrineKind::WeepingFont.accent(), "#9acd32");
+        // Blessing bits are distinct powers of two in 1..=16.
+        let mut bits: Vec<u16> = QuestShrineKind::ALL.iter().map(|q| q.blessing_bit()).collect();
+        bits.sort();
+        bits.dedup();
+        assert_eq!(bits, vec![1, 2, 4, 8, 16]);
+        for quest in QuestShrineKind::ALL {
+            assert!(!quest.blessing_name().is_empty());
+        }
+
+        // 3. The shrine entity kind is neutral (Q3).
+        let kind = EntityKind::QuestShrine(QuestShrineKind::AshKiln);
+        assert!(!kind.is_lumberjack_faction());
+        assert!(!kind.is_structure());
+        assert!(!kind.is_boss());
+        assert_eq!(kind.quest_shrine_kind(), Some(QuestShrineKind::AshKiln));
+        assert_eq!(EntityKind::Sprout.quest_shrine_kind(), None);
+
+        // Wire form: data-carrying variants serialize as {"QuestShrine": k}
+        // (the default unit-variant style, same as Cryptid).
+        let json = serde_json::to_value(EntityKind::QuestShrine(QuestShrineKind::DrownedBell))
+            .unwrap();
+        assert_eq!(json["QuestShrine"], "DrownedBell");
+        let json = serde_json::to_value(QuestShrineKind::StormStone).unwrap();
+        assert_eq!(json, "StormStone");
+
+        // 4. ClientMsg::Commune round-trips with the expected wire tag.
+        let commune = ClientMsg::Commune { shrine_id: 5150 };
+        roundtrip_both(&commune);
+        let json = serde_json::to_value(&commune).unwrap();
+        assert_eq!(json["type"], "commune");
+        assert_eq!(json["shrine_id"], 5150);
+
+        // 5. New GameEventDto variants round-trip with snake_case tags.
+        let events: Vec<GameEventDto> = vec![
+            GameEventDto::QuestDialogue {
+                player_id: 7,
+                quest: QuestShrineKind::DrownedBell,
+                stage: 2,
+            },
+            GameEventDto::QuestStageCleared {
+                player_id: 7,
+                quest: QuestShrineKind::AntlerGate,
+                stage: 1,
+            },
+            GameEventDto::QuestCompleted {
+                player_id: 7,
+                quest: QuestShrineKind::WeepingFont,
+            },
+            GameEventDto::LuckyStump { player_id: 7 },
+        ];
+        for event in &events {
+            roundtrip_json(event);
+            roundtrip_msgpack(event);
+        }
+        let tag = |e: &GameEventDto| -> String {
+            serde_json::to_value(e)
+                .unwrap()
+                .get("type")
+                .and_then(|t| t.as_str())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            tag(&GameEventDto::QuestDialogue {
+                player_id: 1,
+                quest: QuestShrineKind::AshKiln,
+                stage: 0
+            }),
+            "quest_dialogue"
+        );
+        assert_eq!(
+            tag(&GameEventDto::QuestStageCleared {
+                player_id: 1,
+                quest: QuestShrineKind::StormStone,
+                stage: 2
+            }),
+            "quest_stage_cleared"
+        );
+        assert_eq!(
+            tag(&GameEventDto::QuestCompleted {
+                player_id: 1,
+                quest: QuestShrineKind::DrownedBell
+            }),
+            "quest_completed"
+        );
+        assert_eq!(
+            tag(&GameEventDto::LuckyStump { player_id: 1 }),
+            "lucky_stump"
+        );
+
+        // 6. Backward compatibility: a legacy CryptidEvent / KillFeed payload
+        // without the new optional attribution fields still deserializes
+        // (`#[serde(default)]`), and the new fields are omitted from the wire
+        // when `None` (byte-identical legacy emission path).
+        let legacy_cryptid: GameEventDto =
+            serde_json::from_str(
+                r#"{"type": "cryptid_event", "kind": "Domovoi", "phase": 2, "x": 64.0, "y": 128.0}"#,
+            )
+            .expect("legacy cryptid event");
+        assert_eq!(
+            legacy_cryptid,
+            GameEventDto::CryptidEvent {
+                kind: CryptidKind::Domovoi,
+                phase: 2,
+                x: 64.0,
+                y: 128.0,
+                player: None,
+            }
+        );
+        let attributed = GameEventDto::CryptidEvent {
+            kind: CryptidKind::Domovoi,
+            phase: 3,
+            x: 64.0,
+            y: 128.0,
+            player: Some(7),
+        };
+        roundtrip_both(&attributed);
+        let json = serde_json::to_value(&attributed).unwrap();
+        assert_eq!(json["player"], 7);
+
+        let legacy_kill: GameEventDto = serde_json::from_str(
+            r#"{"type": "kill_feed", "killer": "A", "victim": "B", "cause": "melee"}"#,
+        )
+        .expect("legacy kill feed");
+        assert_eq!(
+            legacy_kill,
+            GameEventDto::KillFeed {
+                killer: "A".to_string(),
+                victim: "B".to_string(),
+                cause: "melee".to_string(),
+                killer_id: None,
+            }
+        );
+        let attributed = GameEventDto::KillFeed {
+            killer: "A".to_string(),
+            victim: "B".to_string(),
+            cause: "melee".to_string(),
+            killer_id: Some(9),
+        };
+        roundtrip_both(&attributed);
+        let json = serde_json::to_value(&attributed).unwrap();
+        assert_eq!(json["killer_id"], 9);
+        let without = serde_json::to_value(GameEventDto::KillFeed {
+            killer: "A".to_string(),
+            victim: "B".to_string(),
+            cause: "melee".to_string(),
+            killer_id: None,
+        })
+        .unwrap();
+        assert!(without.get("killer_id").is_none());
+
+        // 7. A legacy SelfHudState without the quest fields defaults to 0 and
+        // a populated HUD round-trips.
+        let hud = SelfHudState {
+            blessings: 0b10111,
+            echo_ready: 0b10000,
+            ..sample_self_hud()
+        };
+        roundtrip_both(&hud);
+        let json = serde_json::to_value(&hud).unwrap();
+        assert_eq!(json["blessings"], 0b10111);
+        assert_eq!(json["echo_ready"], 0b10000);
+
+        // 8. A snapshot carrying a quest shrine entity round-trips (§3 item 8:
+        // the shrine rides the existing `label` + `kind`).
+        let mut e = sample_entity(5150);
+        e.kind = EntityKind::QuestShrine(QuestShrineKind::DrownedBell);
+        e.label = Some("The Drowned Bell of Sadko".into());
+        roundtrip_both(&e);
+        assert_eq!(e.label, Some("The Drowned Bell of Sadko".to_string()));
     }
 
     /// Almanac / trophy / boss-theatre DTOs round-trip and the category

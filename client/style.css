@@ -1,6 +1,6 @@
-/* Green Tech 2: Eco-Wars — preserves every rule from reference/green-tech/style.css.
-   Dark-emerald bioluminescent forest UI: glassmorphic panels, emerald/gold accents,
-   crisp light typography. Geometry (positions/sizes) of all 12 harness-audited HUD
+/* Green Tech 2: Eco-Wars — Lukomorye's Last Grove dark-emerald bioluminescent forest UI:
+   glassmorphic panels, emerald/gold accents, crisp light typography.
+   Geometry (positions/sizes) of all 12 harness-audited HUD
    selectors is preserved verbatim — only visual properties changed. */
 * { user-select: none; padding: 0; margin: 0; }
 html, body { overflow: hidden; width: 100%; height: 100%; background: #1c6340; font-family: 'Segoe UI', system-ui, sans-serif; }
@@ -405,3 +405,44 @@ img { display: block; max-width: 100%; }
 .almanac-trophy .trophy-name { font-weight: bold; color: var(--gt-emerald-soft); }
 .almanac-trophy .trophy-state { margin-left: auto; font-size: 0.62rem; color: #6b8a79; }
 .almanac-trophy.earned .trophy-state { color: #ffd700; font-weight: bold; text-shadow: 0 1px 2px #000; }
+
+/* -- Secret Deeds (06 §7.1): 5 veiled shrine badges below the 16 trophies -- */
+.almanac-secret-deeds { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: 8px; }
+.almanac-secret-trophy { background: linear-gradient(165deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01)); border: 1px solid rgba(110, 231, 183, 0.14); border-radius: 10px; padding: 6px 8px; font-size: 0.68rem; display: flex; gap: 8px; align-items: center; color: var(--gt-text-dim); }
+.almanac-secret-trophy .almanac-icon { flex: 0 0 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+.almanac-secret-trophy .almanac-icon svg { width: 26px; height: 26px; }
+.almanac-secret-trophy.earned { border-color: rgba(255, 215, 0, 0.6); background: linear-gradient(165deg, rgba(255, 215, 0, 0.07), rgba(255, 215, 0, 0.02)); }
+.almanac-secret-trophy .secret-trophy-name { font-weight: bold; color: var(--gt-emerald-soft); }
+.almanac-secret-trophy .trophy-state { margin-left: auto; font-size: 0.62rem; color: #6b8a79; }
+.almanac-secret-trophy.earned .trophy-state { color: #ffd700; font-weight: bold; text-shadow: 0 1px 2px #000; }
+.almanac-secret-trophy:not(.earned) { filter: grayscale(1); opacity: 0.6; }
+
+/* -- Quest Blessings glyph row (06 §7.2): compact 5-glyph strip inside
+      .health-bars (bottom-left). Child of the audited container so the
+      container bounding box never grows beyond its reserved footprint
+      (height <= 22px, same pattern as #overdrive-indicator). -- */
+.blessings-row { display: flex; gap: 4px; margin-block: 2px 0; height: 20px; pointer-events: none; }
+.blessings-row .blessing-glyph { width: 20px; height: 20px; position: relative; }
+.blessings-row .blessing-glyph svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 1px 2px #000); }
+
+/* -- Quest riddle dialogue card (06 §7.2): sleek Elden-Ring-style card
+      above the hotbar, bottom-center. Auto-dismisses after 12s or on movement.
+      Full-width completion banner variant for QuestCompleted (3s). -- */
+#quest-dialogue-box { position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%); width: min(30rem, 46vw); background: linear-gradient(165deg, rgba(11, 28, 19, 0.94), rgba(6, 14, 10, 0.97)); border: 1px solid rgba(255, 215, 0, 0.5); border-radius: 12px; padding: 10px 16px; z-index: 12; pointer-events: none; backdrop-filter: blur(8px); box-shadow: 0 0 24px rgba(255, 215, 0, 0.12), 0 12px 32px rgba(0, 0, 0, 0.7); animation: quest-card-in 0.35s ease; }
+#quest-dialogue-box.hidden { display: none; }
+@keyframes quest-card-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+#quest-dialogue-box .quest-dialogue-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+#quest-dialogue-box .quest-dialogue-portrait { flex: 0 0 34px; height: 34px; }
+#quest-dialogue-box .quest-dialogue-portrait svg { display: block; width: 100%; height: 100%; }
+#quest-dialogue-box .quest-dialogue-title { color: var(--gt-emerald-soft); font-weight: bold; font-size: 0.88rem; letter-spacing: 0.03em; text-shadow: 0 1px 3px #000; }
+#quest-dialogue-box .quest-pips { margin-left: auto; display: flex; gap: 4px; }
+#quest-dialogue-box .quest-pips .pip { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.25); }
+#quest-dialogue-box .quest-pips .pip.lit { background: #ffd700; border-color: #ffd700; box-shadow: 0 0 6px rgba(255, 215, 0, 0.6); }
+#quest-dialogue-box .quest-riddle { color: #d9fbe9; font-style: italic; font-size: 0.82rem; line-height: 1.5; text-shadow: 0 1px 2px #000; }
+#quest-dialogue-box .quest-hint { margin-top: 5px; color: #8aa596; font-size: 0.62rem; }
+#quest-dialogue-box.blessed { border-color: #ffd700; background: linear-gradient(165deg, rgba(40, 32, 6, 0.94), rgba(22, 17, 4, 0.97)); }
+#quest-dialogue-box.blessed .quest-riddle { color: #ffe9b8; font-style: normal; font-weight: bold; letter-spacing: 0.02em; }
+
+/* Full-width quest-completed banner (QuestCompleted): 3s top-third strip. */
+#quest-completed-banner { position: absolute; top: 20vh; left: 0; right: 0; text-align: center; z-index: 13; pointer-events: none; font-size: 1.15rem; font-weight: 900; letter-spacing: 0.06em; color: #ffd700; text-shadow: 0 2px 6px #000, 0 0 18px rgba(255, 215, 0, 0.5); animation: quest-banner-in 0.4s ease; }
+@keyframes quest-banner-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }

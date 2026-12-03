@@ -72,6 +72,44 @@ const SECONDARY_TIPS = {
   "Gale Chakram": "🌪 POWER — Gale Chakram (20⚡ · 7s CD)\nStalker-line [R]: returning boomerang disc that hits on both passes and grants 1.5s of Overdrive speed.",
 };
 const el = (id) => document.getElementById(id);
+// Quest shrine bit order (QuestShrineKind::ALL order, blessing_bit 1<<0..1<<4).
+const QUEST_BIT_ORDER = ["DrownedBell", "AntlerGate", "AshKiln", "StormStone", "WeepingFont"];
+// Blessing display metadata (06 §2.1): name + flavor desc + accent per shrine.
+const BLESSING_META = {
+  DrownedBell: { blessing: "Tidebinder's Toll", desc: "The tide carries your steps along the salt rim.", accent: "#7fd4d9" },
+  AntlerGate: { blessing: "Leshy's Patience", desc: "Your saplings hasten toward fullness.", accent: "#4a7c2f" },
+  AshKiln: { blessing: "Kiln-Forged Bark", desc: "Your blows strike truer against the fire-carriers.", accent: "#808080" },
+  StormStone: { blessing: "Storm-Touched", desc: "The storm steadies your hands and your breath.", accent: "#cfe8ff" },
+  WeepingFont: { blessing: "Font's Purity", desc: "The marsh yields its green more generously.", accent: "#9acd32" },
+};
+
+// Quest Blessings / Talisman Echoes (06 §2.1/§2.3): compact 5-glyph row
+// inside .health-bars. Built once, toggled per bit via classList.
+function buildBlessingsRow() {
+  const row = el("blessings-row");
+  if (!row || row.children.length) return row;
+  for (const kind of QUEST_BIT_ORDER) {
+    const q = BLESSING_META[kind];
+    const g = document.createElement("span");
+    g.className = "blessing-glyph";
+    g.dataset.quest = kind;
+    g.innerHTML = shrineGlyphSvg(kind, q.accent);
+    g.title = `${q.blessing} — ${q.desc}`; // native tooltip (row is pointer-events:none)
+    row.appendChild(g);
+  }
+  return row;
+}
+function shrineGlyphSvg(kind, accent) {
+  // Compact 20x20 procedural shrine glyph matching the renderer silhouettes.
+  const paths = {
+    DrownedBell: `<path d="M10 3 C 7 5, 6 8, 6 11 L 14 11 C 14 8, 13 5, 10 3 Z" fill="${accent}"/><circle cx="10" cy="12.5" r="1.3" fill="${accent}"/><path d="M4 14 Q 10 16.5, 16 14" stroke="${accent}" stroke-width="1.2" fill="none"/>`,
+    AntlerGate: `<path d="M6 15 C 6 10, 4.5 8.5, 5.5 4 M9 15 C 9 11.5, 7.5 9.5, 8.5 6.5" stroke="${accent}" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M14 15 C 14 10, 15.5 8.5, 14.5 4 M11 15 C 11 11.5, 12.5 9.5, 11.5 6.5" stroke="${accent}" stroke-width="1.6" fill="none" stroke-linecap="round"/>`,
+    AshKiln: `<circle cx="10" cy="10" r="6.5" stroke="${accent}" stroke-width="1.4" fill="none" stroke-dasharray="3 2.2"/><circle cx="10" cy="10" r="2" fill="${accent}"/>`,
+    StormStone: `<path d="M11 2 L 6 10 H 9 L 7.5 17 L 14 8.5 H 10 Z" fill="${accent}"/>`,
+    WeepingFont: `<path d="M4 8.5 Q 10 15, 16 8.5 L 14.5 12.5 Q 10 16.5, 5.5 12.5 Z" fill="${accent}"/><circle cx="10" cy="5.5" r="1.2" fill="${accent}"/>`,
+  };
+  return `<svg viewBox="0 0 20 20" aria-hidden="true">${paths[kind] ?? `<circle cx="10" cy="10" r="5" fill="${accent}"/>`}</svg>`;
+}
 
 // Kill-feed wit layer (04 §3.4 CAUSE_VERB): client-side presentational PRNG
 // only — zero determinism impact; never shares strings with server barks.
@@ -230,6 +268,7 @@ export class HudController {
         overdrive.classList.remove("hidden"); }
       else overdrive.classList.add("hidden"); }
     this._updateHotbar(selfState);
+    this._updateBlessings(selfState);
     this._updateControlsGuide(selfState);
     this._updatePips(selfState.unlocked_pips, selfState.carbon_credits);
     this._updateClassShowcase(selfState);
@@ -289,6 +328,24 @@ export class HudController {
     { wood: 12, biomass: 4 },  // 3: Vine Wall
     { wood: 70, biomass: 30 }, // 4: Eco-Turret / Seed Mortar
   ];
+  /** Quest Blessings glyph row (06 §7.2): one compact glyph per set bit in
+   *  self_state.blessings. Echo attunements set the same blessing bits
+   *  server-side (50% strength), so the single mask covers both; the
+   *  echo_ready offer mask is deliberately NOT rendered (Q7: no HUD element
+   *  advertises a shrine until the player is standing at one). */
+  _updateBlessings(selfState) {
+    if (!this._blessingsRow) this._blessingsRow = buildBlessingsRow();
+    const row = this._blessingsRow;
+    if (!row) return;
+    const mask = selfState.blessings ?? 0;
+    row.classList.toggle("hidden", mask === 0);
+    if (mask === 0) return;
+    const glyphs = row.children;
+    for (let i = 0; i < glyphs.length; i++) {
+      glyphs[i].classList.toggle("hidden", (mask & (1 << i)) === 0);
+    }
+  }
+
   _updateHotbar(selfState) {
     const cls = this._className(selfState);
     const bioDiscount = cls === "BioEngineer" || cls === "BioArchitect";

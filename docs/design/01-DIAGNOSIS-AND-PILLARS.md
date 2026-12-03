@@ -2,7 +2,7 @@
 
 **Project:** Green Tech 2: Eco-Wars (*Lukomorye's Last Grove*)  
 **Phase:** Loop 1 Synthesis (Codebase Audit + Mastery Research + Collectibles Research)  
-**Status:** Complete — Feeds Loop 2 (Chainable Mechanics & Skill Ceiling)
+**Status:** Complete — Feeds Loop 2 (Chainable Mechanics & Skill Ceiling) — **implemented (M1–M4 landed, plus the supplemental milestone: Secondary Powers `[R]`, Power Cores, Guild Specialists, spatial audio)**
 
 ---
 
@@ -38,12 +38,14 @@ We do **not** add bloat or tutorial walls. Instead, we turn the **6 latent hooks
 | Cryo/Thorn Slow Economy (`combat.rs`) | Isolated 1.0–1.5s slows | **Combo Primer & Kite Engine:** Slowed targets take shatter/proc chains; Dash breaks slows *into* speed bursts |
 | Solar Energy Grid & Positional Auras (`config.rs`) | Flat +Energy/s & +15% speed | **Ley-Line Base Architecture:** Exposed power nodes that chain-overcharge turrets, shrines, and abilities |
 | Deterministic Luck Layer (`LORE.md §3`) | Random harvest bonus | **Informed Risk-Reward & Relics:** Contested Lucky Stumps, 1-slot rule-bending Relics, visible cursed bounties |
+| Lineage secondary power (`step.rs` `perform_use_secondary_power`) | *(absent pre-supplement)* | **Mid-cooldown combat verb feeding the combo-verb registry and turret overclock:** Thorn Lance / Arc Bolt / Gale Chakram (`[R]`, `20⚡ · 7 s CD`, `02` §2.5) |
+| Boss-faction harvesters (`EntityKind::{PyroSawyer, ShieldHarvester}`) | *(absent pre-supplement)* | **Power Core drop economy (Overdrive / ShieldCell / TeslaCharge)** making boss skirmishes self-funding — kill the specialist, collect the core, punish the next boss faster |
 
 ---
 
 ## 3. The 5 Pillars of Secret Mastery & Fun
 
-1. **The Physics Lawyer (Movement & Kinetic Tech):** A 5-layer movement stack (*Walk/Sprint → Rhythm-Hop → Knock-Surfing → Grove-Glide Build-Canceling → Flow-State Chaining*) emerging from one clean vector-impulse law.
+1. **The Physics Lawyer (Movement & Kinetic Tech):** A 5-layer movement stack (*Walk/Sprint → Rhythm-Hop → Knock-Surfing → Grove-Glide Build-Canceling → Flow-State Chaining*) emerging from one clean vector-impulse law — plus the `[R]` Secondary Power as part of the movement/combat verb set (a mid-cooldown lineage verb: Thorn Lance roots sprinters, Arc Bolt punishes clumps, Gale Chakram punishes corridors).
 2. **The Recursive Engine (Chainable "Legal Exploits"):** Every system's output can feed another system's input (*Tree → Energy → Ability → Mortar → Sapling → Aura*), bounded by geometric decay (`0.5×–0.7×` per hop, never infinite) and physical supply-chain vulnerabilities.
 3. **Thermostat Warfare (Weaponized Climate & Fever):** Players don't just *endure* Smog Haze, Acid Rain, or Gaia Bloom — they **manipulate** local and global Fever to trigger mutant blooms, camouflage poison traps, bait Mega-Lumberjacks into rival bases, or flash-cool for 4× harvest spikes.
 4. **Living Collectibles & Rule-Benders (Novelty Without Stat-Stick Creep):**
@@ -51,6 +53,7 @@ We do **not** add bloat or tutorial walls. Instead, we turn the **6 latent hooks
    - *Grove Genetics* (cross-bred Mutated Tree Strains that alter surrounding structures).
    - *Living Cryptids* (un-campable roaming Slavic entities like the Firebird, Koschei's Duck, Rusalka, Baba Yaga's Hut).
    - *Leshy's Almanac* (persistent, non-P2W discovery book & feat-only cosmetic prestige).
+   - *Power Core drops* (bounded, contestable, TTL-despawned living-world loot spilled by the Guild specialists — Pillar 5 contestability in the PvE economy).
 5. **Anti-Snowball & Counter-Knowledge (Secretly Competitive):** Power is loud and self-endangering. Cursed relics and 3-pip engines paint visible tells and attract bounties + Boss aggro; invisible Vine Snares hard-counter reckless 480 u/s speed-demons; dying drops tempo/loot, not permanent match pips.
 
 ---
