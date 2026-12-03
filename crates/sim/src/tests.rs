@@ -791,7 +791,7 @@ fn test_luck_mechanics_and_firebird_buff() {
             crate::grid::tile_of(px, py).1,
         );
         let lj = w.spawn_lumberjack(green_tech_protocol::EntityKind::RegularLumberjack, lx, ly);
-        let base_dmg = SproutClass::Sproutling.base_stats().0 as f32;
+        let base_dmg = SproutClass::Sproutling.melee_power() as f32;
         w.perform_primary_action(pid, lx, ly);
         let hp_after = w.entity(lj).map(|e| e.hp).unwrap_or(0);
         let dealt = 100usize.saturating_sub(hp_after as usize) as f32;

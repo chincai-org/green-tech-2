@@ -8,6 +8,8 @@
  * with `GT2_DEV_TEST=1`) to force every branch of the 06 §Leshy-Quests layer:
  *
  *   shrines   — teleport_to_shrine + [F] commune -> quest dialogue -> complete
+ *   npcs      — teleport_to_npc + [F] -> pilgrim_dialogue / watchman_challenge,
+ *                then a second shrine blessing (DrownedBell) -> grove_resonance
  *   cryptids  — spawn_cryptid_near -> entity + canvas pixels + almanac event
  *   relics    — drop_relic_near -> pickup -> selfState.relic + #relic-slot
  *   hybrids   — set_level 15 + trigger_hybrid_offer -> accept -> transformed
@@ -119,8 +121,8 @@ async function waitForServerReady(url, timeoutMs = 15000, serverProc) {
 }
 
 /** POST JSON to the dev-director endpoint and return the parsed body.
- * Supported command types: teleport_to_shrine, spawn_cryptid_near,
- * drop_relic_near, seed_strain_near, set_level, set_combo,
+ * Supported command types: teleport_to_shrine, teleport_to_npc,
+ * spawn_cryptid_near, drop_relic_near, seed_strain_near, set_level, set_combo,
  * set_god_mode, force_climate_event, trigger_hybrid_offer, complete_quest; plus the
  * top-level seed_almanac book/trophy seeding object. `player_id` may be
  * omitted from any command — the server auto-resolves the latest human. */
@@ -290,6 +292,141 @@ const SCENARIOS = {
     if (!blessingBit) issues.push("[SHRINES] AntlerGate blessing bit (blessings & 2) is not set in selfState");
     const shot = await screenshot("01-shrines.png");
     return { pass: checks.teleportOk && checks.nearestShrine && checks.questDialogueVisible && checks.questCompleted && checks.blessingBitAntlerGate, checks, screenshot: shot };
+  },
+
+  // --- npcs: teleport_to_npc + [F] for the Pilgrim & Watchman, then a -----
+  // --- second shrine blessing (DrownedBell) -> grove_resonance (07 §4) ---
+  npcs: async (ctx) => {
+    const { page, callDirector, screenshot, issues } = ctx;
+    const checks = {};
+
+    // 1. Mossbound Pilgrim: teleport next to it, press [F], expect a
+    //    pilgrim_dialogue event (owner-routed to this player, 07 §1.1).
+    const r1 = await callDirector(ctx.baseUrl, {
+      commands: [{ type: "teleport_to_npc", kind: "MossboundPilgrim" }],
+    });
+    checks.pilgrimTeleportOk = r1.ok;
+    if (!r1.ok) issues.push(`[NPCS] teleport_to_npc(MossboundPilgrim) rejected: HTTP ${r1.status}`);
+    // The entity must be in the live snapshot before [F] can target it.
+    const pilgrimNear = await waitPage(
+      page,
+      () => (window.__GT2?.snapshots?.latestSnapshot()?.entities || []).some((e) => e.kind?.WorldNpc === "MossboundPilgrim"),
+      6000
+    );
+    checks.pilgrimEntityInSnapshot = pilgrimNear;
+    if (!pilgrimNear) issues.push("[NPCS] no WorldNpc(MossboundPilgrim) entity in snapshots after teleport_to_npc");
+    // [F] commune through the real key handler. The Pilgrim starts
+    // paused AT the DrownedBell shrine (07 §1.2), so when it is still
+    // paused the shrine can win the "nearest commune target" tie and [F]
+    // routes there instead — so, like the shrines scenario, follow the
+    // keypress with a deterministic direct send to the Pilgrim's entity
+    // (a no-op when the keypress already reached it: the shared 1 s
+    // commune cooldown rejects the second send, the dialogue event is
+    // already in flight).
+    await page.keyboard.press("KeyF");
+    await page.evaluate(() => {
+      const snap = window.__GT2?.snapshots?.latestSnapshot();
+      const pilgrim = (snap?.entities || []).find((e) => e.kind?.WorldNpc === "MossboundPilgrim");
+      if (pilgrim) window.__GT2?.game?.net?.sendCommune?.(pilgrim.id);
+    });
+    const pilgrimDialogue = await waitPage(
+      page,
+      () => (window.__GT2?.telemetry?.eventsByType?.['pilgrim_dialogue'] ?? 0) > 0,
+      6000
+    );
+    checks.pilgrimDialogueEvent = pilgrimDialogue;
+    if (!pilgrimDialogue) issues.push("[NPCS] no pilgrim_dialogue event after [F] commune at the Mossbound Pilgrim");
+
+    // 2. Hollowed Watchman: teleport next to the post, press [F], expect
+    //    a watchman_challenge event (Dormant -> rouse, 07 §2.3).
+    const r2 = await callDirector(ctx.baseUrl, {
+      commands: [{ type: "teleport_to_npc", kind: "HollowedWatchman" }],
+    });
+    checks.watchmanTeleportOk = r2.ok;
+    if (!r2.ok) issues.push(`[NPCS] teleport_to_npc(HollowedWatchman) rejected: HTTP ${r2.status}`);
+    const watchmanNear = await waitPage(
+      page,
+      () => (window.__GT2?.snapshots?.latestSnapshot()?.entities || []).some((e) => e.kind?.WorldNpc === "HollowedWatchman"),
+      6000
+    );
+    checks.watchmanEntityInSnapshot = watchmanNear;
+    if (!watchmanNear) issues.push("[NPCS] no WorldNpc(HollowedWatchman) entity in snapshots after teleport_to_npc");
+    // The Pilgrim and the Watchman share the 30-tick (1 s) commune
+    // cooldown — clear it before the second [F].
+    await page.waitForTimeout(1200);
+    // [F] through the real key handler (the Watchman post is isolated —
+    // no shrine competes for the nearest target), then the same direct
+    // send fallback for determinism.
+    await page.keyboard.press("KeyF");
+    await page.evaluate(() => {
+      const snap = window.__GT2?.snapshots?.latestSnapshot();
+      const watchman = (snap?.entities || []).find((e) => e.kind?.WorldNpc === "HollowedWatchman");
+      if (watchman) window.__GT2?.game?.net?.sendCommune?.(watchman.id);
+    });
+    const watchmanChallenge = await waitPage(
+      page,
+      () => (window.__GT2?.telemetry?.eventsByType?.['watchman_challenge'] ?? 0) > 0,
+      6000
+    );
+    checks.watchmanChallengeEvent = watchmanChallenge;
+    if (!watchmanChallenge) issues.push("[NPCS] no watchman_challenge event after [F] commune at the Hollowed Watchman");
+
+    // 3. Grove Resonance (07 §4): two full shrine blessings flip
+    //    SelfHudState.grove_resonance on (per-snapshot; the 1 Hz scan
+    //    announces it; the HUD mirror is #grove-resonance-pill). The
+    //    scenario is self-contained: `complete_quest` is idempotent-safe
+    //    only when the stage is < 3, so grant the first blessing (AntlerGate)
+    //    only if this standalone run hasn't inherited it from `shrines`.
+    const blessingsBefore = await page.evaluate(
+      () => window.__GT2?.game?.selfState?.blessings ?? 0
+    );
+    if ((blessingsBefore & 2) === 0) {
+      const rFirst = await callDirector(ctx.baseUrl, {
+        commands: [{ type: "complete_quest", shrine: "AntlerGate" }],
+      });
+      if (!rFirst.ok) issues.push(`[NPCS] complete_quest(AntlerGate) rejected: HTTP ${rFirst.status}`);
+      await waitPage(
+        page,
+        () => ((window.__GT2?.game?.selfState?.blessings ?? 0) & 2) !== 0,
+        6000
+      );
+    }
+    // The second shrine (DrownedBell) is the resonance edge.
+    const r3 = await callDirector(ctx.baseUrl, {
+      commands: [{ type: "complete_quest", shrine: "DrownedBell" }],
+    });
+    checks.completeQuestOk = r3.ok;
+    if (!r3.ok) issues.push(`[NPCS] complete_quest(DrownedBell) rejected: HTTP ${r3.status}`);
+    const resonanceActive = await waitPage(
+      page,
+      () => window.__GT2?.game?.selfState?.grove_resonance === true,
+      8000
+    );
+    checks.groveResonanceActive = resonanceActive;
+    if (!resonanceActive) issues.push("[NPCS] selfState.grove_resonance never became true after the DrownedBell blessing");
+    const blessingBit = await page.evaluate(
+      () => (window.__GT2?.game?.selfState?.blessings ?? 0) & 1
+    );
+    checks.blessingBitDrownedBell = Boolean(blessingBit);
+    if (!blessingBit) issues.push("[NPCS] DrownedBell blessing bit (blessings & 1) is not set in selfState");
+    const pillVisible = await waitPage(
+      page,
+      () => { const p = document.getElementById('grove-resonance-pill'); return Boolean(p && !p.classList.contains('hidden') && p.offsetParent !== null); },
+      5000
+    );
+    checks.resonancePillVisible = pillVisible;
+    if (!pillVisible) issues.push("[NPCS] #grove-resonance-pill never became visible after grove resonance activated");
+
+    const shot = await screenshot("01b-npcs.png");
+    return {
+      pass:
+        checks.pilgrimTeleportOk && checks.pilgrimEntityInSnapshot && checks.pilgrimDialogueEvent &&
+        checks.watchmanTeleportOk && checks.watchmanEntityInSnapshot && checks.watchmanChallengeEvent &&
+        checks.completeQuestOk && checks.groveResonanceActive && checks.blessingBitDrownedBell &&
+        checks.resonancePillVisible,
+      checks,
+      screenshot: shot,
+    };
   },
 
   // --- cryptids: spawn near, entity in snapshot + pixels + events ----------
@@ -516,7 +653,7 @@ const SCENARIOS = {
   },
 };
 
-const BUILTIN_ORDER = ["shrines", "cryptids", "relics", "hybrids", "climate", "combo", "almanac"];
+const BUILTIN_ORDER = ["shrines", "npcs", "cryptids", "relics", "hybrids", "climate", "combo", "almanac"];
 
 /** Resolve --scenario into a list of runnable scenario objects. */
 function resolveScenarios(scenarioArg) {

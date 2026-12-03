@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use green_tech_protocol::{
     ClimateEvent, ComboRank, CryptidKind, EntityId, EntityKind, GameEventDto, HybridKind, PlayerId,
-    QuestShrineKind, RelicId, TreeStage, TreeStrain, MAX_LEVEL, TILE_SIZE,
+    QuestShrineKind, RelicId, TreeStage, TreeStrain, WorldNpcKind, MAX_LEVEL, TILE_SIZE,
 };
 
 use crate::config::{
@@ -41,6 +41,12 @@ pub enum DirectorCommand {
     TeleportToShrine {
         player_id: PlayerId,
         shrine: QuestShrineKind,
+    },
+    /// Teleports the player's Sprout 1.2 tiles west of a live World NPC
+    /// (the Pilgrim or the Watchman; clamped to the play bounds).
+    TeleportToNpc {
+        player_id: PlayerId,
+        kind: WorldNpcKind,
     },
     /// Spawns a cryptid a set number of tiles east of the player (the
     /// Cryptid Director concurrency cap still applies).
@@ -161,6 +167,39 @@ impl World {
                     summary: format!("teleported player {player_id} to {}", shrine.name()),
                     x: Some(s.x),
                     y: Some(s.y),
+                })
+            }
+            DirectorCommand::TeleportToNpc { player_id, kind } => {
+                // Locate the live `WorldNpc(kind)` entity: prefer the
+                // director roster's entity id, then fall back to a direct
+                // entity-arena scan (the Watchman re-allocates its entity
+                // on respawn).
+                let (nx, ny) = self
+                    .world_npcs
+                    .npcs
+                    .iter()
+                    .find(|n| n.kind == kind)
+                    .and_then(|n| self.entity(n.entity_id).map(|e| (e.x, e.y)))
+                    .or_else(|| {
+                        self.entities_iter()
+                            .find(|e| e.kind == EntityKind::WorldNpc(kind))
+                            .map(|e| (e.x, e.y))
+                    })
+                    .ok_or_else(|| "no_npc".to_string())?;
+                let (eid, _, _) = self.director_sprout(player_id)?;
+                let (x, y) = grid::clamp_to_world(
+                    nx - 1.2 * TILE_SIZE,
+                    ny,
+                    TILE_SIZE * 0.5,
+                );
+                self.director_move(eid, x, y);
+                Ok(DirectorOutcome {
+                    summary: format!(
+                        "teleported player {player_id} near {}",
+                        kind.name()
+                    ),
+                    x: Some(x),
+                    y: Some(y),
                 })
             }
             DirectorCommand::SpawnCryptidNear {
@@ -651,6 +690,43 @@ mod tests {
                 player_id: 9999,
                 x: 0.0,
                 y: 0.0
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn director_teleport_to_npc() {
+        let (mut w, pid) = world_with_human();
+        for kind in [WorldNpcKind::MossboundPilgrim, WorldNpcKind::HollowedWatchman] {
+            let (nx, ny) = w
+                .entities_iter()
+                .find(|e| e.kind == EntityKind::WorldNpc(kind))
+                .map(|e| (e.x, e.y))
+                .unwrap();
+            let out = w
+                .apply_director(DirectorCommand::TeleportToNpc {
+                    player_id: pid,
+                    kind,
+                })
+                .unwrap();
+            let (px, py) = sprout_pos(&w, pid);
+            assert_eq!((px, py), (out.x.unwrap(), out.y.unwrap()));
+            let d = (px - nx).hypot(py - ny);
+            assert!(
+                d <= crate::quest_shrines::COMMUNE_RANGE,
+                "{kind:?}: player at {d:.1} units from the npc (nx={nx}, px={px})"
+            );
+            assert!(
+                (0.0..=crate::config::WORLD_SIZE).contains(&px)
+                    && (0.0..=crate::config::WORLD_SIZE).contains(&py)
+            );
+        }
+
+        // Unknown player is rejected.
+        assert!(w
+            .apply_director(DirectorCommand::TeleportToNpc {
+                player_id: 9999,
+                kind: WorldNpcKind::MossboundPilgrim,
             })
             .is_err());
     }

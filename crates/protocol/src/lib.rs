@@ -250,19 +250,36 @@ impl SproutClass {
         }
     }
 
-    /// Combat stats `(max_hp, melee_damage)` (`DESIGN.md` §4 table).
+    /// Combat stats `(max_hp, melee_damage)` (300 base HP for Sproutling).
     pub fn base_stats(self) -> (u16, u16) {
         match self {
-            SproutClass::Sproutling => (100, 40),
-            SproutClass::Warden => (160, 45),
-            SproutClass::BioEngineer => (135, 40),
-            SproutClass::Raider => (125, 55),
-            SproutClass::GroveWarden => (240, 55),
-            SproutClass::BioArchitect => (200, 45),
-            SproutClass::Stalker => (180, 65),
-            SproutClass::GaiaTitan => (380, 75),
-            SproutClass::EcoMogul => (300, 55),
-            SproutClass::ApexStalker => (250, 80),
+            SproutClass::Sproutling => (300, 40),
+            SproutClass::Warden => (420, 45),
+            SproutClass::BioEngineer => (370, 40),
+            SproutClass::Raider => (350, 55),
+            SproutClass::GroveWarden => (560, 55),
+            SproutClass::BioArchitect => (480, 45),
+            SproutClass::Stalker => (440, 65),
+            SproutClass::GaiaTitan => (800, 75),
+            SproutClass::EcoMogul => (640, 55),
+            SproutClass::ApexStalker => (560, 80),
+        }
+    }
+
+    /// Legacy melee/chop base power (kept separate from `base_stats().0` max HP
+    /// so raising player base HP to 300 doesn't triple melee/chop damage).
+    pub const fn melee_power(self) -> u16 {
+        match self {
+            SproutClass::Sproutling => 100,
+            SproutClass::Warden => 160,
+            SproutClass::BioEngineer => 135,
+            SproutClass::Raider => 125,
+            SproutClass::GroveWarden => 240,
+            SproutClass::BioArchitect => 200,
+            SproutClass::Stalker => 180,
+            SproutClass::GaiaTitan => 380,
+            SproutClass::EcoMogul => 300,
+            SproutClass::ApexStalker => 250,
         }
     }
 
@@ -3329,16 +3346,16 @@ mod tests {
 
     #[test]
     fn test_sprout_class_stats_and_evolution_tree() {
-        assert_eq!(SproutClass::Sproutling.base_stats(), (100, 40));
-        assert_eq!(SproutClass::Warden.base_stats(), (160, 45));
-        assert_eq!(SproutClass::BioEngineer.base_stats(), (135, 40));
-        assert_eq!(SproutClass::Raider.base_stats(), (125, 55));
-        assert_eq!(SproutClass::GroveWarden.base_stats(), (240, 55));
-        assert_eq!(SproutClass::BioArchitect.base_stats(), (200, 45));
-        assert_eq!(SproutClass::Stalker.base_stats(), (180, 65));
-        assert_eq!(SproutClass::GaiaTitan.base_stats(), (380, 75));
-        assert_eq!(SproutClass::EcoMogul.base_stats(), (300, 55));
-        assert_eq!(SproutClass::ApexStalker.base_stats(), (250, 80));
+        assert_eq!(SproutClass::Sproutling.base_stats(), (300, 40));
+        assert_eq!(SproutClass::Warden.base_stats(), (420, 45));
+        assert_eq!(SproutClass::BioEngineer.base_stats(), (370, 40));
+        assert_eq!(SproutClass::Raider.base_stats(), (350, 55));
+        assert_eq!(SproutClass::GroveWarden.base_stats(), (560, 55));
+        assert_eq!(SproutClass::BioArchitect.base_stats(), (480, 45));
+        assert_eq!(SproutClass::Stalker.base_stats(), (440, 65));
+        assert_eq!(SproutClass::GaiaTitan.base_stats(), (800, 75));
+        assert_eq!(SproutClass::EcoMogul.base_stats(), (640, 55));
+        assert_eq!(SproutClass::ApexStalker.base_stats(), (560, 80));
         assert!(SproutClass::GaiaTitan.knockback_immune());
         assert!(!SproutClass::Sproutling.knockback_immune());
         assert_eq!(SproutClass::Warden.ability_cooldown_secs(), 14.0);

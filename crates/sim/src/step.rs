@@ -482,7 +482,7 @@ impl World {
         let (px, py, melee_cd, melee_dmg, class) = match self.entity(eid) {
             Some(e) => match &e.body {
                 EntityBody::Sprout { sprout_class, .. } => {
-                    let (dmg, _) = sprout_class.base_stats();
+                    let dmg = sprout_class.melee_power();
                     let cd = match &e.body {
                         EntityBody::Sprout { melee_cooldown, .. } => *melee_cooldown,
                         _ => 1.0,
@@ -915,7 +915,7 @@ impl World {
             wood,
             ((biomass as f32) * font_bonus).floor() as u16,
         );
-        let melee_dmg = player.sprout_class.base_stats().0;
+        let melee_dmg = player.sprout_class.melee_power();
         // Punchy 2-hit Young Tree / 3-hit Mature Tree chopping.
         let tree_dmg = (melee_dmg.saturating_mul(3)).max(55);
         let killed = self
