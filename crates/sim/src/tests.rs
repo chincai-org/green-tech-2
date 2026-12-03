@@ -1709,5 +1709,208 @@ fn test_deferred_evolution_rearms_next_gate() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Turret siege: unlimited turret cap + enemy-building destruction.
+// ---------------------------------------------------------------------------
+
+/// Turrets are uncapped for every class: a player can place 6+ Eco-Turrets
+/// (and 6+ more with the Bio-Architect class) without ever hitting a cap.
+#[test]
+fn test_turret_no_cap() {
+    use crate::config::structure_cap;
+    use green_tech_protocol::EntityKind;
+
+    // Policy check: the cap is u8::MAX for every class, turret or otherwise.
+    for class in [
+        SproutClass::Sproutling,
+        SproutClass::BioEngineer,
+        SproutClass::BioArchitect,
+        SproutClass::EcoMogul,
+        SproutClass::Warden,
+        SproutClass::GroveWarden,
+        SproutClass::GaiaTitan,
+        SproutClass::Raider,
+        SproutClass::Stalker,
+        SproutClass::ApexStalker,
+    ] {
+        assert_eq!(
+            structure_cap(class, HotbarSlot::Slot5Turret),
+            u8::MAX,
+            "{class:?} must have unlimited turrets"
+        );
+    }
+
+    let mut w = World::new(0x7C47);
+    let (pid, eid) = w.add_human_player(
+        "TurretSpammer".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (tx, ty) = crate::grid::tile_of(px, py);
+
+    // Each placement sets a 0.4s hotbar cooldown; tick the world between
+    // placements (13 ticks > 0.4s at 30 TPS) to let it elapse.
+    let mut placed = 0;
+    'search: for r in 2..=14i32 {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let cx = tx as i64 + dx as i64;
+                let cy = ty as i64 + dy as i64;
+                if !(0..green_tech_protocol::GRID_WIDTH as i64).contains(&cx)
+                    || !(0..green_tech_protocol::GRID_HEIGHT as i64).contains(&cy)
+                {
+                    continue;
+                }
+                if let Ok(id) = w.spawn_structure(pid, HotbarSlot::Slot5Turret, cx as u16, cy as u16)
+                {
+                    assert_eq!(w.entity(id).unwrap().kind, EntityKind::EcoTurret);
+                    placed += 1;
+                    if placed >= 6 {
+                        break 'search;
+                    }
+                    for _ in 0..13 {
+                        w.step(&[]);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        placed >= 6,
+        "expected to place 6+ Eco-Turrets with no cap, placed {placed}"
+    );
+    let turret_count = w
+        .entities_iter()
+        .filter(|e| {
+            e.kind == EntityKind::EcoTurret
+                && matches!(&e.body, crate::EntityBody::Structure { owner, .. } if *owner == pid)
+        })
+        .count();
+    assert!(
+        turret_count >= 6,
+        "world should hold 6+ owned turrets, found {turret_count}"
+    );
+}
+
+/// A player's Eco-Turret must acquire, shoot, and destroy an enemy building
+/// (base-versus-base siege): player 1's turret wears down player 2's
+/// VineWall until it is removed from the world.
+#[test]
+fn test_turret_destroys_enemy_building() {
+    use crate::config::{DT, ECO_TURRET_DAMAGE, ECO_TURRET_RANGE_TILES, VINE_WALL_HP};
+    use green_tech_protocol::{EntityKind, TILE_SIZE};
+
+    let mut w = World::new(0x51E6);
+    let (pid1, eid1) = w.add_human_player(
+        "Sieger".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let p = w.player_mut(pid1).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    let (p1x, p1y) = w.entity(eid1).map(|e| (e.x, e.y)).unwrap();
+    let (t1x, t1y) = crate::grid::tile_of(p1x, p1y);
+
+    // Player 1's Eco-Turret on a free tile near their sprout.
+    let (tur_x, tur_y) = w.find_free_tile_near(t1x, t1y, 4).expect("turret tile");
+    let turret_id = w
+        .spawn_structure(pid1, HotbarSlot::Slot5Turret, tur_x, tur_y)
+        .expect("turret placed");
+    let (tsx, tsy) = w.entity(turret_id).map(|e| (e.x, e.y)).unwrap();
+
+    // Player 2 joins and builds a VineWall (Slot4Wall with tech pips 0) at a
+    // fixed offset inside the turret's 12-tile range but far beyond the
+    // 14-tile build leash from player 1's sprout so it cannot be sniped by
+    // player 1's melee or spawn-safety nudges.
+    let (pid2, _eid2) = w.add_human_player(
+        "WallOwner".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Place the wall directly: give player 2 resources and build via API at
+    // the tile nearest the desired offset (5 tiles east of the turret).
+    let wall_tx = tur_x + 5;
+    let wall_ty = tur_y;
+    {
+        let p = w.player_mut(pid2).unwrap();
+        p.wood = 999;
+        p.biomass = 999;
+    }
+    // Teleport player 2's sprout next to the wall site (inside their own
+    // 14-tile build leash) so the placement is valid.
+    let eid2 = w.player(pid2).unwrap().entity_id.expect("player 2 sprout");
+    let (wx, wy) = crate::grid::tile_center(wall_tx, wall_ty);
+    if let Some(e) = w.entity_mut(eid2) {
+        e.x = wx;
+        e.y = wy;
+    }
+    let wall_tile = w
+        .find_buildable_tile_near(wall_tx, wall_ty, 2)
+        .or_else(|| w.find_free_tile_near(wall_tx, wall_ty, 2))
+        .expect("wall tile");
+    let wall_id = w
+        .spawn_structure(pid2, HotbarSlot::Slot4Wall, wall_tile.0, wall_tile.1)
+        .expect("enemy vine wall placed");
+    assert_eq!(w.entity(wall_id).unwrap().kind, EntityKind::VineWall);
+    assert_eq!(w.entity(wall_id).unwrap().max_hp, VINE_WALL_HP);
+    let (wsx, wsy) = w.entity(wall_id).map(|e| (e.x, e.y)).unwrap();
+    assert!(
+        dist_f32(tsx, tsy, wsx, wsy) <= TILE_SIZE * ECO_TURRET_RANGE_TILES,
+        "wall must be inside the turret's range ({} > {})",
+        dist_f32(tsx, tsy, wsx, wsy),
+        TILE_SIZE * ECO_TURRET_RANGE_TILES
+    );
+
+    // ~10 seconds at 30 TPS. The turret fires every 0.6s for 25 damage;
+    // VINE_WALL_HP = 450 needs ~18 hits ~= 11s, so step 15s to be safe.
+    let ticks = (15.0 / DT) as usize;
+    for _ in 0..ticks {
+        w.step(&[]);
+        // Keep player 2's sprout away so the turret prefers the wall (no
+        // enemy sprout closer than the wall) — re-pin it far away each tick.
+        if let Some(e) = w.entity_mut(eid2) {
+            e.x = (wsx + TILE_SIZE * 20.0).min(crate::config::WORLD_SIZE - 10.0);
+            e.y = wsy;
+        }
+        if let Some(e) = w.entity_mut(eid1) {
+            e.x = (tsx - TILE_SIZE * 20.0).max(10.0);
+            e.y = tsy;
+        }
+        if w.entity(wall_id).is_none() {
+            break;
+        }
+    }
+    let destroyed = w.entity(wall_id).is_none();
+    let wall_hp_left = w.entity(wall_id).map(|e| e.hp).unwrap_or(0);
+    assert!(
+        destroyed || (wall_hp_left as usize) < VINE_WALL_HP as usize - ECO_TURRET_DAMAGE as usize,
+        "enemy wall must be damaged/destroyed: hp left = {wall_hp_left}/{VINE_WALL_HP}"
+    );
+    assert!(
+        destroyed,
+        "enemy wall must be fully destroyed within ~15s (turret damage {ECO_TURRET_DAMAGE} per shot), hp left = {wall_hp_left}/{VINE_WALL_HP}"
+    );
+}
+
+/// Squared-safe euclidean distance helper for tests.
+fn dist_f32(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
+}
+
 
 

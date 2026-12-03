@@ -172,9 +172,7 @@ pub const TURRET_PROJECTILE_RADIUS: f32 = 4.0;
 
 /// Bio-Engineer / Bio-Architect / Eco-Mogul build cost reduction (`-20%`).
 pub const BIO_BUILD_COST_FACTOR: f32 = 0.8;
-/// Bio-Architect structure caps: turret `2 -> 4`, station `3 -> 5`.
-pub const TURRET_CAP_BASE: u8 = 2;
-pub const TURRET_CAP_ARCHITECT: u8 = 4;
+/// Bio-Architect structure cap: station `3 -> 5` (turrets are unlimited).
 pub const STATION_CAP_BASE: u8 = 3;
 pub const STATION_CAP_ARCHITECT: u8 = 5;
 /// Grove Warden structure armor aura (`+25%` effective HP within 8 tiles).
@@ -476,8 +474,9 @@ pub fn structure_cap(player_class: SproutClass, slot: HotbarSlot) -> u8 {
     match (player_class, slot) {
         (SproutClass::BioArchitect, HotbarSlot::Slot2PoliceStation) => STATION_CAP_ARCHITECT,
         (_, HotbarSlot::Slot2PoliceStation) => STATION_CAP_BASE,
-        (SproutClass::BioArchitect, HotbarSlot::Slot5Turret) => TURRET_CAP_ARCHITECT,
-        (_, HotbarSlot::Slot5Turret) => TURRET_CAP_BASE,
+        // Turrets are unlimited for every class; only police stations
+        // remain capped (DESIGN.md-era per-class turret caps removed).
+        (_, HotbarSlot::Slot5Turret) => u8::MAX,
         _ => u8::MAX,
     }
 }

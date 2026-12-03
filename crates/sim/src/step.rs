@@ -1593,11 +1593,19 @@ impl World {
                     } else {
                         let in_range =
                             dist(p.x, p.y, e.x, e.y) <= p.radius + e.radius();
-                        // Friendly turret/police shots hit Lumberjacks and enemy
-                        // Sprouts (owner-relative PvP defense).
+                        // Friendly turret/police shots hit Lumberjacks, enemy
+                        // Sprouts (owner-relative PvP defense), and enemy
+                        // buildings (owner-relative siege).
                         let enemy_sprout = e.kind == EntityKind::Sprout
                             && e.body.owner() != Some(p.owner);
-                        if (e.kind.is_lumberjack_faction() || enemy_sprout) && in_range {
+                        let enemy_structure = e.kind.is_structure()
+                            && e.body.owner().is_some()
+                            && e.body.owner() != Some(p.owner);
+                        if (e.kind.is_lumberjack_faction()
+                            || enemy_sprout
+                            || enemy_structure)
+                            && in_range
+                        {
                             hit = Some((id, 0));
                             break;
                         }
@@ -1620,6 +1628,9 @@ impl World {
                     } else {
                         e.kind.is_lumberjack_faction()
                             || (e.kind == EntityKind::Sprout
+                                && e.body.owner() != Some(p.owner))
+                            || (e.kind.is_structure()
+                                && e.body.owner().is_some()
                                 && e.body.owner() != Some(p.owner))
                     };
                     if enemy {
@@ -3605,14 +3616,19 @@ impl World {
                     } else {
                         TILE_SIZE * ECO_TURRET_RANGE_TILES
                     };
-                    // Turrets target the nearest Lumberjack OR the nearest
-                    // enemy Sprout (base-defense PvP), whichever is closer.
+                    // Turrets target the nearest Lumberjack, the nearest
+                    // enemy Sprout (base-defense PvP), or the nearest enemy
+                    // building (siege), whichever is closest.
                     let target = self
                         .nearest_lumberjack(sx, sy, range)
                         .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty)))
                         .into_iter()
                         .chain(
                             self.nearest_enemy_sprout(sx, sy, range, owner)
+                                .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty))),
+                        )
+                        .chain(
+                            self.nearest_enemy_structure(sx, sy, range, owner)
                                 .map(|(tx, ty)| (tx, ty, dist(sx, sy, tx, ty))),
                         )
                         .min_by(|a, b| {
@@ -3817,6 +3833,31 @@ impl World {
             .into_iter()
             .filter_map(|id| self.entity(id))
             .filter(|e| e.kind == EntityKind::Sprout && e.body.owner() != Some(owner))
+            .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
+            .filter(|&(_, _, d)| d <= range)
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(sx, sy, _)| (sx, sy))
+    }
+
+    /// Nearest live enemy (not `owner`-owned) building position within
+    /// `range`, for turret base-versus-base siege targeting.
+    fn nearest_enemy_structure(
+        &self,
+        x: f32,
+        y: f32,
+        range: f32,
+        owner: PlayerId,
+    ) -> Option<(f32, f32)> {
+        self.grid
+            .query_radius(x, y, range)
+            .into_iter()
+            .filter_map(|id| self.entity(id))
+            .filter(|e| {
+                e.kind.is_structure()
+                    && e.body.owner().is_some()
+                    && e.body.owner() != Some(owner)
+                    && e.hp > 0
+            })
             .map(|e| (e.x, e.y, dist(x, y, e.x, e.y)))
             .filter(|&(_, _, d)| d <= range)
             .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))

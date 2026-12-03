@@ -7,6 +7,10 @@ const EQUIP_SLOT_BY_CATEGORY = {
 const el = (id) => document.getElementById(id);
 const uuid = () => (crypto.randomUUID && crypto.randomUUID())
   || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+// P1 XSS fix: catalog/profile strings are server data — escape before innerHTML.
+const esc = (s) => String(s ?? "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 export class ModalController {
   constructor(netClient, onProfileUpdated, almanacStore = null) {
@@ -99,10 +103,11 @@ export class ModalController {
       const usd = sku.price_usd_cents != null
         ? `$${(sku.price_usd_cents / 100).toFixed(2)} (Sandbox Card)` : "";
       const credits = sku.price_credits != null ? `${sku.price_credits} ⚗` : "";
+      const catChip = sku.category ? `<span class="sku-cat">${esc(sku.category)}</span>` : "";
       card.innerHTML = `
-        <h4>${sku.display_name}</h4>
-        <div class="sku-desc">${sku.description}</div>
-        <div class="sku-price">${usd} ${credits}</div>`;
+        <h4>${esc(sku.display_name)}${catChip}</h4>
+        <div class="sku-desc">${esc(sku.description)}</div>
+        <div class="sku-price">${esc(usd)} ${esc(credits)}</div>`;
       const buy = document.createElement("button");
       buy.className = "btn-buy";
       buy.textContent = sku.price_usd_cents != null ? "Buy (Sandbox Card)" : "Buy";
@@ -137,8 +142,9 @@ export class ModalController {
       const isEquipped = equipped[EQUIP_SLOT_BY_CATEGORY[sku.category]] === sku.sku;
       const card = document.createElement("div");
       card.className = "locker-card";
-      card.innerHTML = `<h4>${sku.display_name}</h4>
-        <div class="sku-desc">${sku.description}</div>`;
+      const catChip = sku.category ? `<span class="sku-cat">${esc(sku.category)}</span>` : "";
+      card.innerHTML = `<h4>${esc(sku.display_name)}${catChip}</h4>
+        <div class="sku-desc">${esc(sku.description)}</div>`;
       const btn = document.createElement("button");
       btn.className = "btn-equip" + (isEquipped ? " equipped" : "");
       btn.textContent = !isOwned ? "🔒 Locked (buy in Store)"
@@ -163,7 +169,7 @@ export class ModalController {
       const div = document.createElement("div");
       div.className = "bp-tier";
       div.innerHTML = `<span class="tier-no">Tier ${tier.tier}</span>
-        <div>${tier.reward_name}</div>`;
+        <div>${esc(tier.reward_name)}</div>`;
       const btn = document.createElement("button");
       btn.className = "btn-claim";
       btn.textContent = "Claim";

@@ -21,7 +21,8 @@ const PIPE_BRANCHES = ["Grove", "Law", "Tech"];
 const BRANCH_EMOJI = { Grove: "🌳", Law: "🚓", Tech: "⚡" };
 // Pip costs per DESIGN.md: Pip 1 = 40, Pip 2 = 80, Pip 3 = 140 Carbon Credits.
 const PIP_COSTS = [40, 80, 140];
-const CONTROLS_LINE = "WASD · Shift Sprint · Click/E Chop · 1–5 Build · Space Skill · G Relic · B Store";
+// Controls line with <kbd> keycap styling (client/style.css #controls-guide kbd).
+const CONTROLS_LINE = "<kbd>WASD</kbd> · <kbd>Shift</kbd> Sprint · <kbd>Click</kbd>/<kbd>E</kbd> Chop · <kbd>1–5</kbd> Build · <kbd>Space</kbd> Skill · <kbd>G</kbd> Relic · <kbd>B</kbd> Store";
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 // Hover tooltips per side-box branch row (DESIGN.md §3.2 pip effects).
 // Used as the native `title` fallback and as CSS ::after tooltip text.
@@ -110,7 +111,7 @@ export class HudController {
     if (el("controls-guide")) return;
     const guide = document.createElement("div");
     guide.id = "controls-guide";
-    const mk = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; return d; };
+    const mk = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.innerHTML = text; return d; };
     const objective = mk("guide-objective", "🌱 Chop trees to gather wood");
     guide.append(mk("guide-controls", CONTROLS_LINE), objective);
     document.body.appendChild(guide); this._objectiveEl = objective;
