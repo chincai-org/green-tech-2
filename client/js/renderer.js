@@ -32,7 +32,7 @@ const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, Gold
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
 const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
-const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6, QuestShrine: 4 };
+const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6, QuestShrine: 4, WorldNpc: 5 };
 // PowerCore pickup palettes: orb/glow/ring per PowerCoreKind (gold / cyan / violet).
 const CORE_STYLE = {
   Overdrive: { orb: "#ffd700", glow: "rgba(255,215,0,0.30)", ring: "#ffd700" },
@@ -337,9 +337,11 @@ export class Renderer {
       const cryptid = e.kind?.Cryptid; // EntityKind::Cryptid(k) wire form
       const core = e.kind?.PowerCore; // EntityKind::PowerCore(k) wire form
       const shrine = e.kind?.QuestShrine; // EntityKind::QuestShrine(k) wire form
+      const npc = e.kind?.WorldNpc; // EntityKind::WorldNpc(k) wire form (07 §1.1)
       if (cryptid) this._cryptid(ctx, e, s, cryptid, now);
       else if (core) this._powerCore(ctx, e, s, core, now);
       else if (shrine) this._questShrine(ctx, e, s, shrine, now, state);
+      else if (npc) this._worldNpc(ctx, e, s, npc, now, state);
       else switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
@@ -359,8 +361,8 @@ export class Renderer {
       if (e.poisoned) this._dot(ctx, s, "#8a2be2", -8);
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
-  /** Sort/draw key: Cryptid(k)/PowerCore(k)/QuestShrine(k) collapse for the ORDER table. */
-  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind?.QuestShrine ? "QuestShrine" : e.kind; }
+  /** Sort/draw key: Cryptid(k)/PowerCore(k)/QuestShrine(k)/WorldNpc(k) collapse for the ORDER table. */
+  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind?.QuestShrine ? "QuestShrine" : e.kind?.WorldNpc ? "WorldNpc" : e.kind; }
   _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
     const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
@@ -530,6 +532,9 @@ export class Renderer {
       ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-4, -7); ctx.lineTo(-1, 0); ctx.lineTo(-4, 7); ctx.closePath();
       ctx.fillStyle = "rgba(255,215,0,0.9)"; ctx.fill(); ctx.restore();
       if (this.swingTimer > 0) this._swingArc(ctx, s);
+      // Grove Resonance (07 §4): subtle golden-emerald breathing foot ring
+      // while 2+ full Quest Blessings are active.
+      if (state?.self_state?.grove_resonance) this._groveResonanceRing(ctx, s, now0());
       if ((state?.self_state?.overdrive_secs_remaining ?? 0) > 0) this._overdriveAura(ctx, s, size, now0(), state.self_state.overdrive_secs_remaining); }
     if (skin === "skin_daisy") this._queueAura(s.x, s.y, 30, "rgba(255,255,200,0.35)");
     if (skin === "skin_solar_knight") this._queueAura(s.x, s.y, 32, "rgba(0,229,255,0.3)");
@@ -1063,6 +1068,166 @@ export class Renderer {
       ctx.strokeText(txt, s.x, s.y + 38); ctx.fillStyle = acc; ctx.fillText(txt, s.x, s.y + 38);
       ctx.restore(); }
   }
+
+  /** World NPC (07 §1.3/§2): the Mossbound Pilgrim (hooded mossy
+   *  wanderer, staff, glowing amber lantern) and the Hollowed Watchman
+   *  (rusted-bark sentinel — dormant amber lantern vs awakened
+   *  crimson-gold rage). Nameplate + [F] rune ring within 2.5 tiles. */
+  _worldNpc(ctx, e, s, kind, now, state) {
+    const t = now * 0.001;
+    const self = state?.entities?.find?.((en) => en.id === state?.self_state?.entity_id);
+    const near = !!self && Math.hypot(self.x - e.x, self.y - e.y) <= 160; // TILE_SIZE * 2.5
+    // Awakened detect: `npc_phase` (07 §1.1 item 3) when present; the
+    // director-mirrored duel HP (entity hp 1/1 while dormant, 1400 while
+    // Awakened, 07 §2.4) is the fallback on wires without the phase field.
+    const awakened = (e.npc_phase ?? 0) >= 2 || e.max_hp > 1;
+    const acc = kind === "HollowedWatchman" ? (awakened ? "#ff7b25" : "#8a9bb5") : "#d9c48a";
+    if (kind === "HollowedWatchman") this._hollowedWatchman(ctx, e, s, now, awakened);
+    else this._mossboundPilgrim(ctx, e, s, now);
+    // Nameplate (server sets label = npc.name(), 07 §1.1 item 3).
+    const name = e.label || (kind === "HollowedWatchman" ? "Hollowed Watchman" : "Mossbound Pilgrim");
+    ctx.save(); ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+    ctx.strokeText(name, s.x, s.y - 46);
+    ctx.fillStyle = "#eaffea"; ctx.fillText(name, s.x, s.y - 46); ctx.restore();
+    // [F] rune ring: only while the LOCAL sprout is within 2.5 tiles.
+    if (near) {
+      const label = kind === "HollowedWatchman" ? "[F] Challenge" : "[F] Offer Tithe";
+      const pulse = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+      ctx.save(); ctx.strokeStyle = acc; ctx.shadowColor = acc; ctx.shadowBlur = 10 * pulse;
+      ctx.lineWidth = 2.5; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -(now * 0.02) % 17;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 32, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.shadowBlur = 0; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(label, s.x, s.y + 40); ctx.fillStyle = acc; ctx.fillText(label, s.x, s.y + 40);
+      ctx.restore(); } }
+
+  /** Mossbound Pilgrim silhouette (07 §1.3, W1 — zero binary assets):
+   *  hooded moss-shrouded traveler, walking staff, amber lantern that
+   *  glows and sways with the 6 s shrine-pause breath. */
+  _mossboundPilgrim(ctx, e, s, now) {
+    const t = now * 0.001;
+    const acc = "#d9c48a"; // worn-gold lichen
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, 20, 7, 0, 0, 6.284); ctx.fill();
+    // Soft mossy presence aura
+    this._queueAura(s.x, s.y, 34, this._hexA(acc, 0.14));
+    ctx.save();
+    const sway = Math.sin(t * 1.6) * 0.05; // slow walking sway
+    ctx.translate(s.x, s.y); ctx.rotate(sway);
+    // Walking staff (right hand)
+    ctx.strokeStyle = "#5a4a23"; ctx.lineWidth = 3; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(14, 16); ctx.lineTo(18, -34); ctx.stroke();
+    // Cloak silhouette: hood + tapering robe
+    ctx.fillStyle = "#3a5f4a"; ctx.strokeStyle = "#2a4034"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-16, 16); ctx.quadraticCurveTo(-14, -14, -6, -26);
+    ctx.quadraticCurveTo(0, -34, 6, -26); ctx.quadraticCurveTo(14, -14, 16, 16);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Moss patches on the cloak (the "mossbound" reading)
+    ctx.fillStyle = "rgba(74,124,47,0.65)";
+    for (const [mx, my, r] of [[-9, -4, 4], [8, 2, 3.5], [-4, 9, 3], [10, -12, 2.6]]) {
+      ctx.beginPath(); ctx.arc(mx, my, r, 0, 6.284); ctx.fill(); }
+    // Hood shadow + pale face slit
+    ctx.fillStyle = "rgba(10,20,14,0.8)";
+    ctx.beginPath(); ctx.ellipse(0, -24, 8, 7, 0, 0, 6.284); ctx.fill();
+    ctx.fillStyle = "rgba(234,255,234,0.55)";
+    ctx.fillRect(-3, -25, 6, 2.5);
+    ctx.restore();
+    // Glowing amber lantern on the staff (swinging softly)
+    const lx = s.x + 19, ly = s.y - 30 + Math.sin(t * 2.2) * 2;
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 2.2));
+    this._queueAura(lx, ly, 12 * pulse, `rgba(217,196,138,${(0.30 * pulse).toFixed(2)})`);
+    ctx.save();
+    ctx.strokeStyle = "#5a4a23"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(lx, ly - 6); ctx.lineTo(lx, ly - 10); ctx.stroke(); // lantern hook
+    ctx.fillStyle = "rgba(255,223,120,0.95)"; ctx.strokeStyle = acc; ctx.lineWidth = 1.2;
+    ctx.shadowColor = acc; ctx.shadowBlur = 8 * pulse;
+    ctx.beginPath();
+    ctx.moveTo(lx - 4, ly - 5); ctx.lineTo(lx + 4, ly - 5); ctx.lineTo(lx + 3.4, ly + 5); ctx.lineTo(lx - 3.4, ly + 5);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore(); }
+
+  /** Hollowed Watchman silhouette (07 §2, W1): ancient rusted-bark
+   *  sentinel kneeling dormant at the collapsed post base — dormant shows
+   *  a faint amber lantern pulse; awakened (phase 2) burns crimson-gold
+   *  with ember eyes and crackling bark. */
+  _hollowedWatchman(ctx, e, s, now, awakened) {
+    const t = now * 0.001;
+    const acc = awakened ? "#ff7b25" : "#8a9bb5"; // cold iron-blue dormant / ember awake
+    const lantern = awakened ? "#ffd27b" : "#c9a86a";
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, 26, 9, 0, 0, 6.284); ctx.fill();
+    this._queueAura(s.x, s.y, 38, this._hexA(acc, awakened ? 0.22 : 0.12));
+    ctx.save();
+    // Collapsed watch-tower silhouette behind the sentinel (07 §2.1)
+    ctx.strokeStyle = "rgba(74,90,117,0.75)"; ctx.lineWidth = 4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-26, 18); ctx.lineTo(-20, -20); ctx.lineTo(-27, -34); ctx.stroke(); // leaning broken pillar
+    ctx.beginPath(); ctx.moveTo(24, 18); ctx.lineTo(19, -12); ctx.lineTo(26, -24); ctx.stroke();
+    ctx.strokeStyle = "rgba(74,90,117,0.5)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-23, -22); ctx.lineTo(21, -16); ctx.stroke(); // fallen crossbeam
+    // Rusted-bark armored body: broad hulk with plated bark
+    const breathe = awakened ? 1 + 0.04 * Math.sin(t * 6.0) : 1 + 0.015 * Math.sin(t * 1.57);
+    ctx.fillStyle = awakened ? "#5a3a2a" : "#4a5a64";
+    ctx.strokeStyle = "#2a3a44"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-19 * breathe, 18); ctx.quadraticCurveTo(-17 * breathe, -12, -8 * breathe, -28);
+    ctx.quadraticCurveTo(0, -36 * breathe, 8 * breathe, -28); ctx.quadraticCurveTo(17 * breathe, -12, 19 * breathe, 18);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Bark plate seams (the rusted read)
+    ctx.strokeStyle = "rgba(138,155,181,0.45)"; ctx.lineWidth = 1.4;
+    for (const dy of [-18, -8, 2, 12]) {
+      ctx.beginPath(); ctx.moveTo(-16, dy); ctx.lineTo(16, dy); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(160,90,40,0.5)"; // rust streaks
+    for (const [rx, ry] of [[-10, -22], [9, -14], [-6, 4]]) {
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx + 1, ry + 8); ctx.stroke(); }
+    // Helmet visor slit + eyes
+    ctx.fillStyle = "rgba(15,22,28,0.9)";
+    ctx.beginPath(); ctx.ellipse(0, -26, 8.5, 5.5, 0, 0, 6.284); ctx.fill();
+    const eye = awakened ? "#ff4500" : "rgba(207,232,255,0.5)";
+    ctx.fillStyle = eye;
+    if (awakened) { ctx.shadowColor = "#ff4500"; ctx.shadowBlur = 8; }
+    ctx.fillRect(-5.4, -27.5, 3.4, 2.6); ctx.fillRect(2.0, -27.5, 3.4, 2.6);
+    ctx.shadowBlur = 0;
+    ctx.restore();
+    // Chest lantern: dormant amber 0.25 Hz pulse / awakened blazing
+    const pulse = awakened ? 0.75 + 0.25 * Math.abs(Math.sin(t * 6.0)) : 0.45 + 0.35 * Math.abs(Math.sin(t * 1.57));
+    this._queueAura(s.x, s.y - 8, 12 * pulse, `rgba(${awakened ? "255,123,37" : "201,168,106"},${(0.28 * pulse).toFixed(2)})`);
+    ctx.save();
+    ctx.fillStyle = lantern; ctx.strokeStyle = acc; ctx.lineWidth = 1.4;
+    ctx.shadowColor = lantern; ctx.shadowBlur = (awakened ? 12 : 6) * pulse;
+    ctx.beginPath();
+    ctx.moveTo(s.x - 4, s.y - 11); ctx.lineTo(s.x + 4, s.y - 11);
+    ctx.lineTo(s.x + 3.4, s.y - 3); ctx.lineTo(s.x - 3.4, s.y - 3);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    // Awakened duel fury: ember sparks orbiting the body
+    if (awakened) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 6; i++) {
+        const a = t * 3.0 + i * 1.047, rr = 30 + 4 * Math.sin(t * 4 + i);
+        ctx.fillStyle = `rgba(255,123,37,${(0.35 + 0.4 * Math.abs(Math.sin(t * 5 + i))).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * rr, s.y - 8 + Math.sin(a) * rr * 0.7, 2, 0, 6.284); ctx.fill(); }
+      ctx.restore(); } }
+
+  /** Grove Resonance (07 §4): subtle 1.4 Hz breathing golden-emerald
+   *  double ring at the local sprout's feet, driven by
+   *  SelfHudState.grove_resonance. */
+  _groveResonanceRing(ctx, s, now) {
+    const t = (now % 714) / 714; // one 1.4 Hz breath cycle
+    const breathe = 0.5 + 0.5 * Math.sin(t * 6.284);
+    const alpha = (0.35 * breathe).toFixed(2);
+    ctx.save();
+    ctx.lineWidth = 2.5;
+    // Inner gold ring hugging the feet
+    ctx.strokeStyle = `rgba(255,215,0,${alpha})`;
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 16, 26 + 5 * breathe, 11 + 2 * breathe, 0, 0, 6.284); ctx.stroke();
+    // Outer emerald echo ring
+    ctx.strokeStyle = `rgba(80,250,123,${(0.3 * breathe).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(s.x, s.y, 34 + 6 * breathe, 0, 6.284); ctx.stroke();
+    ctx.restore(); }
 
   _powerCore(ctx, e, s, coreKind, now) { // Power Core pickup: pulsing crystal orb + rotating ring + compact label
     const st = CORE_STYLE[coreKind] || CORE_STYLE.Overdrive;

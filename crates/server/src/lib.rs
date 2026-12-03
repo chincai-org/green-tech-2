@@ -82,18 +82,28 @@ async fn almanac_handler(
                 axum::Json(serde_json::json!({ "error": "missing session token" })),
             )
         })?;
-    let resp = state.db.get_almanac_response(token).map_err(|e| {
+    let mut resp = state.db.get_almanac_response(token).map_err(|e| {
         (
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
-    resp.map(axum::Json).ok_or_else(|| {
-        (
+    let Some(resp) = resp.as_mut() else {
+        return Err((
             axum::http::StatusCode::UNAUTHORIZED,
             axum::Json(serde_json::json!({ "error": "invalid session token" })),
-        )
-    })
+        ));
+    };
+    // Live discovery visibility (07 §5): merge this user's in-match
+    // accumulation (entries + secret badges earned this match) into the
+    // SQLite-backed response so the Almanac reflects discoveries
+    // IMMEDIATELY, without waiting for the disconnect flush.
+    if let Ok(uid) = state.db.get_session_user_id(token) {
+        if let (Some(uid), Ok(live)) = (uid, state.match_discoveries.lock()) {
+            live.merge_live_into_response(uid, resp);
+        }
+    }
+    Ok(axum::Json(resp.clone()))
 }
 
 async fn ratings_handler(

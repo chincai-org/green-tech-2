@@ -2,7 +2,7 @@
 
 **Project:** Green Tech 2: Eco-Wars (*Lukomorye's Last Grove*)
 **Role:** Master index, executive synthesis, and binding cross-reference for the entire design corpus.
-**Status:** **Authoritative (synced to the as-built code).** This document is the executive layer; the four numbered specs below it are the implementation layer. Where this document and a numbered spec disagree on a *number*, the numbered spec wins. Where they disagree on *direction*, this document wins. Loop 2–4 core content has shipped (M1–M4 plus the supplemental milestone: Secondary Powers `[R]`, Power Cores, Guild Specialists, spatial audio); the open extension is the Open-World Secret Quests & Talisman Blessings expansion (`06-LESHY-QUESTS-AND-EXPANSION.md`).
+**Status:** **Authoritative (synced to the as-built code).** This document is the executive layer; the four numbered specs below it are the implementation layer. Where this document and a numbered spec disagree on a *number*, the numbered spec wins. Where they disagree on *direction*, this document wins. Loop 2–4 core content has shipped (M1–M4 plus the supplemental milestone: Secondary Powers `[R]`, Power Cores, Guild Specialists, spatial audio); the open extensions are the Open-World Secret Quests & Talisman Blessings expansion (`06-LESHY-QUESTS-AND-EXPANSION.md`) and the Wandering NPCs & World Secrets layer (`07-WANDERING-NPCS-AND-WORLD-SECRETS.md`: the Mossbound Pilgrim, the Hollowed Watchman optional duel boss, minimap Site-of-Grace pins, Grove Resonance, spawn grace, and Almanac visibility polish).
 **Readership:** Product/lead review (Parts 1, 2, 4, 6), Rust & client implementers (Parts 3, 5, 6), the Adversarial Milestone Critic (all of it).
 
 ---
@@ -64,6 +64,7 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | 6 Hybrid Evolutions | `03` §4 |
 | Almanac (60 entries) + trophies + schema | `03` §5 |
 | Open-World Secret Quests, Talisman Blessings & secret trophies | `06-LESHY-QUESTS-AND-EXPANSION.md` (supplemental to `03`) |
+| Wandering World NPCs (Mossbound Pilgrim, Hollowed Watchman duel), Site-of-Grace minimap pins, Grove Resonance, spawn grace, Almanac visibility polish | `07-WANDERING-NPCS-AND-WORLD-SECRETS.md` (supplemental to `03`/`06`) |
 | Procedural art/audio specs + performance budget | `03` §6–§7 |
 | Lore codex, voice bible, five powers | `04` Part 1 |
 | Boss phase frames (CEO, Mega-Lumberjack) | `04` Part 2 §2 |
@@ -94,6 +95,7 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | Power Core Pickups | 3 kinds | `Overdrive` (+35% attack rate, 8 s) · `ShieldCell` (+80 shield) · `TeslaCharge` (+50 energy, cooldown reset) | `02` §4.6 (supplemental) |
 | Secondary Powers (`[R]`) | 3 lineage verbs | Thorn Lance (Guardian) · Arc Bolt (Bio) · Gale Chakram (Stalker) — `20⚡ · 7 s CD` | `02` §2.5 (supplemental) |
 | Open-World Secret Quests | 5 shrines | Drowned Bell · Antler Gate · Ash Kiln · Storm Stone · Weeping Font (5 secret trophies + Talisman Echo) | `06-LESHY-QUESTS-AND-EXPANSION.md` (planned) |
+| Wandering World NPCs | 2 | Mossbound Pilgrim (shrine-circuit wanderer, Pilgrim's Tithe) · Hollowed Watchman (1,400 HP optional duel boss, 120 s respawn) + Site-of-Grace pins, Grove Resonance, spawn grace | `07-WANDERING-NPCS-AND-WORLD-SECRETS.md` (supplemental, planned) |
 | Climate (Fever) Events | 6 | Gaia Bloom · Temperate · Smog Haze · Acid Rain · Iron Giant Alert · World Fever Catastrophe | `04` §2.3 |
 
 ### 3.2 How the systems interlock (the circulatory map)
@@ -208,13 +210,13 @@ These are the constitution. Every implementation PR, balance patch, and asset is
 
 - **Tuning risk:** GDL-1's "felt ≈ math" band (`0.6`) is validated by reasoning, not playtests yet — the 10 sim acceptance tests in `02` §5 are the mitigation.
 - ~~**Almanac schema / boss theatre / cryptid director risk**~~ — **resolved (shipped):** `crates/server/migrations/002_almanac.sql` (60 seeded entries, trophies, `mastery_matches`, `grove_rank`), `crates/sim/src/boss_theatre.rs` (phase machines, telegraph emission, barks, fever pockets), and `crates/sim/src/cryptids.rs` (the director) are live in the codebase.
-- **Scope risk:** the corpus is large (16+10+12+6/60 rosters); the shipped supplemental milestone (Secondary Powers, Power Cores, Guild Specialists, spatial audio) plus the planned `06` expansion (5 shrines, secret trophies, Talisman Echo) must stay sequenced into shippable slices without silently cutting canonical rosters.
+- **Scope risk:** the corpus is large (16+10+12+6/60 rosters); the shipped supplemental milestone (Secondary Powers, Power Cores, Guild Specialists, spatial audio) plus the planned `06` expansion (5 shrines, secret trophies, Talisman Echo) and the `07` Wandering NPCs layer (Pilgrim, Watchman duel, Site-of-Grace pins, Grove Resonance, spawn grace, Almanac polish) must stay sequenced into shippable slices without silently cutting canonical rosters.
 - **Onboarding risk:** casual invisibility depends on tells reading as *mysterious* rather than *broken*; `04` §4.6's environmental-cue list is the guard.
 - **Open questions** live in `03` Appendix B; anything unresolved there is not blocked on this document. The `05` §2.2 legacy-`Knockback` retention divergence (both `knockback` and `momentum` coexist on `EntityBody::Sprout`) is recorded there and is a code decision, not a docs fix.
 
 ### 6.3 Recommended next step
 
-Produce `05-INTEGRATION-AND-RUBRIC.md`: the Rust/client implementation order (momentum law → chain ledger → climate micro-climates → relic frame → strains → cryptid director → almanac migration → boss theatre → client juice), the wire/protocol deltas in one table, and the Adversarial Milestone Critic rubric derived directly from Part 3.3 and Part 5. That step shipped (`05` is authoritative and the M1–M4 roadmap landed); the forward-looking companion is `06-LESHY-QUESTS-AND-EXPANSION.md` — the Open-World Secret Quests & Talisman Blessings expansion (5 seed-stable shrines, `[F]` commune, 3-stage riddle quests, match-scoped Quest Blessings, 5 secret trophies, cross-match Talisman Echo, and the Almanac persistence wiring fixes) that extends `03`'s collectible corpus without touching the 60-entry book.
+Produce `05-INTEGRATION-AND-RUBRIC.md`: the Rust/client implementation order (momentum law → chain ledger → climate micro-climates → relic frame → strains → cryptid director → almanac migration → boss theatre → client juice), the wire/protocol deltas in one table, and the Adversarial Milestone Critic rubric derived directly from Part 3.3 and Part 5. That step shipped (`05` is authoritative and the M1–M4 roadmap landed); the forward-looking companion is `06-LESHY-QUESTS-AND-EXPANSION.md` — the Open-World Secret Quests & Talisman Blessings expansion (5 seed-stable shrines, `[F]` commune, 3-stage riddle quests, match-scoped Quest Blessings, 5 secret trophies, cross-match Talisman Echo, and the Almanac persistence wiring fixes) that extends `03`'s collectible corpus without touching the 60-entry book. The follow-on Loop 7 layer is `07-WANDERING-NPCS-AND-WORLD-SECRETS.md` — the living-world supplement (Mossbound Pilgrim pilgrimage + Tithe, Hollowed Watchman secret duel, per-viewer-gated minimap Site-of-Grace pins, Grove Resonance passive, 5-second spawn grace, and Almanac visibility polish: the top-10% Leshy's Avatar band, veiled `"???"` entries, and the Shrine Discovery ledger) that binds to `06`'s shrine/commune/almanac idioms without touching the 60-entry book.
 
 ---
 

@@ -988,6 +988,47 @@ impl QuestShrineKind {
 }
 
 // ---------------------------------------------------------------------------
+// Wandering world NPCs — the 2 kinds (07 §1.1)
+// ---------------------------------------------------------------------------
+
+/// The two neutral wandering/fixed World NPCs (`07` §1.1): the Mossbound
+/// Pilgrim (shrine-circuit wanderer offering the Pilgrim's Tithe) and the
+/// Hollowed Watchman (fixed border watchpost, optional duel boss).
+/// Neutral by omission: no faction, no structure, no boss flag (W3).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum WorldNpcKind {
+    MossboundPilgrim,
+    HollowedWatchman,
+}
+
+impl WorldNpcKind {
+    /// The full NPC roster (exactly 2, `07` §1.2 item 1).
+    pub const ALL: [WorldNpcKind; 2] = [
+        WorldNpcKind::MossboundPilgrim,
+        WorldNpcKind::HollowedWatchman,
+    ];
+
+    /// Secret trophy slug in the open-TEXT `almanac_trophies` id space (`07`
+    /// §2.5, W8 — joins `SECRET_TROPHY_IDS` as the 6th secret deed).
+    pub const fn entry_trophy(self) -> &'static str {
+        match self {
+            WorldNpcKind::MossboundPilgrim => "trophy_secret_pilgrims_tithe",
+            WorldNpcKind::HollowedWatchman => "trophy_secret_hollow_duel",
+        }
+    }
+
+    /// Display name (also the NPC entity label, `07` §1.1 item 2).
+    pub const fn name(self) -> &'static str {
+        match self {
+            WorldNpcKind::MossboundPilgrim => "Mossbound Pilgrim",
+            WorldNpcKind::HollowedWatchman => "Hollowed Watchman",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Secret hybrid evolutions — the 6 kinds (03 §4.3; 05 §1.1)
 // ---------------------------------------------------------------------------
 
@@ -1275,6 +1316,10 @@ pub enum EntityKind {
     /// non-targetable: rides the exact same occupancy semantics as
     /// `EntityKind::Cryptid` (Q3).
     QuestShrine(QuestShrineKind),
+    /// Wandering/fixed neutral World NPC (`07` §1.1). Neutral by omission:
+    /// not Lumberjack-faction, not a structure, not a boss (W3); only the
+    /// Awakened Watchman becomes targetable (and only by its challenger).
+    WorldNpc(WorldNpcKind),
 }
 
 impl EntityKind {
@@ -1328,6 +1373,15 @@ impl EntityKind {
     pub const fn quest_shrine_kind(self) -> Option<QuestShrineKind> {
         match self {
             EntityKind::QuestShrine(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// The world NPC kind, if this is [`EntityKind::WorldNpc`] (`07` §1.1
+    /// item 2, mirroring `cryptid_kind()`/`quest_shrine_kind()`).
+    pub const fn world_npc_kind(self) -> Option<WorldNpcKind> {
+        match self {
+            EntityKind::WorldNpc(kind) => Some(kind),
             _ => None,
         }
     }
@@ -1503,6 +1557,56 @@ pub struct SelfHudState {
     /// (bitmask over `QuestShrineKind::ALL`; `06` §2.3).
     #[serde(default)]
     pub echo_ready: u16,
+    /// Bitmask of discovered quest shrines (bit i =
+    /// `QuestShrineKind::ALL[i]`; `07` §3).
+    #[serde(default)]
+    pub discovered_shrines: u8,
+    /// Grove Resonance active (2+ full-blessing bits set; `07` §4).
+    #[serde(default)]
+    pub grove_resonance: bool,
+}
+
+impl Default for SelfHudState {
+    fn default() -> Self {
+        SelfHudState {
+            player_id: 0,
+            entity_id: 0,
+            display_name: String::new(),
+            hp: 0,
+            max_hp: 0,
+            energy: 0,
+            max_energy: 0,
+            wood: 0,
+            biomass: 0,
+            carbon_credits: 0,
+            xp: 0,
+            level: 0,
+            next_level_xp: 0,
+            sprout_class: SproutClass::Sproutling,
+            unlocked_pips: UnlockedPipsDto::default(),
+            ability_cooldown_remaining: 0.0,
+            ability_max_cooldown: 0.0,
+            hotbar_cooldowns: [0.0; 5],
+            equipped_cosmetics: EquippedCosmeticsDto::default(),
+            active_bounty: None,
+            supporter_badge: false,
+            firebird_secs_remaining: 0.0,
+            rooted: false,
+            slowed: false,
+            combo_rank: None,
+            combo_multiplier: 0.0,
+            combo_window_secs: 0.0,
+            hybrid_offer: None,
+            relic_charges: 0,
+            secondary_cooldown_remaining: 0.0,
+            secondary_max_cooldown: 0.0,
+            overdrive_secs_remaining: 0.0,
+            blessings: 0,
+            echo_ready: 0,
+            discovered_shrines: 0,
+            grove_resonance: false,
+        }
+    }
 }
 
 /// Global climate telemetry rendered into the `#temp` / `#carbon-emmision` bars.
@@ -1834,6 +1938,30 @@ pub enum GameEventDto {
     /// Lucky Stump jackpot proc (lifetime jackpot counter, `06` §6.2).
     LuckyStump {
         player_id: PlayerId,
+    },
+
+    // --- Loop 7: wandering NPCs & world secrets (07) -----------------------
+    /// The Pilgrim answered a commune (dialogue, owning player only; `offered_tithe`
+    /// marks the Tithe resolution — granted or refused).
+    PilgrimDialogue {
+        player_id: PlayerId,
+        offered_tithe: bool,
+    },
+    /// The Watchman received a challenge / finished rousing (owning player;
+    /// `awakened` distinguishes challenge accepted from the rouse start).
+    WatchmanChallenge {
+        player_id: PlayerId,
+        awakened: bool,
+    },
+    /// The Watchman duel was won (broadcast; badge telemetry, `07` §2.5).
+    WatchmanDefeated {
+        player_id: PlayerId,
+    },
+    /// First discovery of a quest shrine (owning player; pin paint + almanac
+    /// ledger, `07` §3).
+    ShrineDiscovered {
+        player_id: PlayerId,
+        quest: QuestShrineKind,
     },
 }
 
@@ -2452,6 +2580,8 @@ mod tests {
             overdrive_secs_remaining: 6.5,
             blessings: 0,
             echo_ready: 0,
+            discovered_shrines: 0,
+            grove_resonance: false,
         }
     }
 
@@ -2621,6 +2751,14 @@ mod tests {
                     event: ClimateEvent::AcidRain,
                     message: "Acid Rain corrodes unprotected structures!".to_string(),
                 },
+                GameEventDto::ShrineDiscovered {
+                    player_id: 7,
+                    quest: QuestShrineKind::DrownedBell,
+                },
+                GameEventDto::PilgrimDialogue {
+                    player_id: 7,
+                    offered_tithe: true,
+                },
             ],
         }
     }
@@ -2739,6 +2877,12 @@ mod tests {
                         tile_x: 10,
                         tile_y: 10,
                         kind: EntityKind::Rock,
+                        team: 0,
+                    },
+                    MinimapPointDto {
+                        tile_x: 105,
+                        tile_y: 145,
+                        kind: EntityKind::WorldNpc(WorldNpcKind::HollowedWatchman),
                         team: 0,
                     },
                 ],
@@ -4300,6 +4444,229 @@ mod tests {
         e.label = Some("The Drowned Bell of Sadko".into());
         roundtrip_both(&e);
         assert_eq!(e.label, Some("The Drowned Bell of Sadko".to_string()));
+    }
+
+    /// World NPC protocol additions (`07` §1.1): `WorldNpcKind`,
+    /// `EntityKind::WorldNpc`, the new `SelfHudState` fields, and the four
+    /// new `GameEventDto` variants round-trip through JSON + MessagePack,
+    /// stay wire-backward-compatible (optional fields defaulted), and the
+    /// NPC entity is neutral (W3).
+    #[test]
+    fn world_npc_roundtrip() {
+        // 1. Every WorldNpcKind value round-trips both formats.
+        for npc in WorldNpcKind::ALL {
+            roundtrip_both(&npc);
+            roundtrip_both(&EntityKind::WorldNpc(npc));
+        }
+        assert_eq!(WorldNpcKind::ALL.len(), 2);
+
+        // 2. Metadata helpers are total, unique, and match `07` §1.1.
+        let names: Vec<_> = WorldNpcKind::ALL.iter().map(|n| n.name()).collect();
+        let trophies: Vec<_> = WorldNpcKind::ALL.iter().map(|n| n.entry_trophy()).collect();
+        for list in [&names, &trophies] {
+            let unique: std::collections::HashSet<_> = list.iter().copied().collect();
+            assert_eq!(unique.len(), list.len(), "values must be unique");
+            assert!(list.iter().all(|v| !v.is_empty()));
+        }
+        assert_eq!(WorldNpcKind::MossboundPilgrim.name(), "Mossbound Pilgrim");
+        assert_eq!(WorldNpcKind::HollowedWatchman.name(), "Hollowed Watchman");
+        assert_eq!(
+            WorldNpcKind::HollowedWatchman.entry_trophy(),
+            "trophy_secret_hollow_duel"
+        );
+
+        // 3. The World NPC entity kind is neutral (W3: no faction, no
+        // structure, no boss — the boss HP bar is client-side, §2.4).
+        let kind = EntityKind::WorldNpc(WorldNpcKind::HollowedWatchman);
+        assert!(!kind.is_lumberjack_faction());
+        assert!(!kind.is_structure());
+        assert!(!kind.is_boss());
+        assert_eq!(
+            kind.world_npc_kind(),
+            Some(WorldNpcKind::HollowedWatchman)
+        );
+        assert_eq!(EntityKind::Sprout.world_npc_kind(), None);
+        assert_eq!(
+            EntityKind::QuestShrine(QuestShrineKind::AshKiln).world_npc_kind(),
+            None
+        );
+
+        // Wire form: data-carrying variants serialize as {"WorldNpc": k}
+        // (the default unit-variant style, same as Cryptid/QuestShrine).
+        let json =
+            serde_json::to_value(EntityKind::WorldNpc(WorldNpcKind::MossboundPilgrim)).unwrap();
+        assert_eq!(json["WorldNpc"], "MossboundPilgrim");
+
+        // 4. The new GameEventDto variants round-trip with snake_case tags.
+        let events: Vec<GameEventDto> = vec![
+            GameEventDto::PilgrimDialogue {
+                player_id: 7,
+                offered_tithe: false,
+            },
+            GameEventDto::WatchmanChallenge {
+                player_id: 7,
+                awakened: false,
+            },
+            GameEventDto::WatchmanDefeated { player_id: 7 },
+            GameEventDto::ShrineDiscovered {
+                player_id: 7,
+                quest: QuestShrineKind::AntlerGate,
+            },
+        ];
+        for event in &events {
+            roundtrip_json(event);
+            roundtrip_msgpack(event);
+        }
+        let tag = |e: &GameEventDto| -> String {
+            serde_json::to_value(e)
+                .unwrap()
+                .get("type")
+                .and_then(|t| t.as_str())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            tag(&GameEventDto::PilgrimDialogue {
+                player_id: 1,
+                offered_tithe: true
+            }),
+            "pilgrim_dialogue"
+        );
+        assert_eq!(
+            tag(&GameEventDto::WatchmanChallenge {
+                player_id: 1,
+                awakened: true
+            }),
+            "watchman_challenge"
+        );
+        assert_eq!(
+            tag(&GameEventDto::WatchmanDefeated { player_id: 1 }),
+            "watchman_defeated"
+        );
+        assert_eq!(
+            tag(&GameEventDto::ShrineDiscovered {
+                player_id: 1,
+                quest: QuestShrineKind::WeepingFont
+            }),
+            "shrine_discovered"
+        );
+
+        // 5. Backward compatibility: a legacy SelfHudState payload without
+        // `discovered_shrines` / `grove_resonance` deserializes with zeroed
+        // defaults (`#[serde(default)]`), and a populated HUD round-trips.
+        let hud = SelfHudState {
+            discovered_shrines: 0b101,
+            grove_resonance: true,
+            ..sample_self_hud()
+        };
+        roundtrip_both(&hud);
+        let json = serde_json::to_value(&hud).unwrap();
+        assert_eq!(json["discovered_shrines"], 0b101);
+        assert_eq!(json["grove_resonance"], true);
+        let legacy_hud_json = r#"{
+            "player_id": 7,
+            "entity_id": 42,
+            "display_name": "Eco Hero",
+            "hp": 120,
+            "max_hp": 160,
+            "energy": 88,
+            "max_energy": 100,
+            "wood": 50,
+            "biomass": 20,
+            "carbon_credits": 250,
+            "xp": 1180,
+            "level": 5,
+            "next_level_xp": 4500,
+            "sprout_class": "Warden",
+            "unlocked_pips": {"grove": 1, "law": 0, "tech": 2},
+            "ability_cooldown_remaining": 3.5,
+            "ability_max_cooldown": 14.0,
+            "hotbar_cooldowns": [0.0, 0.5, 0.0, 0.25, 1.2],
+            "equipped_cosmetics": {
+                "skin": "skin_default",
+                "tree": "tree_default",
+                "drone": "drone_default",
+                "kill": "kill_default",
+                "emote": "emote_wave"
+            },
+            "active_bounty": null,
+            "supporter_badge": true,
+            "blessings": 3
+        }"#;
+        let legacy: SelfHudState =
+            serde_json::from_str(legacy_hud_json).expect("legacy hud payload");
+        assert_eq!(legacy.blessings, 3);
+        assert_eq!(legacy.discovered_shrines, 0);
+        assert!(!legacy.grove_resonance);
+
+        // MessagePack: a legacy struct without the new fields deserializes
+        // via the serde defaults.
+        #[derive(serde::Serialize)]
+        struct LegacyHud {
+            player_id: PlayerId,
+            entity_id: EntityId,
+            display_name: String,
+            hp: u16,
+            max_hp: u16,
+            energy: u8,
+            max_energy: u8,
+            wood: u16,
+            biomass: u16,
+            carbon_credits: u32,
+            xp: u32,
+            level: u8,
+            next_level_xp: u32,
+            sprout_class: SproutClass,
+            unlocked_pips: UnlockedPipsDto,
+            ability_cooldown_remaining: f32,
+            ability_max_cooldown: f32,
+            hotbar_cooldowns: [f32; 5],
+            equipped_cosmetics: EquippedCosmeticsDto,
+            active_bounty: Option<BountyDto>,
+            supporter_badge: bool,
+            blessings: u16,
+        }
+        let bytes = rmp_serde::to_vec(&LegacyHud {
+            player_id: 7,
+            entity_id: 42,
+            display_name: "Eco Hero".to_string(),
+            hp: 120,
+            max_hp: 160,
+            energy: 88,
+            max_energy: 100,
+            wood: 50,
+            biomass: 20,
+            carbon_credits: 250,
+            xp: 1180,
+            level: 5,
+            next_level_xp: 4500,
+            sprout_class: SproutClass::Warden,
+            unlocked_pips: UnlockedPipsDto {
+                grove: 1,
+                law: 0,
+                tech: 2,
+            },
+            ability_cooldown_remaining: 3.5,
+            ability_max_cooldown: 14.0,
+            hotbar_cooldowns: [0.0, 0.5, 0.0, 0.25, 1.2],
+            equipped_cosmetics: EquippedCosmeticsDto::default(),
+            active_bounty: None,
+            supporter_badge: true,
+            blessings: 0,
+        })
+        .unwrap();
+        let legacy_mp: SelfHudState =
+            rmp_serde::from_slice(&bytes).expect("msgpack legacy hud");
+        assert_eq!(legacy_mp.discovered_shrines, 0);
+        assert!(!legacy_mp.grove_resonance);
+
+        // 6. A snapshot carrying a World NPC entity round-trips (label +
+        // kind; `07` §1.1 item 2).
+        let mut e = sample_entity(5151);
+        e.kind = EntityKind::WorldNpc(WorldNpcKind::MossboundPilgrim);
+        e.label = Some("Mossbound Pilgrim".into());
+        roundtrip_both(&e);
+        assert_eq!(e.label, Some("Mossbound Pilgrim".to_string()));
     }
 
     /// Almanac / trophy / boss-theatre DTOs round-trip and the category

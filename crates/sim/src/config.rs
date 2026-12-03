@@ -296,6 +296,10 @@ pub const ACID_RAIN_DPS: u16 = 2;
 pub const CLIMATE_EVENT_RECHECK_SECS: f32 = 1.0;
 /// Mega-Lumberjack boss wave size.
 pub const MEGA_BOSS_BRUTES: u8 = 6;
+/// Spawn Grace (`07` §5.5): 150 ticks (5.0 s at 30 TPS) of bot
+/// turret/projectile damage immunity on every Sprout spawn/respawn.
+/// Zeroed early when the player deals outgoing damage.
+pub const SPAWN_GRACE_TICKS: u16 = 150;
 
 // ---------------------------------------------------------------------------
 // Lumberjack faction (DESIGN.md §5.2)

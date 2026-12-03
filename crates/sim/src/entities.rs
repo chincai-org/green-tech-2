@@ -101,6 +101,11 @@ pub struct Player {
     /// Which shrines still offer a free Talisman Echo attunement this
     /// match (`06` §2.3; the earned-talisman mask loaded at Join).
     pub echo_ready: u16,
+    /// Discovered quest shrine bitmask (bit i = `QuestShrineKind::ALL[i]`;
+    /// `07` §3). Survives death; bots never discover (W5).
+    pub discovered_shrines: u8,
+    /// Grove Resonance 1 Hz edge-announced flag (`07` §4).
+    pub resonance_announced: bool,
     /// 1 Hz-cached biome code (the `Biome` discriminant; `06` §4.3).
     pub current_biome: u8,
     /// Per-player cryptid first-contact seen bitmask (`06` §6.1).
@@ -115,6 +120,9 @@ pub struct Player {
     pub silent_grove_ticks: u16,
     /// Earned secret trophy mask loaded at Join (`06` §2.3 Talisman Echo).
     pub earned_talismans: u8,
+    /// Pilgrim's Tithe energy-regen boon expiry tick (`07` §1.3;
+    /// +6.0 energy/s for 1800 ticks while `tick < until`).
+    pub pilgrim_boon_until: Option<u64>,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).
@@ -256,6 +264,10 @@ pub enum EntityBody {
         secondary_cooldown: f32,
         /// Overdrive buff seconds remaining (0 = inactive).
         overdrive_secs: f32,
+        /// Spawn Grace (`07` §5.5): 150 ticks (5 s) after every spawn /
+        /// respawn during which bot turret/projectile damage is blocked.
+        /// Zeroed early when the player deals outgoing damage.
+        spawn_grace_ticks: u16,
     },
     Tree {
         owner: Option<PlayerId>,
@@ -323,6 +335,14 @@ pub enum EntityBody {
     /// (nothing targets neutral kinds), non-blocking, non-targetable.
     QuestShrine {
         kind: green_tech_protocol::QuestShrineKind,
+    },
+    /// A wandering/fixed neutral World NPC (`07` §1.2): the Mossbound
+    /// Pilgrim (shrine circuit) or the Hollowed Watchman (fixed post).
+    /// HP `1/1` while dormant/pilgriming (indestructible by construction —
+    /// nothing targets neutral kinds, W3); the Awakened Watchman's HP is
+    /// director-owned (`WatchmanState.hp`).
+    WorldNpc {
+        kind: green_tech_protocol::WorldNpcKind,
     },
 }
 
@@ -417,6 +437,7 @@ pub(crate) fn kind_hash(kind: EntityKind) -> u64 {
         EntityKind::ShieldHarvester => 20,
         EntityKind::PowerCore(k) => 1100 + (k as u64),
         EntityKind::QuestShrine(k) => 1200 + (k as u64),
+        EntityKind::WorldNpc(k) => 1300 + (k as u64),
     }
 }
 

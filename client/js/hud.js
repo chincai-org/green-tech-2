@@ -308,6 +308,38 @@ export class HudController {
   _className(selfState) {
     const raw = selfState.sprout_class;
     return typeof raw === "string" ? raw : (raw?.name ?? String(raw ?? "Sproutling")); }
+  /** Grove Resonance pill (07 §4): a subtle `✦ RESONANCE` chip appended to
+   *  #blessings-row while 2+ full blessings are active. Reuses the row's
+   *  layout (W9 — no new top-level DOM node; the row is inside the audited
+   *  .health-bars region). */
+  setGroveResonance(active) {
+    if (!this._blessingsRow) this._blessingsRow = buildBlessingsRow();
+    const row = this._blessingsRow;
+    if (!row) return;
+    if (!this._resonancePill) {
+      const pill = document.createElement("span");
+      pill.className = "blessing-glyph resonance-pill";
+      pill.id = "grove-resonance-pill";
+      pill.title = "Grove Resonance — +8% max HP, +2 HP/s";
+      pill.textContent = "✦ RESONANCE";
+      // Inline pill styling: .blessing-glyph is a 20×20 glyph box; the pill
+      // needs auto width + the golden-emerald breathing cue (07 §4). Same
+      // height (20px) as the glyph row so the audited .health-bars region
+      // geometry is unchanged (W9).
+      pill.style.cssText = "width:auto;height:20px;display:inline-flex;align-items:center;" +
+        "padding:0 8px;font:700 0.68rem 'Segoe UI',sans-serif;letter-spacing:0.06em;" +
+        "color:#ffd700;background:hsla(43,100%,45%,0.16);" +
+        "border:1px solid rgba(80,250,123,0.55);border-radius:100vh;" +
+        "text-shadow:0 1px 2px #000;";
+      row.appendChild(pill);
+      this._resonancePill = pill;
+    }
+    const show = !!active;
+    this._resonancePill.classList.toggle("hidden", !show);
+    // While active the row itself must stay visible even between masks.
+    if (show) row.classList.remove("hidden");
+  }
+
   _setBar(id, number, label, pct) {
     const bar = el(id);
     if (!bar) return;
@@ -340,7 +372,9 @@ export class HudController {
     const mask = selfState.blessings ?? 0;
     row.classList.toggle("hidden", mask === 0);
     if (mask === 0) return;
-    const glyphs = row.children;
+    // Only the first 5 children are shrine glyphs; any later children are
+    // sibling chips (the 07 §4 resonance pill) owned by their own setters.
+    const glyphs = row.querySelectorAll(".blessing-glyph[data-quest]");
     for (let i = 0; i < glyphs.length; i++) {
       glyphs[i].classList.toggle("hidden", (mask & (1 << i)) === 0);
     }
@@ -453,16 +487,20 @@ export class HudController {
 
   /** Boss telemetry banner: clean boss name + live HP readout. `selfState`
    *  is accepted for parity with the other _update* helpers; the banner is
-   *  fully informative from the tracked boss entity alone. */
+   *  fully informative from the tracked boss entity alone. The Awakened
+   *  Hollowed Watchman is included via the client-side predicate (07 §2.4:
+   *  EntityKind::is_boss() is deliberately NOT extended — the Watchman is
+   *  not a wave boss, W7). */
   _updateBossBanner(entities, selfState) {
     const banner = el("boss-hp-banner");
     if (!banner) return;
-    const boss = entities?.find ? entities.find((e) => BOSS_KINDS.has(e.kind)) : null;
+    const boss = entities?.find ? entities.find((e) => BOSS_KINDS.has(e.kind)
+      || (e.kind?.WorldNpc === "HollowedWatchman" && e.max_hp > 1)) : null;
     if (!boss) { banner.classList.add("hidden"); return; }
     banner.classList.remove("hidden");
-    const icon = boss.kind === "MegaLumberjack" ? "🔥" : "🏭"; // 🏭 CEO Polluter / 🔥 Mega-Lumberjack
+    const icon = boss.kind === "MegaLumberjack" ? "🔥" : boss.kind?.WorldNpc ? "🕯️" : "🏭"; // 🏭 CEO Polluter / 🔥 Mega / 🕯️ Watchman
     // Prefer the snapshot label, then the clean per-kind name, then the raw kind.
-    const name = boss.label || BOSS_NAMES[boss.kind] || boss.kind;
+    const name = boss.label || BOSS_NAMES[boss.kind] || (boss.kind?.WorldNpc ? "Hollowed Watchman" : boss.kind);
     const maxHp = Math.max(1, boss.max_hp);
     const hp = Math.max(0, boss.hp);
     const pct = Math.max(0, Math.min(100, (hp / maxHp) * 100));

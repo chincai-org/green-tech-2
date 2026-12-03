@@ -38,16 +38,18 @@ pub const TROPHY_IDS: [&str; 16] = [
     "trophy_fortunes_favorite",
 ];
 
-/// The 5 secret-quest trophy slugs (06 §2.2). A SEPARATE list: `TROPHY_IDS`
+/// The 6 secret-quest trophy slugs (06 §2.2; the 6th is the Watchman
+/// duel badge, 07 §5.2). A SEPARATE list: `TROPHY_IDS`
 /// stays at 16 (Q9) — these badges live in the same open-TEXT id space of
 /// `almanac_trophies` but are never mixed into the 16-trophy book response
 /// (`AlmanacResponse.trophies`); they surface via `secret_trophies`.
-pub const SECRET_TROPHY_IDS: [&str; 5] = [
+pub const SECRET_TROPHY_IDS: [&str; 6] = [
     "trophy_secret_drowned_bell",   // Q-1
     "trophy_secret_antler_gate",    // Q-2
     "trophy_secret_ash_kiln",       // Q-3
     "trophy_secret_storm_stone",    // Q-4
     "trophy_secret_weeping_font",   // Q-5
+    "trophy_secret_hollow_duel",    // Q-6 — Watchman's Oath (07 §5.2)
 ];
 
 /// Elo K-factor for the Grove Rank update (05 §3.3 match-end path).
@@ -56,9 +58,8 @@ const GROVE_K: f64 = 24.0;
 const RATING_START: f64 = 1500.0;
 
 /// Grove Rank band thresholds (`02` §4.5.2: Seedling → Sapling → Young
-/// Grove → Ancient Grove → Leshy's Chosen → Leshy's Avatar top 0.5%).
-/// `Leshy's Avatar` is percentile-gated at read time; the thresholds below
-/// cover the first five bands.
+/// Grove → Ancient Grove → Leshy's Chosen → Leshy's Avatar top 10%).
+// Leshy's Avatar is read-time percentile-gated (07 §5.1), not a threshold.
 const GROVE_BANDS: [(&str, f64); 5] = [
     ("Seedling", 0.0),
     ("Sapling", 1550.0),
@@ -152,6 +153,76 @@ impl MatchDiscoveries {
     pub fn record(&mut self, user_id: i64, entry_id: &str) {
         self.discoveries.insert((user_id, entry_id.to_string()));
     }
+
+    /// The `almanac_counters` key stem for one shrine's discovery ledger
+    /// (07 §5.4): `"shrine_" +` the `trophy_secret_`-stripped entry stem
+    /// (e.g. `trophy_secret_antler_gate` → `shrine_antler_gate`).
+    pub fn shrine_counter_key(quest: green_tech_protocol::QuestShrineKind) -> String {
+        quest
+            .entry_trophy()
+            .strip_prefix("trophy_secret_")
+            .map(|stem| format!("shrine_{stem}"))
+            .unwrap_or_else(|| "shrine_unknown".to_string())
+    }
+
+    /// Records one shrine discovery for `user_id` into the lifetime
+    /// counter ledger (07 §5.4: value = lifetime number of matches in
+    /// which that shrine was discovered; the flush upserts the delta).
+    pub fn record_shrine_discovery(
+        &mut self,
+        user_id: i64,
+        quest: green_tech_protocol::QuestShrineKind,
+    ) {
+        let key = Self::shrine_counter_key(quest);
+        *self
+            .counters
+            .entry(user_id)
+            .or_default()
+            .entry(key)
+            .or_insert(0) += 1;
+    }
+
+    /// Merges the LIVE in-match discoveries of one user into a response
+    /// loaded from SQLite (07 §5 / task item 1): entries in
+    /// `discoveries` flip to `state = "discovered"` (the DTO's
+    /// `discovered` flag) so the Almanac reflects discoveries IMMEDIATELY
+    /// mid-match, before the disconnect flush. Read-only — the flush at
+    /// match end remains the single write path.
+    pub fn merge_live_into_response(&self, user_id: i64, resp: &mut AlmanacResponse) {
+        let now = now_ms();
+        let live_entries: std::collections::BTreeSet<&str> = self
+            .discoveries
+            .iter()
+            .filter(|(uid, _)| *uid == user_id)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        if !live_entries.is_empty() {
+            for e in &mut resp.entries {
+                if live_entries.contains(e.entry_id.as_str()) {
+                    e.discovered = true;
+                    if e.discovered_at.is_none() {
+                        e.discovered_at = Some(now);
+                    }
+                }
+            }
+        }
+        let live_quests: std::collections::BTreeSet<&str> = self
+            .secret_quests
+            .iter()
+            .filter(|(uid, _)| *uid == user_id)
+            .map(|(_, slug)| slug.as_str())
+            .collect();
+        if !live_quests.is_empty() {
+            for t in &mut resp.secret_trophies {
+                if live_quests.contains(t.trophy_id.as_str()) {
+                    t.earned = true;
+                    if t.earned_at.is_none() {
+                        t.earned_at = Some(now);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `GET /api/almanac` response: the 60-entry book + 16 trophies (cosmetic
@@ -160,8 +231,8 @@ impl MatchDiscoveries {
 pub struct AlmanacResponse {
     pub entries: Vec<AlmanacEntryDto>,
     pub trophies: Vec<TrophyDto>,
-    /// The 5 secret-quest badges (06 §2.2) — separate from the 16-trophy
-    /// book, rendered as veiled silhouettes until earned.
+    /// The 6 secret-quest badges (06 §2.2; 07 §5.2) — separate from the
+    /// 16-trophy book, rendered as veiled silhouettes until earned.
     #[serde(default)]
     pub secret_trophies: Vec<TrophyDto>,
     /// Visible Grove Rank band only — never the hidden rating number.
@@ -342,18 +413,54 @@ fn almanac_response(conn: &Connection, user_id: i64) -> DbResult<AlmanacResponse
     })
 }
 
-/// `(band, trend)` for an account: band from `grove_rank`; trend = sign of
-/// (matches in the last 7 days − the 7 days before that).
-fn grove_band_and_trend(conn: &Connection, user_id: i64) -> DbResult<(String, i8)> {
-    let band: String = conn
+/// Read-time `Leshy's Avatar` override (07 §5.1): the top-10% percentile
+/// band, computed per read and NEVER written back to `grove_rank.band`
+/// (the stored column keeps the 5-threshold semantics). Requires ≥ 10
+/// rated players and a rating above the floor; `>=` counting means ties
+/// at the decile boundary all qualify.
+fn avatar_band_override(
+    conn: &Connection,
+    rating: f64,
+    stored_band: String,
+) -> DbResult<String> {
+    if rating <= RATING_START {
+        return Ok(stored_band);
+    }
+    let total: i64 = conn
+        .query_row("SELECT COUNT(*) FROM grove_rank", [], |r| r.get(0))
+        .map_err(internal)?;
+    if total < 10 {
+        return Ok(stored_band); // a 1-player lobby is not a "top 10%"
+    }
+    let at_or_above: i64 = conn
         .query_row(
-            "SELECT band FROM grove_rank WHERE user_id = ?1",
-            params![user_id],
+            "SELECT COUNT(*) FROM grove_rank WHERE rating >= ?1",
+            params![rating],
             |r| r.get(0),
         )
+        .map_err(internal)?;
+    if at_or_above * 10 <= total {
+        Ok("Leshy's Avatar".to_string())
+    } else {
+        Ok(stored_band)
+    }
+}
+
+/// `(band, trend)` for an account: band from `grove_rank` (with the
+/// read-time `Leshy's Avatar` top-10% override, 07 §5.1); trend = sign of
+/// (matches in the last 7 days − the 7 days before that).
+fn grove_band_and_trend(conn: &Connection, user_id: i64) -> DbResult<(String, i8)> {
+    let stored: Option<(String, f64)> = conn
+        .query_row(
+            "SELECT band, rating FROM grove_rank WHERE user_id = ?1",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()
-        .map_err(internal)?
-        .unwrap_or_else(|| "Seedling".to_string());
+        .map_err(internal)?;
+    let (stored_band, rating) =
+        stored.unwrap_or_else(|| ("Seedling".to_string(), RATING_START));
+    let band = avatar_band_override(conn, rating, stored_band)?;
     let week_ms: i64 = 7 * 24 * 3600 * 1000;
     let now = now_ms();
     let recent: i64 = conn
@@ -382,7 +489,7 @@ fn grove_band_and_trend(conn: &Connection, user_id: i64) -> DbResult<(String, i8
 fn ratings_response(conn: &Connection, limit: u32) -> DbResult<RatingsResponse> {
     let mut stmt = conn
         .prepare(
-            "SELECT g.user_id, u.display_name, g.band, \
+            "SELECT g.user_id, u.display_name, g.band, g.rating, \
              (SELECT COUNT(*) FROM mastery_matches m WHERE m.user_id = g.user_id) \
              FROM grove_rank g JOIN users u ON u.id = g.user_id \
              ORDER BY g.rating DESC, g.user_id ASC LIMIT ?1",
@@ -390,22 +497,32 @@ fn ratings_response(conn: &Connection, limit: u32) -> DbResult<RatingsResponse> 
         .map_err(internal)?;
     let rows = stmt
         .query_map(params![limit as i64], |r| {
-            Ok(RatingRowDto {
-                rank: 0,
-                user_id: r.get(0)?,
-                display_name: r.get(1)?,
-                grove_band: r.get(2)?,
-                matches: r.get::<_, i64>(3)?.max(0) as u32,
-            })
+            Ok((
+                RatingRowDto {
+                    rank: 0,
+                    user_id: r.get(0)?,
+                    display_name: r.get(1)?,
+                    grove_band: r.get(2)?,
+                    matches: r.get::<_, i64>(4)?.max(0) as u32,
+                },
+                r.get::<_, f64>(3)?,
+            ))
         })
         .map_err(internal)?;
-    let mut leaders = Vec::new();
+    let mut leaders: Vec<(RatingRowDto, f64)> = Vec::new();
     for row in rows {
         leaders.push(row.map_err(internal)?);
     }
-    for (i, row) in leaders.iter_mut().enumerate() {
+    for (i, (row, rating)) in leaders.iter_mut().enumerate() {
         row.rank = (i + 1) as u32;
+        // Read-time Leshy's Avatar band on the leaderboard too (07 §5.1);
+        // the rating number itself never crosses the boundary.
+        row.grove_band =
+            avatar_band_override(conn, *rating, std::mem::take(&mut row.grove_band))?;
     }
+    // Drop the transient rating column before serializing (the number
+    // never leaves the DB boundary; 02 §4.5.2 tilt-prevention law).
+    let leaders: Vec<RatingRowDto> = leaders.into_iter().map(|(row, _)| row).collect();
     Ok(RatingsResponse { leaders })
 }
 
@@ -820,7 +937,7 @@ mod tests {
             assert_eq!(got, 0, "{table} starts empty");
         }
         assert_eq!(TROPHY_IDS.len(), 16, "16 feat trophies (03 §5.5)");
-        assert_eq!(SECRET_TROPHY_IDS.len(), 5, "5 secret-quest badges (06 §2.2)");
+        assert_eq!(SECRET_TROPHY_IDS.len(), 6, "6 secret-quest badges (06 §2.2; 07 §5.2)");
     }
 
     #[test]
@@ -1152,7 +1269,7 @@ mod tests {
         drop(conn);
 
         let resp = db.get_almanac_response_by_user(uid).unwrap();
-        assert_eq!(resp.secret_trophies.len(), 5, "all 5 badges listed");
+        assert_eq!(resp.secret_trophies.len(), 6, "all 6 badges listed");
         let antler = resp
             .secret_trophies
             .iter()
@@ -1200,5 +1317,267 @@ mod tests {
         // A different user with no badges still reads 0.
         let other = guest(&db);
         assert_eq!(db.earned_talismans_mask_for_user(other).unwrap(), 0);
+    }
+
+    /// 07 §5.2 test 7: a synthetic `WatchmanDefeated`-style secret-quest
+    /// slug grants `trophy_secret_hollow_duel` once-ever across two
+    /// match_keys, the response lists 6 rows, and the talisman mask
+    /// includes bit 5.
+    #[test]
+    fn watchman_badge_grants_once_ever_with_bit_5() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let mut m = MatchDiscoveries::new();
+        m.secret_quests
+            .insert((uid, "trophy_secret_hollow_duel".to_string()));
+        db.flush_match_end("hollow-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        // Replayed match_key + a new match_key with the same slug: the
+        // grant stays once-ever.
+        db.flush_match_end("hollow-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        db.flush_match_end("hollow-2", uid, 2000, &m, &default_telemetry())
+            .unwrap();
+
+        let conn = db.lock_for_almanac().unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM almanac_trophies WHERE user_id = ?1 AND trophy_id = 'trophy_secret_hollow_duel'",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "watchman badge granted exactly once");
+        drop(conn);
+
+        let resp = db.get_almanac_response_by_user(uid).unwrap();
+        assert_eq!(resp.secret_trophies.len(), 6, "6 badge rows");
+        let hollow = resp
+            .secret_trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_secret_hollow_duel")
+            .unwrap();
+        assert!(hollow.earned && hollow.earned_at.is_some());
+        assert_eq!(
+            db.earned_talismans_mask_for_user(uid).unwrap(),
+            1 << 5,
+            "hollow duel badge → talisman bit 5"
+        );
+    }
+
+    /// 07 §5.1 test 8: 15 seeded users with staggered ratings — exactly the
+    /// top decile of `/api/almanac` responses read `"Leshy's Avatar"`, the
+    /// flush path still stores only 5-band values, no `rating` key ever
+    /// crosses the boundary, and `total < 10` yields no Avatar band.
+    #[test]
+    fn grove_band_avatar_top_decile() {
+        let db = fresh_db();
+        // 12 users: user 0 (strongest) .. user 11 (weakest), distinct
+        // ratings via staggered strong-match counts. The default (weak)
+        // telemetry keeps every rating at the 1500 floor.
+        let mut uids = Vec::new();
+        for i in 0..12 {
+            uids.push(guest(&db));
+            // Strong telemetry pushes the rating up: `i` strong matches for
+            // user `i` gives strictly staggered ratings (user 0 is weakest,
+            // user 11 strongest — but only ONE user is in the top decile of
+            // 12: floor(12/10) = 1 with `at_or_above * 10 <= total`).
+            for m in 0..i {
+                let strong = MatchTelemetry {
+                    placement_percentile: 0.95,
+                    peak_combo_rank: 5,
+                    carbon_earned: 900.0,
+                    carbon_lost: 0.0,
+                    credits_per_min: 90.0,
+                    territory_score: 0.9,
+                    objective_score: 0.9,
+                    survival_integrity: 0.95,
+                    peak_flow_speed: 420.0,
+                    longest_chain: 6,
+                    relics_stolen: 3,
+                    bosses_redirected: 2,
+                    kills: 4,
+                    deaths: 0,
+                };
+                db.flush_match_end(
+                    &format!("avatar-{i}-{m}"),
+                    uids[i],
+                    1000,
+                    &MatchDiscoveries::new(),
+                    &strong,
+                )
+                .unwrap();
+            }
+        }
+        let mut avatar_count = 0;
+        for &uid in &uids {
+            let resp = db.get_almanac_response_by_user(uid).unwrap();
+            if resp.grove_band == "Leshy's Avatar" {
+                avatar_count += 1;
+            }
+        }
+        // 12 rated users → `at_or_above * 10 <= 12` → exactly the single
+        // top user (user 11, rating strictly above every other) qualifies.
+        assert_eq!(avatar_count, 1, "exactly one top-decile Avatar of 12");
+        // The strongest user is the Avatar; the second-strongest is not.
+        let top = db.get_almanac_response_by_user(uids[11]).unwrap();
+        assert_eq!(top.grove_band, "Leshy's Avatar");
+        let second = db.get_almanac_response_by_user(uids[10]).unwrap();
+        assert_ne!(second.grove_band, "Leshy's Avatar");
+        // The stored column keeps the 5-threshold semantics (never
+        // "Leshy's Avatar").
+        let conn = db.lock_for_almanac().unwrap();
+        let stored: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM grove_rank WHERE band = ?1",
+                params!["Leshy's Avatar"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 0, "the flush never stores the Avatar band");
+        drop(conn);
+        // No `rating` key anywhere (existing guard, 02 §4.5.2).
+        let ratings = db.get_ratings_response(25).unwrap();
+        let json = serde_json::to_string(&ratings).unwrap();
+        assert!(!json.contains("rating"), "ratings JSON: {json}");
+        // The ratings leaderboard applies the same read-time override.
+        assert!(ratings
+            .leaders
+            .iter()
+            .any(|r| r.grove_band == "Leshy's Avatar"));
+
+        // `total < 10` → no Avatar band at all.
+        let small = fresh_db();
+        let small_uids: Vec<i64> = (0..5).map(|_| guest(&small)).collect();
+        for i in 0..5 {
+            let mut m = MatchDiscoveries::new();
+            m.record(small_uids[i], "relic_01");
+            small
+                .flush_match_end(
+                    &format!("small-{i}"),
+                    small_uids[i],
+                    1000,
+                    &m,
+                    &default_telemetry(),
+                )
+                .unwrap();
+        }
+        for &uid in &small_uids {
+            let resp = small.get_almanac_response_by_user(uid).unwrap();
+            assert_ne!(
+                resp.grove_band,
+                "Leshy's Avatar",
+                "a 5-player population has no top decile"
+            );
+        }
+    }
+
+    /// 07 §5 / task item 1: the live in-match accumulation merges into an
+    /// SQLite-loaded response so discoveries are visible IMMEDIATELY, and
+    /// other users' live entries never leak.
+    #[test]
+    fn live_discoveries_merge_into_response_mid_match() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let other = guest(&db);
+        let mut live = MatchDiscoveries::new();
+        live.record(uid, "relic_02");
+        live.record(other, "relic_03");
+        live.secret_quests
+            .insert((uid, "trophy_secret_storm_stone".to_string()));
+
+        // No flush yet: the DB-backed response shows nothing.
+        let mut resp = db.get_almanac_response_by_user(uid).unwrap();
+        assert!(!resp
+            .entries
+            .iter()
+            .any(|e| e.entry_id == "relic_02" && e.discovered));
+        assert!(!resp
+            .secret_trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_secret_storm_stone")
+            .unwrap()
+            .earned);
+
+        // Mid-match merge: this user's live discovery + secret quest flip.
+        live.merge_live_into_response(uid, &mut resp);
+        let relic_02 = resp.entries.iter().find(|e| e.entry_id == "relic_02").unwrap();
+        assert!(relic_02.discovered && relic_02.discovered_at.is_some());
+        assert!(resp
+            .secret_trophies
+            .iter()
+            .find(|t| t.trophy_id == "trophy_secret_storm_stone")
+            .unwrap()
+            .earned);
+        // The other user's live entry does NOT leak into this response.
+        assert!(!resp
+            .entries
+            .iter()
+            .any(|e| e.entry_id == "relic_03" && e.discovered));
+
+        // Persisted discoveries are not regressed by the merge, and a
+        // persisted discovery keeps its original `discovered_at`.
+        let mut m = MatchDiscoveries::new();
+        m.record(uid, "relic_01");
+        db.flush_match_end("live-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        let mut resp2 = db.get_almanac_response_by_user(uid).unwrap();
+        let persisted_at = resp2
+            .entries
+            .iter()
+            .find(|e| e.entry_id == "relic_01")
+            .unwrap()
+            .discovered_at;
+        live.record(uid, "relic_01");
+        live.merge_live_into_response(uid, &mut resp2);
+        assert_eq!(
+            resp2
+                .entries
+                .iter()
+                .find(|e| e.entry_id == "relic_01")
+                .unwrap()
+                .discovered_at,
+            persisted_at,
+            "the merge never rewrites a persisted discovery timestamp"
+        );
+    }
+
+    /// 07 §5.4 test 9: two matches with `ShrineDiscovered(AntlerGate)`
+    /// accumulate to `almanac_counters["shrine_antler_gate"] == 2`, and the
+    /// counter key mapping covers all 5 stems.
+    #[test]
+    fn shrine_discovery_counter_key_and_ledger() {
+        use green_tech_protocol::QuestShrineKind;
+        // The stem mapping for the full roster.
+        let mut expected = std::collections::BTreeSet::new();
+        for (quest, stem) in [
+            (QuestShrineKind::DrownedBell, "shrine_drowned_bell"),
+            (QuestShrineKind::AntlerGate, "shrine_antler_gate"),
+            (QuestShrineKind::AshKiln, "shrine_ash_kiln"),
+            (QuestShrineKind::StormStone, "shrine_storm_stone"),
+            (QuestShrineKind::WeepingFont, "shrine_weeping_font"),
+        ] {
+            assert_eq!(MatchDiscoveries::shrine_counter_key(quest), stem);
+            expected.insert(stem.to_string());
+        }
+        assert_eq!(expected.len(), 5, "5 distinct stems");
+
+        let db = fresh_db();
+        let uid = guest(&db);
+        for (i, key) in [(1, "ledger-a"), (2, "ledger-b")] {
+            let mut m = MatchDiscoveries::new();
+            m.record_shrine_discovery(uid, QuestShrineKind::AntlerGate);
+            db.flush_match_end(key, uid, 1000 * i, &m, &default_telemetry())
+                .unwrap();
+        }
+        let conn = db.lock_for_almanac().unwrap();
+        let value: i64 = conn
+            .query_row(
+                "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'shrine_antler_gate'",
+                params![uid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, 2, "lifetime discovery count across two matches");
     }
 }

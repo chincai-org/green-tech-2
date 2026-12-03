@@ -334,6 +334,14 @@ impl Database {
         }
     }
 
+    /// Resolves a session token into its DB user id (token → user lookup
+    /// without loading the full profile; used by the `/api/almanac`
+    /// live-merge path).
+    pub fn get_session_user_id(&self, token: &str) -> DbResult<Option<i64>> {
+        let conn = self.lock()?;
+        session_user_id(&conn, token)
+    }
+
     /// Loads one account's profile by DB user id (webhook wallet sync).
     pub fn get_profile(&self, user_id: i64) -> DbResult<ProfileDto> {
         let conn = self.lock()?;

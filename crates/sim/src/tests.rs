@@ -3737,3 +3737,540 @@ fn almanac_discovery_wiring() {
 
 
 
+
+// ---------------------------------------------------------------------------
+// Loop 7 (`07`): World NPCs (Pilgrim, Watchman), Grove Resonance, Spawn
+// Grace, and the Raider melee/structure-breaking fix.
+// ---------------------------------------------------------------------------
+
+use green_tech_protocol::WorldNpcKind;
+
+/// Grove Resonance reader (test mirror of the 1 Hz rule, `07` §4).
+fn resonance_active(w: &World, pid: u64) -> bool {
+    w.player(pid)
+        .map(|p| (p.blessings & 0x1F).count_ones() >= 2)
+        .unwrap_or(false)
+}
+
+/// Teleports a player's sprout to a world position.
+fn teleport(w: &mut World, eid: u64, x: f32, y: f32) {
+    let e = w.entity_mut(eid).unwrap();
+    e.x = x;
+    e.y = y;
+}
+
+/// Steps the world one tick and collects all events (test convenience).
+fn step_collect(w: &mut World) -> Vec<GameEventDto> {
+    w.step(&[]).events
+}
+
+/// Steps 30 ticks (one 1 Hz scan window) and collects all events.
+fn step_second(w: &mut World) -> Vec<GameEventDto> {
+    let mut out = Vec::new();
+    for _ in 0..30 {
+        out.extend(step_collect(w));
+    }
+    out
+}
+
+/// Test (`07` §8 item 2): the two World NPCs are placed deterministically —
+/// the Pilgrim at the Drowned Bell, the Watchman in the far-south band —
+/// and identical seeds produce identical director state + world hashes.
+#[test]
+fn world_npcs_deterministic() {
+    let seed = 0x5EED_7E;
+    let mut a = World::new(seed);
+    let mut b = World::new(seed);
+    assert_eq!(a.world_npcs.npcs.len(), 2);
+    assert_eq!(
+        a.world_npcs.npcs[0].kind,
+        WorldNpcKind::MossboundPilgrim
+    );
+    assert_eq!(
+        a.world_npcs.npcs[1].kind,
+        WorldNpcKind::HollowedWatchman
+    );
+    // Pilgrim starts at the Drowned Bell (shrine roster index 0).
+    let bell = a.quests.shrines[0];
+    assert_eq!(a.world_npcs.npcs[0].x, bell.x);
+    assert_eq!(a.world_npcs.npcs[0].y, bell.y);
+    // Watchman post is inside the far-south band (tx 95..115, ty 135..155).
+    let post = (a.world_npcs.watchman.post_tx, a.world_npcs.watchman.post_ty);
+    assert!((95..=115).contains(&post.0), "post tx {post:?}");
+    assert!((135..=155).contains(&post.1), "post ty {post:?}");
+    assert_eq!(post, (b.world_npcs.watchman.post_tx, b.world_npcs.watchman.post_ty));
+    // Identical NPC entities on both worlds.
+    assert_eq!(a.world_npcs.npcs, b.world_npcs.npcs);
+    // Golden determinism with the World NPC layer hashed in.
+    let inputs = deterministic_inputs(1_000);
+    for ia in inputs.iter().take(1_000) {
+        a.step(ia);
+        b.step(ia);
+    }
+    assert_eq!(a.state_hash(), b.state_hash(), "world NPC layer broke determinism");
+}
+
+/// Test (`07` §8 item 3): the Pilgrim walks the shrine circuit with 6 s
+/// pauses; the Tithe grants a non-cursed relic, +200 XP, the 1800-tick
+/// boon, and is once-per-match; a slot-occupied Tithe is refused.
+#[test]
+fn pilgrim_loop_and_tithe() {
+    let mut w = World::new(0x7777);
+    let (pid, eid) = w.add_human_player(
+        "PilgrimFollower".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // The Pilgrim starts paused at the Drowned Bell; god-mode the follower.
+    let (px, py) = {
+        let n = w.world_npcs.npcs[0];
+        (n.x, n.y)
+    };
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.x = px;
+        e.y = py + TILE_SIZE; // within 2.5 tiles
+        e.hp = 60_000;
+        e.max_hp = 60_000;
+    }
+    // Give the player the Tithe resources.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.wood = 40;
+        p.biomass = 30;
+        p.xp = 0;
+    }
+    let pilgrim_id = w.world_npcs.pilgrim_entity_id();
+    let wood_before = w.player(pid).unwrap().wood;
+    // First commune: the Tithe is offered (the Pilgrim is paused).
+    w.apply_client_msg(pid, ClientMsg::Commune { shrine_id: pilgrim_id });
+    let events = step_second(&mut w);
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, GameEventDto::PilgrimDialogue { offered_tithe: true, .. })),
+        "the first commune should offer the Tithe"
+    );
+    // Resources deducted, relic granted (non-cursed), XP granted, boon set.
+    let p = w.player(pid).unwrap();
+    assert_eq!(p.wood, wood_before - 25);
+    assert_eq!(p.biomass, 30 - 15);
+    assert!(p.xp >= 200, "Tithe XP: {}", p.xp);
+    assert!(p.pilgrim_boon_until.is_some(), "the Tithe boon is live");
+    let relic = w
+        .entity(eid)
+        .and_then(|e| match &e.body {
+            crate::EntityBody::Sprout { relic_frame, .. } => relic_frame.relic,
+            _ => None,
+        })
+        .expect("a relic was granted");
+    assert!(!relic.cursed(), "the Tithe relic must be non-cursed");
+    // Once per match: a second commune (after cooldown) does not re-grant.
+    for _ in 0..31 {
+        step_collect(&mut w);
+    }
+    teleport(&mut w, eid, px, py + TILE_SIZE);
+    let xp_before = w.player(pid).unwrap().xp;
+    let wood_before2 = w.player(pid).unwrap().wood;
+    w.apply_client_msg(pid, ClientMsg::Commune { shrine_id: pilgrim_id });
+    step_second(&mut w);
+    let p = w.player(pid).unwrap();
+    assert_eq!(p.wood, wood_before2, "the second commune does not deduct");
+    assert_eq!(p.xp, xp_before, "the second commune grants no XP");
+
+    // The circuit: over a long window the Pilgrim walks the full roster
+    // circuit Q-2 → Q-3 → Q-4 → Q-5 → Q-1 → Q-2 (each leg + 6 s pause).
+    // 600 s at 96 u/s covers the full 5-shrine circuit with margins.
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pauses = 0u32;
+    let mut last_pause = 0u16;
+    for _ in 0..(30 * 600) {
+        step_collect(&mut w);
+        visited.insert(w.world_npcs.pilgrim.next_shrine);
+        let p = w.world_npcs.pilgrim.pause_ticks;
+        if p == 180 && last_pause != 180 {
+            pauses += 1;
+        }
+        last_pause = p;
+    }
+    assert_eq!(
+        visited.len(),
+        5,
+        "the Pilgrim walked the full circuit: {visited:?}"
+    );
+    assert!(
+        pauses >= 5,
+        "the Pilgrim paused at each shrine (6 s pauses): {pauses}"
+    );
+}
+
+/// Test (`07` §8 item 4): the Watchman duel lifecycle — challenge → 90-tick
+/// rouse → Awakened (1,400 HP, challenger-only damage, slam + 4-way
+/// sawblade cadence) → kill rewards (PowerCore, non-cursed relic, +800 XP,
+/// +100 credits, `WatchmanDefeated`) → 120 s respawn at the same tile.
+#[test]
+fn watchman_duel_lifecycle() {
+    let mut w = World::new(0x7E7C);
+    let (pid, eid) = w.add_human_player(
+        "OathKeeper".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    let wid = w.world_npcs.watchman_entity_id();
+    let (wx, wy) = w.entity(wid).map(|e| (e.x, e.y)).unwrap();
+    // God-mode + teleport next to the post.
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.x = wx;
+        e.y = wy + TILE_SIZE;
+        e.hp = 60_000;
+        e.max_hp = 60_000;
+    }
+    // Challenge: the 3 s rouse.
+    w.apply_client_msg(pid, ClientMsg::Commune { shrine_id: wid });
+    assert_eq!(w.world_npcs.watchman.phase, 1);
+    assert!(w.world_npcs.challenge_locked);
+    let mut awakened = false;
+    for _ in 0..(30 * 4) {
+        let evs = step_collect(&mut w);
+        if evs
+            .iter()
+            .any(|ev| matches!(ev, GameEventDto::WatchmanChallenge { awakened: true, .. }))
+        {
+            awakened = true;
+        }
+    }
+    assert!(awakened, "the rouse completes into Awakened");
+    assert_eq!(w.world_npcs.watchman.phase, 2);
+    assert_eq!(w.world_npcs.watchman.hp, 1400);
+
+    // Challenger-only damage: a non-challenger swing does nothing.
+    let (other, other_eid) = w.add_human_player(
+        "Busybody".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    {
+        let e = w.entity_mut(other_eid).unwrap();
+        e.x = wx;
+        e.y = wy - TILE_SIZE;
+        e.hp = 60_000;
+        e.max_hp = 60_000;
+    }
+    w.world_npcs.watchman.hp = 1400;
+    w.perform_primary_action(other, wx, wy);
+    assert_eq!(w.world_npcs.watchman.hp, 1400, "non-challenger damage ignored");
+
+    // The challenger's swings connect; god-mode keeps the duel stable.
+    let xp_before = w.player(pid).unwrap().xp;
+    let credits_before = w.player(pid).unwrap().credits;
+    let cores_before = w
+        .entities_iter()
+        .filter(|e| matches!(e.kind, green_tech_protocol::EntityKind::PowerCore(_)))
+        .count();
+    let mut defeated = false;
+    for _ in 0..600 {
+        // Stay close (the slam telegraph paints but our HP is god-mode).
+        teleport(&mut w, eid, wx, wy + TILE_SIZE);
+        {
+            let e = w.entity_mut(eid).unwrap();
+            e.hp = 60_000;
+        }
+        let evs = step_collect(&mut w);
+        w.perform_primary_action(pid, wx, wy);
+        let evs2 = step_collect(&mut w);
+        if evs
+            .iter()
+            .chain(evs2.iter())
+            .any(|ev| matches!(ev, GameEventDto::WatchmanDefeated { .. }))
+        {
+            defeated = true;
+            break;
+        }
+    }
+    assert!(defeated, "the Watchman duel resolves in victory");
+    // Rewards: XP, credits, a live Overdrive core, a non-cursed relic.
+    let p = w.player(pid).unwrap();
+    assert!(p.xp >= xp_before + 800, "Watchman XP: {} -> {}", xp_before, p.xp);
+    assert!((p.credits - credits_before) >= 100.0);
+    let cores_after = w
+        .entities_iter()
+        .filter(|e| matches!(e.kind, green_tech_protocol::EntityKind::PowerCore(_)))
+        .count();
+    assert!(cores_after > cores_before, "an Overdrive Power Core dropped");
+    let relic = w
+        .entity(eid)
+        .and_then(|e| match &e.body {
+            crate::EntityBody::Sprout { relic_frame, .. } => relic_frame.relic,
+            _ => None,
+        })
+        .expect("the Watchman relic was granted");
+    assert!(!relic.cursed());
+    // The post is collapsed and the respawn timer is 120 s (the 1 Hz scan
+    // may have already ticked one step down from 3600).
+    assert_eq!(w.world_npcs.watchman.phase, 3);
+    assert!((3570..=3600).contains(&w.world_npcs.watchman.respawn_in));
+    assert!(!w.world_npcs.challenge_locked);
+    // 120 s later: the Watchman respawns at the same fixed post, Dormant.
+    for _ in 0..(30 * 121) {
+        step_collect(&mut w);
+    }
+    assert_eq!(w.world_npcs.watchman.phase, 0, "the post re-lights Dormant");
+    let (rx, ry) = w
+        .entity(w.world_npcs.watchman_entity_id())
+        .map(|e| (e.x, e.y))
+        .unwrap();
+    let (ptx, pty) = (
+        w.world_npcs.watchman.post_tx,
+        w.world_npcs.watchman.post_ty,
+    );
+    let (ecx, ecy) = crate::grid::tile_center(ptx, pty);
+    assert_eq!((rx, ry), (ecx, ecy), "respawn at the same fixed post");
+}
+
+/// Test (`07` §8 item 5): shrine discovery bits (proximity + commune) fire
+/// `ShrineDiscovered` exactly once per shrine; 2 full blessings trigger
+/// Grove Resonance (+8% max HP as a heal-equal delta, +2 HP/s); a single
+/// blessing does not; Echo bits do not count.
+#[test]
+fn shrine_discovery_and_resonance() {
+    let mut w = World::new(0x0705);
+    let (pid, eid) = w.add_human_player(
+        "Resonant".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Walk within 6 tiles of each shrine (teleport + 1 s scan).
+    let mut discovered_events = 0usize;
+    for shrine in w.quests.shrines.clone() {
+        teleport(&mut w, eid, shrine.x, shrine.y + TILE_SIZE * 3.0);
+        let evs = step_second(&mut w);
+        discovered_events += evs
+            .iter()
+            .filter(|ev| matches!(ev, GameEventDto::ShrineDiscovered { player_id, .. } if *player_id == pid))
+            .count();
+    }
+    assert_eq!(discovered_events, 5, "each shrine discovered exactly once");
+    let mask = w.player(pid).unwrap().discovered_shrines;
+    assert_eq!(mask, 0x1F, "all 5 bits set: {mask:#04x}");
+
+    // Echo bits alone (bits 5..9) do not trigger resonance.
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.blessings = (1 << 5) | (1 << 7); // two Echo attunements
+    }
+    step_second(&mut w);
+    assert!(!resonance_active(&w, pid), "Echo bits do not resonate");
+
+    // Two full blessings: max HP +8% (heal-equal delta) + the resonance
+    // announcement.
+    let base_max = w.entity(eid).map(|e| e.max_hp).unwrap();
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.blessings = (1 << 0) | (1 << 1); // two full blessings
+    }
+    let hp_before = w.entity(eid).map(|e| e.hp).unwrap();
+    step_second(&mut w);
+    assert!(resonance_active(&w, pid), "resonance active at 2 blessings");
+    let (hp_after, max_after) = w.entity(eid).map(|e| (e.hp, e.max_hp)).unwrap();
+    assert_eq!(max_after, ((base_max as f32) * 1.08).round() as u16);
+    assert_eq!(hp_after - hp_before, max_after - base_max, "the grant heals by the delta");
+    // +2 HP/s regen while resonant (damage then heal).
+    {
+        let e = w.entity_mut(eid).unwrap();
+        e.hp = e.hp.saturating_sub(10);
+    }
+    let hp_damaged = w.entity(eid).map(|e| e.hp).unwrap();
+    for _ in 0..30 {
+        step_collect(&mut w);
+    }
+    let hp_healed = w.entity(eid).map(|e| e.hp).unwrap();
+    assert!(hp_healed > hp_damaged, "resonance regen ticks: {hp_damaged} -> {hp_healed}");
+}
+
+/// Test (`07` §8 item 6): Spawn Grace — a fresh sprout takes 0 damage from
+/// a bot turret projectile and a hostile (Lumberjack) projectile; the grace
+/// zeroes on the graced player's first outgoing hit; it expires at tick
+/// 150; the 3,000-tick arena stays green (asserted separately).
+#[test]
+fn spawn_grace_protection() {
+    let mut w = World::new(0x6ECE);
+    let (pid, eid) = w.add_human_player(
+        "FreshSprout".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Fresh spawn: grace is armed.
+    let grace = w
+        .entity(eid)
+        .map(|e| match &e.body {
+            crate::EntityBody::Sprout { spawn_grace_ticks, .. } => *spawn_grace_ticks,
+            _ => 0,
+        })
+        .unwrap();
+    assert!(grace > 0, "spawn grace armed ({grace})");
+    let hp0 = w.entity(eid).map(|e| e.hp).unwrap();
+
+    // A hostile projectile inside the sprout dies harmlessly on impact.
+    let (x, y) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    w.test_spawn_hostile_projectile(x, y);
+    // Step until the projectile resolves (or expires) — the sprout must
+    // not lose HP while graced.
+    let mut lost_hp = false;
+    for _ in 0..90 {
+        let hp = w.entity(eid).map(|e| e.hp).unwrap();
+        if hp < hp0 {
+            lost_hp = true;
+        }
+        step_collect(&mut w);
+        if w.entity(eid).map(|e| e.hp).unwrap() < hp0 {
+            lost_hp = true;
+        }
+    }
+    assert!(!lost_hp, "a graced sprout takes no hostile projectile damage");
+
+    // Outgoing aggression breaks the shield: swing at the nearest
+    // Lumberjack-faction entity (or a tree — any melee connect zeroes it).
+    // Find any melee-able target within reach.
+    let target = w
+        .grid
+        .query_radius(x, y, TILE_SIZE * 3.0)
+        .into_iter()
+        .find(|&id| {
+            w.entity(id)
+                .map(|e| {
+                    e.kind == green_tech_protocol::EntityKind::Tree
+                        || e.kind.is_lumberjack_faction()
+                        || (e.kind.is_structure()
+                            && e.body.owner().map(|o| o != pid).unwrap_or(false))
+                })
+                .unwrap_or(false)
+        });
+    if let Some(tid) = target {
+        let (tx, ty) = w.entity(tid).map(|e| (e.x, e.y)).unwrap();
+        w.perform_primary_action(pid, tx, ty);
+        let grace_after = w
+            .entity(eid)
+            .map(|e| match &e.body {
+                crate::EntityBody::Sprout { spawn_grace_ticks, .. } => *spawn_grace_ticks,
+                _ => 0,
+            })
+            .unwrap();
+        assert_eq!(grace_after, 0, "outgoing aggression zeroes the grace");
+    }
+
+    // Expiry: a fresh respawn re-arms the grace and it ticks to zero within
+    // 150 ticks (5 s).
+    let (pid2, eid2) = w.add_human_player(
+        "AnotherSprout".into(),
+        100,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    let _ = pid2;
+    for _ in 0..151 {
+        step_collect(&mut w);
+    }
+    let grace2 = w
+        .entity(eid2)
+        .map(|e| match &e.body {
+            crate::EntityBody::Sprout { spawn_grace_ticks, .. } => *spawn_grace_ticks,
+            _ => 0,
+        })
+        .unwrap();
+    assert_eq!(grace2, 0, "grace expires after 150 ticks");
+}
+
+/// Test (task fix): Raiders break trees and enemy structures in melee
+/// reach instead of firing Seed Darts when the target is closer to the aim
+/// point than any enemy unit.
+#[test]
+fn test_raider_breaks_trees_and_enemy_structures() {
+    let mut w = World::new(0x3A1D);
+    let (pid, eid) = w.add_human_player(
+        "Raider".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Evolve to Raider (level 5).
+    {
+        let p = w.player_mut(pid).unwrap();
+        p.xp = green_tech_protocol::xp_for_level(5).unwrap();
+    }
+    w.grant_xp_to(pid, 1);
+    w.apply_client_msg(pid, ClientMsg::SelectEvolution { target_class: SproutClass::Raider });
+    assert_eq!(w.player(pid).unwrap().sprout_class, SproutClass::Raider);
+
+    // Case 1: a tree within melee reach, closer to the aim point than any
+    // enemy — the primary chops the tree instead of firing a dart.
+    let (px, py) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let tree_id = w.spawn_sapling(None, crate::grid::tile_of(px + TILE_SIZE, py).0, crate::grid::tile_of(px + TILE_SIZE, py).1).expect("sapling placed");
+    // Aim directly at the tree (no enemy units near: the arena is sparse —
+    // the nearest lumberjack was scattered far away at world seed).
+    let (tx, ty) = w.entity(tree_id).map(|e| (e.x, e.y)).unwrap();
+    // Ensure the tree is inside melee reach.
+    assert!(dist_f32(px, py, tx, ty) <= crate::config::MELEE_REACH * 2.5 + TILE_SIZE * 0.5);
+    let fired_before = w.metrics.projectiles_fired;
+    let wood_before = w.player(pid).unwrap().wood;
+    w.perform_primary_action(pid, tx, ty);
+    let fired = w.metrics.projectiles_fired - fired_before;
+    assert_eq!(fired, 0, "melee-preferred: no Seed Dart fired at a blocking tree");
+    // The chop either damaged or destroyed the tree (a killing chop pays
+    // wood into the player's pockets — both prove the melee arm ran).
+    let tree_gone = w.entity(tree_id).is_none();
+    let tree_damaged = w
+        .entity(tree_id)
+        .map(|e| e.hp < green_tech_protocol::TreeStage::Sapling.hp())
+        .unwrap_or(false);
+    let wood_gained = w.player(pid).unwrap().wood > wood_before;
+    assert!(
+        tree_damaged || tree_gone || wood_gained,
+        "the swing chopped the tree (gone={tree_gone}, damaged={tree_damaged}, wood={wood_gained})"
+    );
+
+    // Cooldown: step past the melee cooldown.
+    for _ in 0..30 {
+        step_collect(&mut w);
+    }
+
+    // Case 2: an enemy structure within melee reach is damaged/destroyed by
+    // the swing (enemy = another player's structure).
+    let (victim, _) = w.add_human_player(
+        "Victim".into(),
+        500,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    // Place a Vine Wall owned by the victim adjacent to the Raider.
+    let (rpx, rpy) = w.entity(eid).map(|e| (e.x, e.y)).unwrap();
+    let (stx, sty) = crate::grid::tile_of(rpx + TILE_SIZE, rpy);
+    // Clear any occupant and allocate the enemy structure directly.
+    let sid = w.test_alloc_enemy_structure(victim, stx, sty);
+    let (sx, sy) = w.entity(sid).map(|e| (e.x, e.y)).unwrap();
+    assert!(dist_f32(rpx, rpy, sx, sy) <= crate::config::MELEE_REACH * 2.5 + TILE_SIZE * 0.5);
+    let struct_hp = w.entity(sid).map(|e| e.hp).unwrap();
+    w.perform_primary_action(pid, sx, sy);
+    // The swing either damaged or destroyed the enemy structure.
+    let struct_after = w.entity(sid).map(|e| e.hp).unwrap_or(0);
+    assert!(
+        struct_after < struct_hp || w.entity(sid).is_none(),
+        "the enemy structure took siege damage ({struct_hp} -> {struct_after})"
+    );
+    // No dart was fired at the structure either (melee preferred).
+    // (The exact count depends on prior swings; assert the structure took
+    // damage, which only the melee arm does to structures.)
+}

@@ -205,15 +205,17 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
 
                     let (snapshot, radar) = {
                         let world = lock_world(&state);
-                        (
-                            world.build_snapshot_for_player(
-                                player_id,
-                                DEFAULT_VIEWPORT.0,
-                                DEFAULT_VIEWPORT.1,
-                                &[],
-                            ),
-                            world.build_radar_and_leaderboard(),
-                        )
+                        let snapshot = world.build_snapshot_for_player(
+                            player_id,
+                            DEFAULT_VIEWPORT.0,
+                            DEFAULT_VIEWPORT.1,
+                            &[],
+                        );
+                        let mut radar = world.build_radar_and_leaderboard();
+                        // Frame-1 radar carries this player's secret pins
+                        // too (07 §3).
+                        append_viewer_secret_points(&mut radar, &world, player_id);
+                        (snapshot, radar)
                     };
 
                     // Frame-1 state: Welcome, initial Snapshot, and radar.
@@ -731,21 +733,26 @@ pub fn spawn_simulation_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                 }
             }
 
-            // Radar/leaderboard broadcast every 15 ticks.
+            // Radar/leaderboard broadcast every 15 ticks. The base radar is
+            // shared, but the secret pins (discovered shrines, world NPC
+            // points) are appended PER VIEWER so undiscovered shrines and
+            // the unseen Watchman post never cross the wire (07 §3).
             if tick.is_multiple_of(15) {
-                let radar = state
-                    .world
+                let radar_senders: Vec<(PlayerId, UnboundedSender<ServerMsg>)> = state
+                    .client_senders
                     .lock()
-                    .ok()
-                    .map(|w| w.build_radar_and_leaderboard());
-                if let Some(r) = radar {
-                    for tx in state
-                        .client_senders
-                        .lock()
-                        .map(|m| m.values().cloned().collect::<Vec<_>>())
-                        .unwrap_or_default()
-                    {
-                        let _ = tx.send(r.clone());
+                    .map(|m| m.iter().map(|(k, v)| (*k, v.clone())).collect())
+                    .unwrap_or_default();
+                if !radar_senders.is_empty() {
+                    let world = state.world.lock().ok();
+                    let base = world
+                        .as_deref()
+                        .map(|w| w.build_radar_and_leaderboard());
+                    if let (Some(w), Some(mut base)) = (world.as_deref(), base) {
+                        for (pid, tx) in radar_senders {
+                            append_viewer_secret_points(&mut base, w, pid);
+                            let _ = tx.send(base.clone());
+                        }
                     }
                 }
             }
@@ -831,6 +838,22 @@ fn accumulate_discoveries(
                         .insert((*uid, quest.entry_trophy().to_string()));
                 }
             }
+            GameEventDto::WatchmanDefeated { player_id } => {
+                // Watchman's Oath badge (07 §5.2): the 6th secret deed rides
+                // the exact once-ever `secret_quests` flush path.
+                if let Some(uid) = p2u.get(player_id) {
+                    acc.secret_quests
+                        .insert((*uid, "trophy_secret_hollow_duel".to_string()));
+                }
+            }
+            GameEventDto::ShrineDiscovered { player_id, quest } => {
+                // Shrine discovery ledger (07 §5.4): one lifetime
+                // `shrine_*` counter per match in which the shrine was
+                // discovered.
+                if let Some(uid) = p2u.get(player_id) {
+                    acc.record_shrine_discovery(*uid, *quest);
+                }
+            }
             GameEventDto::KillFeed {
                 killer,
                 killer_id,
@@ -866,6 +889,65 @@ fn resolve_user_by_name(
         .find(|p| p.display_name == name)?
         .player_id;
     p2u.get(&pid).copied()
+}
+
+/// Appends the per-viewer secret minimap points to a radar broadcast
+/// (`07` §3 wire decision): one `MinimapPointDto` per discovered shrine
+/// (team 0) gated by the viewer's `discovered_shrines` bit `i`, plus the
+/// world NPC points — the Pilgrim always (visible world life), the
+/// Watchman post only after the viewer's `watchman_seen` bit 0 is set.
+/// Undiscovered shrines and the unseen Watchman are NEVER sent: secrets
+/// stay secret on the wire (Q7/R5).
+fn append_viewer_secret_points(
+    radar: &mut ServerMsg,
+    world: &green_tech_sim::World,
+    player_id: PlayerId,
+) {
+    use green_tech_protocol::{EntityKind, MinimapPointDto, QuestShrineKind};
+    let ServerMsg::RadarAndLeaderboard {
+        minimap_points, ..
+    } = radar
+    else {
+        return;
+    };
+    let discovered = world
+        .player(player_id)
+        .map(|p| p.discovered_shrines)
+        .unwrap_or(0);
+    for (i, kind) in QuestShrineKind::ALL.iter().enumerate() {
+        if discovered & (1 << i) == 0 {
+            continue; // undiscovered shrine: no pin (secret-keeping, Q7)
+        }
+        if let Some(shrine) = world.quests.shrines.get(i) {
+            let (tile_x, tile_y) = green_tech_sim::grid::tile_of(shrine.x, shrine.y);
+            minimap_points.push(MinimapPointDto {
+                tile_x,
+                tile_y,
+                kind: EntityKind::QuestShrine(*kind),
+                team: 0,
+            });
+        }
+    }
+    for npc in &world.world_npcs.npcs {
+        let include = match npc.kind {
+            green_tech_protocol::WorldNpcKind::MossboundPilgrim => true,
+            green_tech_protocol::WorldNpcKind::HollowedWatchman => world
+                .world_npcs
+                .watchman_seen
+                .get(&player_id)
+                .is_some_and(|m| m & 1 != 0),
+        };
+        if !include {
+            continue;
+        }
+        let (tile_x, tile_y) = green_tech_sim::grid::tile_of(npc.x, npc.y);
+        minimap_points.push(MinimapPointDto {
+            tile_x,
+            tile_y,
+            kind: EntityKind::WorldNpc(npc.kind),
+            team: 0,
+        });
+    }
 }
 
 /// Filters the tick's event stream for capability gating: the new
@@ -907,8 +989,9 @@ fn is_living_world_variant(e: &green_tech_protocol::GameEventDto) -> bool {
     )
 }
 
-/// Owner-routed events (`06` §3 item 4): `QuestDialogue` is a reply to one
-/// commune and is delivered only on the owning player's snapshot.
+/// Owner-routed events (`06` §3 item 4 / `07` §1.1 item 6): `QuestDialogue`
+/// and `PilgrimDialogue` are replies to one commune and are delivered only
+/// on the owning player's snapshot.
 fn keep_owner_routed_event(
     e: &green_tech_protocol::GameEventDto,
     player_id: PlayerId,
@@ -916,7 +999,9 @@ fn keep_owner_routed_event(
     use green_tech_protocol::GameEventDto;
     !matches!(
         e,
-        GameEventDto::QuestDialogue { player_id: pid, .. } if *pid != player_id
+        GameEventDto::QuestDialogue { player_id: pid, .. }
+            | GameEventDto::PilgrimDialogue { player_id: pid, .. }
+            if *pid != player_id
     )
 }
 
@@ -1089,12 +1174,13 @@ mod event_cull_tests {
 #[cfg(test)]
 mod quest_almanac_ws_tests {
     use super::{
-        accumulate_discoveries, flush_almanac_for_player, keep_owner_routed_event,
+        accumulate_discoveries, append_viewer_secret_points,
+        flush_almanac_for_player, keep_owner_routed_event,
     };
     use crate::state::{AppConfig, AppState};
     use green_tech_protocol::{
         CryptidKind, EquippedCosmeticsDto, GameEventDto, PlayerId, QuestShrineKind,
-        UnlockedPipsDto,
+        ServerMsg, UnlockedPipsDto,
     };
 
     /// A fresh AppState: in-memory DB, no simulation loop (tests drive the
@@ -1498,6 +1584,182 @@ mod quest_almanac_ws_tests {
         assert!(!keep_owner_routed_event(
             &dialogue,
             player2.wrapping_add(1)
+        ));
+    }
+
+    /// 07 §5.2 / §5.4: synthetic `WatchmanDefeated` and `ShrineDiscovered`
+    /// events flow through `accumulate_discoveries` — the duel badge rides
+    /// `secret_quests`, the shrine discovery rides the lifetime counter
+    /// ledger, and the flush persists both.
+    #[test]
+    fn watchman_and_shrine_events_accumulate_and_flush() {
+        let state = test_state();
+        let (uid, player_id) = join_new_user(&state, 1);
+
+        let events = vec![
+            GameEventDto::WatchmanDefeated { player_id },
+            GameEventDto::ShrineDiscovered {
+                player_id,
+                quest: QuestShrineKind::AntlerGate,
+            },
+        ];
+        accumulate_discoveries(&state, &events);
+        {
+            let acc = state.match_discoveries.lock().unwrap();
+            assert!(acc
+                .secret_quests
+                .contains(&(uid, "trophy_secret_hollow_duel".to_string())));
+            assert_eq!(
+                acc.counters
+                    .get(&uid)
+                    .and_then(|m| m.get("shrine_antler_gate")),
+                Some(&1)
+            );
+        }
+        flush_almanac_for_player(&state, uid, player_id);
+        {
+            let db = &state.db;
+            let mask = db.earned_talismans_mask_for_user(uid).unwrap();
+            assert_eq!(mask, 1 << 5, "hollow duel badge earned (bit 5)");
+            let conn = db.lock_for_almanac().unwrap();
+            let shrine: i64 = conn
+                .query_row(
+                    "SELECT value FROM almanac_counters WHERE user_id = ?1 AND counter_key = 'shrine_antler_gate'",
+                    rusqlite::params![uid],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(shrine, 1, "shrine discovery ledger persisted");
+        }
+    }
+
+    /// 07 §3: the per-viewer minimap gating — discovered shrine pins and
+    /// world NPC points are appended per viewer; undiscovered shrines and
+    /// the unseen Watchman post are NEVER sent. The Pilgrim (visible world
+    /// life) always appears.
+    #[test]
+    fn viewer_secret_minimap_points_gated_per_player() {
+        let state = test_state();
+        let (uid, player_id) = join_new_user(&state, 1);
+        // Second viewer joins the SAME world (a second human, distinct
+        // player id — not a world-replacing rejoin).
+        let session2 = state
+            .db
+            .create_guest_user(Some("Other Viewer"))
+            .expect("second guest");
+        let (other_uid, other_pid) = join_session(&state, session2.user.id, &session2.profile);
+        assert_ne!(player_id, other_pid);
+        let _ = (uid, other_uid);
+
+        let (mut radar, base_len, pilgrim_pos, watchman_pos, antler_pos) = {
+            let world = state.world.lock().unwrap();
+            let radar = world.build_radar_and_leaderboard();
+            let base_len = match &radar {
+                ServerMsg::RadarAndLeaderboard { minimap_points, .. } => minimap_points.len(),
+                _ => panic!("expected RadarAndLeaderboard"),
+            };
+            let pilgrim = world.world_npcs.npcs[0];
+            let watchman = world.world_npcs.npcs[1];
+            let antler = world
+                .quests
+                .shrines
+                .iter()
+                .find(|s| s.kind == QuestShrineKind::AntlerGate)
+                .copied()
+                .expect("Antler Gate placed");
+            (radar, base_len, (pilgrim.x, pilgrim.y), (watchman.x, watchman.y), (antler.x, antler.y))
+        };
+
+        // Nothing discovered, Watchman unseen: only the base points (no
+        // shrine pin, no Watchman pin — but the Pilgrim is always sent).
+        append_viewer_secret_points(&mut radar, &state.world.lock().unwrap(), player_id);
+        {
+            let ServerMsg::RadarAndLeaderboard { minimap_points, .. } = &radar else {
+                panic!("expected RadarAndLeaderboard")
+            };
+            let pilgrim_pts = minimap_points.len() - base_len;
+            assert_eq!(pilgrim_pts, 1, "the Pilgrim is always appended");
+            assert!(!minimap_points.iter().any(|p| {
+                p.kind == green_tech_protocol::EntityKind::QuestShrine(QuestShrineKind::AntlerGate)
+            }));
+            assert!(!minimap_points.iter().any(|p| {
+                p.kind
+                    == green_tech_protocol::EntityKind::WorldNpc(
+                        green_tech_protocol::WorldNpcKind::HollowedWatchman
+                    )
+            }));
+        }
+
+        // Discover the Antler Gate (bit 1) + the Watchman post (bit 0):
+        // both pins appear, the other (undiscovered) shrines stay hidden.
+        {
+            let mut world = state.world.lock().unwrap();
+            let p = world.player_mut(player_id).unwrap();
+            p.discovered_shrines |= 1 << 1;
+            world
+                .world_npcs
+                .watchman_seen
+                .insert(player_id, 1);
+        }
+        let mut radar2 = state.world.lock().unwrap().build_radar_and_leaderboard();
+        append_viewer_secret_points(&mut radar2, &state.world.lock().unwrap(), player_id);
+        {
+            let ServerMsg::RadarAndLeaderboard { minimap_points, .. } = &radar2 else {
+                panic!("expected RadarAndLeaderboard")
+            };
+            assert_eq!(minimap_points.len(), base_len + 3, "antler + watchman + pilgrim");
+            let pin_at = |(x, y): (f32, f32)| {
+                let (tx, ty) = green_tech_sim::grid::tile_of(x, y);
+                minimap_points
+                    .iter()
+                    .any(|p| p.tile_x == tx && p.tile_y == ty)
+            };
+            assert!(
+                minimap_points.iter().any(|p| p
+                    .kind
+                    == green_tech_protocol::EntityKind::QuestShrine(
+                        QuestShrineKind::AntlerGate
+                    ) && p.team == 0)
+            );
+            assert!(
+                minimap_points.iter().any(|p| p
+                    .kind
+                    == green_tech_protocol::EntityKind::WorldNpc(
+                        green_tech_protocol::WorldNpcKind::HollowedWatchman
+                    ) && p.team == 0)
+            );
+            assert!(pin_at(pilgrim_pos), "Pilgrim pin present");
+            assert!(pin_at(watchman_pos), "Watchman pin present");
+            assert!(pin_at(antler_pos), "Antler pin present");
+            // The OTHER viewer (nothing discovered) sees none of the
+            // secret pins — per-viewer gating, not a broadcast leak.
+            let mut other_radar = state.world.lock().unwrap().build_radar_and_leaderboard();
+            append_viewer_secret_points(&mut other_radar, &state.world.lock().unwrap(), other_pid);
+            let ServerMsg::RadarAndLeaderboard { minimap_points, .. } = &other_radar else {
+                panic!("expected RadarAndLeaderboard")
+            };
+            assert!(!minimap_points.iter().any(|p| p
+                .kind
+                == green_tech_protocol::EntityKind::QuestShrine(
+                    QuestShrineKind::AntlerGate
+                )));
+            assert_eq!(
+                minimap_points.len() - base_len,
+                1,
+                "the other viewer sees only the Pilgrim"
+            );
+        }
+
+        // `PilgrimDialogue` is owner-routed (07 §1.1 item 6): only the
+        // communing player's snapshot sees it.
+        let dialogue = GameEventDto::PilgrimDialogue {
+            player_id,
+            offered_tithe: false,
+        };
+        assert!(keep_owner_routed_event(&dialogue, player_id));
+        assert!(!keep_owner_routed_event(
+            &dialogue,
+            player_id.wrapping_add(1)
         ));
     }
 }

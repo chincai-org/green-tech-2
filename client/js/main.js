@@ -153,6 +153,10 @@ class Game {
     this.comboBadge.update(s);
     this.relicSlot.update(s);
     this.hybridOffer.update(s?.hybrid_offer ?? null);
+    // 07 §3/§4: discovered-shrine mask feeds the Almanac Shrine Discoveries
+    // ledger strip (when present) and grove_resonance feeds the HUD pill.
+    this.almanac.setDiscoveredShrines?.(s?.discovered_shrines ?? 0);
+    this.hud.setGroveResonance?.(!!s?.grove_resonance);
     // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a false hurt cue.
     if (wasDead && !this.isDead()) {
       this.lastSelfHp = s ? s.hp : null;
@@ -400,6 +404,19 @@ class Game {
       case "quest_completed":
         if (ev.player_id === this.selfState?.player_id) this._onQuestCompleted(ev);
         break;
+      // -- Loop 7: wandering NPCs & world secrets (07) ----------------------
+      case "pilgrim_dialogue":
+        if (ev.player_id === this.selfState?.player_id) this._showPilgrimDialogue(ev);
+        break;
+      case "watchman_challenge":
+        if (ev.player_id === this.selfState?.player_id) this._showWatchmanChallenge(ev);
+        break;
+      case "watchman_defeated":
+        this._onWatchmanDefeated(ev);
+        break;
+      case "shrine_discovered":
+        if (ev.player_id === this.selfState?.player_id) this._onShrineDiscovered(ev);
+        break;
       default: break;
     }
   }
@@ -467,9 +484,11 @@ class Game {
     this._dismissQuestDialogue();
   }
 
-  /** Nearest live QuestShrine entity within COMMUNE_RANGE of the local
-   *  sprout (kind wire form { QuestShrine: "<Kind>" }); null when none. */
-  _nearestQuestShrine() {
+  /** Nearest live interactable (06 §1 / 07 §6.2) within COMMUNE_RANGE of
+   *  the local sprout: a QuestShrine, the Mossbound Pilgrim, or the
+   *  (Dormant) Hollowed Watchman. Returns the entity or null. Kind wire
+   *  forms: { QuestShrine: "<Kind>" } / { WorldNpc: "<Kind>" }. */
+  _nearestCommuneTarget() {
     if (this.isDead()) return null;
     const state = this.snapshots.latestSnapshot();
     const selfId = this.selfState?.entity_id;
@@ -478,18 +497,162 @@ class Game {
     if (!self) return null;
     let best = null, bestD = COMMUNE_RANGE;
     for (const e of state.entities) {
-      if (!e.kind?.QuestShrine) continue;
+      const k = e.kind?.QuestShrine ? "shrine"
+        : e.kind?.WorldNpc === "MossboundPilgrim" ? "pilgrim"
+        : e.kind?.WorldNpc === "HollowedWatchman" ? "watchman" : null;
+      if (!k) continue;
       const d = Math.hypot(e.x - self.x, e.y - self.y);
-      if (d < bestD) { best = e; bestD = d; } }
+      if (d < bestD) { best = e; bestD = d; best._communeKind = k; } }
     return best;
   }
 
-  /** [F]: commune with the nearest shrine in range (06 §1). */
+  /** Back-compat alias: the [F] handler routes through the unified target. */
+  _nearestQuestShrine() {
+    const e = this._nearestCommuneTarget();
+    return e?._communeKind === "shrine" ? e : null;
+  }
+
+  /** [F]: commune with the nearest interactable in range (06 §1, 07 §1.1
+   *  item 7 — one Commune { shrine_id } verb routes to all three). */
   _commune() {
-    const shrine = this._nearestQuestShrine();
-    if (!shrine) return;
-    T.recordAction("communeSent", { shrine_id: shrine.id, quest: shrine.kind.QuestShrine });
-    this.net.sendCommune(shrine.id);
+    const target = this._nearestCommuneTarget();
+    if (!target) return;
+    T.recordAction("communeSent", {
+      shrine_id: target.id,
+      quest: target.kind?.QuestShrine,
+      npc: target.kind?.WorldNpc ?? null,
+    });
+    this.net.sendCommune(target.id);
+  }
+
+  // -- Loop 7: world NPC / shrine-secret UI (07 §6.2) -----------------------
+
+  /** Pilgrim flavor lines (07 §1.3): 4-entry table, riddle-free (Q7). The
+   *  protocol carries no `line` index (07 §1.1 item 6 shipped
+   *  `offered_tithe` instead), so the client cycles the table per commune. */
+  _pilgrimLine() {
+    const LINES = [
+      "“I walk the ring of five, little seed. The road remembers more than the walker.”",
+      "“Tithe where the old bells rest, and the forest pays its debts slowly, gladly.”",
+      "“The moss is heavy today. So is the debt I carry. Keep walking.”",
+      "“A shrine stirs when footsteps stay long enough. Softly, now.”",
+    ];
+    this._pilgrimLineIdx = ((this._pilgrimLineIdx ?? -1) + 1) & 3;
+    return LINES[this._pilgrimLineIdx];
+  }
+
+  /** PilgrimDialogue (07 §1.1 item 6): the quest dialogue overlay reused in
+   *  “no pips” mode (silhouette + line). `offered_tithe` marks the Tithe
+   *  resolution — the sim grants it in the same commune turn, so the event
+   *  can arrive twice (grant + commune reply); the banner is deduped. */
+  _showPilgrimDialogue(ev) {
+    const box = document.getElementById("quest-dialogue-box");
+    if (!box) return;
+    box.classList.remove("hidden", "blessed");
+    document.getElementById("quest-dialogue-portrait").innerHTML =
+      this._pilgrimPortrait();
+    document.getElementById("quest-dialogue-title").textContent = "Mossbound Pilgrim";
+    document.getElementById("quest-riddle").textContent = this._pilgrimLine();
+    const pips = box.querySelectorAll(".quest-pips .pip");
+    pips.forEach((p) => p.classList.remove("lit"));
+    const hint = box.querySelector(".quest-hint");
+    if (hint) hint.textContent = "Move to dismiss · [F] to speak again";
+    clearTimeout(this._questDialogueTimer);
+    this._questDialogueTimer = setTimeout(() => this._dismissQuestDialogue(), QUEST_DIALOGUE_MS);
+    this.audio.playCue("almanac");
+    // Tithe banner (07 §6.2): full-width 3 s — the upgrade cue + pollen burst
+    // ride the server events; the banner is client-side and deduped.
+    if (ev.offered_tithe && !this._titheBannedAt) {
+      this._titheBannedAt = true;
+      document.getElementById("quest-completed-banner")?.remove();
+      const banner = document.createElement("div");
+      banner.id = "quest-completed-banner";
+      banner.textContent = "✦ The Pilgrim's Tithe — blessed";
+      banner.style.color = "#d9c48a";
+      document.body.appendChild(banner);
+      setTimeout(() => { banner.remove(); this._titheBannedAt = false; }, QUEST_BANNER_MS);
+    }
+  }
+
+  /** Procedural staff-and-cloak Pilgrim portrait (07 §6.2, W1): 24×24 SVG
+   *  silhouette in the worn-gold lichen accent. */
+  _pilgrimPortrait() {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+      `<path d="M8 22 C 8 12, 6 10, 7 4 M10 22 C 10 14, 8 11, 9 7" stroke="#d9c48a" stroke-width="1.8" fill="none" stroke-linecap="round"/>` +
+      `<path d="M17 22 L18 8" stroke="#5a4a23" stroke-width="1.8" stroke-linecap="round"/>` +
+      `<path d="M6 22 C 6 12, 9 6, 12 4 C 15 6, 18 12, 18 22 Z" fill="#3a5f4a" stroke="#2a4034"/>` +
+      `<ellipse cx="12" cy="8" rx="4" ry="3.2" fill="#0a140e"/>` +
+      `<rect x="10.4" y="7.4" width="3.2" height="1.4" fill="#eaffea" opacity="0.6"/>` +
+      `<path d="M17.4 6 L17.4 3.6 M16 6 L16 3.6" stroke="#5a4a23" stroke-width="0.8"/>` +
+      `<rect x="16.2" y="3.6" width="2.6" height="2.8" fill="#ffdf78" stroke="#d9c48a" stroke-width="0.8"/></svg>`;
+  }
+
+  /** WatchmanChallenge (07 §1.1 item 6): the rouse/awaken beat — the duel
+   *  oath line in the dialogue overlay (no pips) + thunder cue + shake on
+   *  the awaken edge. */
+  _showWatchmanChallenge(ev) {
+    const box = document.getElementById("quest-dialogue-box");
+    if (box) {
+      box.classList.remove("hidden", "blessed");
+      document.getElementById("quest-dialogue-portrait").innerHTML = this._watchmanPortrait();
+      document.getElementById("quest-dialogue-title").textContent = "Hollowed Watchman";
+      document.getElementById("quest-riddle").textContent = ev.awakened
+        ? "“The Watchman's Oath: none shall pass untested.”"
+        : "“The lantern flares. Iron remembers its duty. Stand, or turn back.”";
+      const pips = box.querySelectorAll(".quest-pips .pip");
+      pips.forEach((p) => p.classList.remove("lit"));
+      const hint = box.querySelector(".quest-hint");
+      if (hint) hint.textContent = "Move to dismiss · [F] to commune again";
+      clearTimeout(this._questDialogueTimer);
+      this._questDialogueTimer = setTimeout(() => this._dismissQuestDialogue(), QUEST_DIALOGUE_MS);
+    }
+    this.audio.playCue("thunder");
+    if (ev.awakened) {
+      this.particles.triggerShake(8, 0.4); // camera shake 0.4 s on the awaken edge
+    }
+  }
+
+  /** Cold-iron lantern portrait for the Watchman (07 §5.2 lantern glyph). */
+  _watchmanPortrait() {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+      `<path d="M12 3 L12 5 M9 5 L15 5" stroke="#8a9bb5" stroke-width="1.6" stroke-linecap="round"/>` +
+      `<path d="M9 5 L9 16 L15 16 L15 5 Z" fill="#2a3a44" stroke="#8a9bb5" stroke-width="1.2"/>` +
+      `<path d="M7 16 L17 16 L16 19 L8 19 Z" fill="#3a4a54" stroke="#8a9bb5" stroke-width="1"/>` +
+      `<circle cx="12" cy="10.5" r="2.6" fill="#ffd27b" opacity="0.9"/>` +
+      `<circle cx="12" cy="10.5" r="4.2" fill="none" stroke="#cfe8ff" stroke-width="0.8" opacity="0.5"/></svg>`;
+  }
+
+  /** WatchmanDefeated (07 §6.2): full-width banner + Almanac Secret Deeds
+   *  badge toast via almanac.onQuestCompleted("HollowedWatchman") + refetch
+   *  so the 6th badge lights up (the exact 06 §7.1 pattern). */
+  _onWatchmanDefeated(ev) {
+    const isSelf = ev.player_id === this.selfState?.player_id;
+    const banner = document.createElement("div");
+    banner.id = "quest-completed-banner";
+    banner.textContent = isSelf
+      ? "✦ Watchman's Oath — KEPT"
+      : "✦ The Hollowed Watchman falls";
+    banner.style.color = "#8a9bb5";
+    document.body.appendChild(banner);
+    setTimeout(() => banner.remove(), QUEST_BANNER_MS);
+    if (!isSelf) return;
+    this.audio.playCue("upgrade");
+    this.particles.triggerShake(6, 0.3);
+    this.particles.addBurst(this.camera.x, this.camera.y, "spark", 24, "#cfe8ff", 280);
+    const t = this.almanac.onQuestCompleted?.("HollowedWatchman");
+    if (t) this.toast.push(t);
+  }
+
+  /** ShrineDiscovered (07 §3): toast ("✦ A shrine stirs from the fog", no
+   *  name — Q7 until communed) in the shrine accent; the minimap pin paints
+   *  simultaneously from the gated radar point. */
+  _onShrineDiscovered(ev) {
+    const q = SECRET_QUESTS[ev.quest];
+    const accent = q?.accent ?? "#7fd4d9";
+    this.toast.push({ glyph: "✦", name: "A shrine stirs from the fog", quip: "" });
+    this.audio.playCue("almanac");
+    this.particles.addFloatingText(this.camera.x, this.camera.y - 60,
+      "✦ A shrine stirs from the fog", accent);
   }
 
   /** Boss bark (04 §3.2 B-series): feed line, 1.5 s rate cap, boss_bark cue. */
@@ -592,8 +755,10 @@ class Game {
       if (this.selectedSlot != null) this.selectSlot(null);
       if (!e.repeat) { this.lastActionFire = performance.now(); this._primaryAction(this.mouse.worldX, this.mouse.worldY); }
       return; }
-    // [F] commune with a nearby secret quest shrine (06 §1). No repeat — the
-    // server rate-limits to 1/s anyway; local guard keeps double-sends out.
+    // [F] commune: the nearest interactable in range — quest shrine (06 §1),
+    // Mossbound Pilgrim, or the Hollowed Watchman (07 §1.1 item 7). No
+    // repeat — the server rate-limits to 1/s anyway; local guard keeps
+    // double-sends out.
     if (e.code === "KeyF" && !e.repeat) {
       if (this.modals.modal != null && !this.modals.modal.classList.contains("hidden")) return;
       this._commune();

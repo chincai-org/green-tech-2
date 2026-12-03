@@ -9,9 +9,12 @@ const LUMBERJACK_KINDS = new Set([
 const TREE_KINDS = new Set(["Tree"]);
 const BOSS_KINDS = new Set(["CeoPolluterBoss", "MegaLumberjack"]);
 const HALO_STAGES = new Set(["GoldenEcoShrine", "AncientWorldTree"]);
+// Discovered-shrine accents (07 §3): the same per-kind accents hud.js
+// BLESSING_META / almanac.js SECRET_QUESTS carry, keyed by QuestShrineKind.
+const SHRINE_ACCENTS = { DrownedBell: "#7fd4d9", AntlerGate: "#4a7c2f", AshKiln: "#808080", StormStone: "#cfe8ff", WeepingFont: "#9acd32" };
 // Tooltip for the minimap legend (hover).
 const MINIMAP_TITLE =
-  "Minimap — Yellow: You · Cyan: Structures · Gold: Ancient/Shrine · Red: Lumberjacks/Bosses";
+  "Minimap — Yellow: You · Cyan: Structures · Gold: Ancient/Shrine · Red: Lumberjacks/Bosses · ◆ Accent: Discovered Shrine";
 
 export class Minimap {
   constructor(canvasId = "minimap-canvas") {
@@ -27,6 +30,9 @@ export class Minimap {
     if (this.cache) { this.cache.width = MINIMAP_SIZE; this.cache.height = MINIMAP_SIZE; }
     this.self = null; // { x, y } tile coords of the local player (null when dead/unknown)
     this.bosses = []; // [{ x, y }] boss tile coords from the latest radar sweep
+    // Discovered quest shrines riding the radar (07 §3): "x,y" -> accent.
+    // Pruned when the gated minimap point disappears.
+    this.shrinePins = new Map();
     // High-value groves discovered from viewport snapshots: "x,y" -> tree stage.
     // MinimapPointDto carries no tree stage, so golden/ancient trees are learned
     // from EntityDto.tree_stage when they enter the viewport and remembered
@@ -42,6 +48,10 @@ export class Minimap {
     ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
     ctx.drawImage(this.cache, 0, 0);
     for (const b of this.bosses) this._bossRing(ctx, b.x, b.y, now);
+    for (const [key, accent] of this.shrinePins) {
+      const [x, y] = key.split(",").map(Number);
+      this._shrineHalo(ctx, x, y, accent, now);
+    }
     for (const [key, stage] of this.haloTiles) {
       const [x, y] = key.split(",").map(Number);
       this._groveHalo(ctx, x, y, stage, now);
@@ -99,6 +109,21 @@ export class Minimap {
     ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1.5, 0, 6.284); ctx.stroke();
     ctx.restore(); }
 
+  _shrineHalo(ctx, x, y, accent, now) { // Site-of-Grace breathing ring (07 §3)
+    const t = (now % 2400) / 2400; // one 2.4s breath cycle
+    const r = 2 + 3 * t;
+    ctx.save();
+    ctx.lineWidth = 1;
+    // Hex accent -> rgba with the 0.8 -> 0.3 alpha falloff.
+    const n = String(accent).replace("#", "");
+    const rgb = n.length === 6
+      ? `${parseInt(n.slice(0, 2), 16)},${parseInt(n.slice(2, 4), 16)},${parseInt(n.slice(4, 6), 16)}` : "127,212,217";
+    ctx.strokeStyle = `rgba(${rgb},${(0.8 - 0.5 * t).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r, 0, 6.284); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,215,0,${(0.5 * (1 - t)).toFixed(2)})`; // faint gold echo
+    ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1.5, 0, 6.284); ctx.stroke();
+    ctx.restore(); }
+
   update(minimapPoints, selfState, climateState, selfPos = null) {
     if (!this.cacheCtx) return;
     const ctx = this.cacheCtx;
@@ -143,11 +168,17 @@ export class Minimap {
     }
 
     const treeTiles = new Set(); // live Tree tiles, for grove pruning
+    const shrineTiles = new Set(); // live discovered-shrine pins, for halo pruning
     for (const p of minimapPoints ?? []) {
       const x = p.tile_x ?? 0;
       const y = p.tile_y ?? 0;
       if (x < 0 || x >= 200 || y < 0 || y >= 200) continue;
       const kind = p.kind;
+      // Bare variant stems: data-carrying EntityKind variants arrive as the
+      // tagged wire form { QuestShrine: "DrownedBell" } / { WorldNpc: k },
+      // while unit variants arrive as plain strings ("Tree", "Sprout").
+      const stem = kind && typeof kind === "object" ? (kind.QuestShrine != null ? "QuestShrine"
+        : kind.WorldNpc != null ? "WorldNpc" : null) : kind;
       // Skip the tile the self dot occupies so the marker stays crisp.
       if (this.self && x === this.self.x && y === this.self.y) continue;
 
@@ -155,6 +186,48 @@ export class Minimap {
         ctx.fillStyle = "#2ecc71";
         ctx.fillRect(x, y, 1, 1);
         treeTiles.add(`${x},${y}`);
+      } else if (stem === "QuestShrine") { // Site-of-Grace pin (07 §3)
+        const inner = kind?.QuestShrine;
+        const accent = SHRINE_ACCENTS[inner] ?? "#7fd4d9";
+        // Golden/accent diamond with a 1px gold outline.
+        ctx.save();
+        ctx.fillStyle = accent;
+        this._diamond(ctx, x, y, 2);
+        ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, y - 2.5); ctx.lineTo(x + 2.5, y + 0.5);
+        ctx.lineTo(x + 0.5, y + 2.5); ctx.lineTo(x - 1.5, y + 0.5);
+        ctx.closePath(); ctx.stroke();
+        ctx.restore();
+        this.shrinePins.set(`${x},${y}`, accent);
+        shrineTiles.add(`${x},${y}`);
+      } else if (stem === "WorldNpc") { // world NPCs (07 §1.1 item 5)
+        if (kind.WorldNpc === "MossboundPilgrim") {
+          // Pale-jade wandering dot: the Pilgrim is always visible world life.
+          ctx.fillStyle = "#a8d8b5";
+          ctx.fillRect(x, y, 2, 2);
+          ctx.fillStyle = "#d9c48a"; // faint amber lantern pixel
+          ctx.fillRect(x + 1, y + 1, 1, 1);
+        } else {
+          // Amber/crimson Watchman diamond (amber fill, crimson outline) with
+          // a static cold lantern dot; while Awakened it also reuses the
+          // _bossRing overlay (07 §3).
+          ctx.fillStyle = "#c9a86a"; // amber
+          this._diamond(ctx, x, y, 2);
+          ctx.strokeStyle = "#ff4757"; ctx.lineWidth = 1; // crimson outline
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, y - 2.5); ctx.lineTo(x + 2.5, y + 0.5);
+          ctx.lineTo(x + 0.5, y + 2.5); ctx.lineTo(x - 1.5, y + 0.5);
+          ctx.closePath(); ctx.stroke();
+          ctx.fillStyle = "#cfe8ff"; // static lantern dot
+          ctx.fillRect(x, y, 1, 1);
+        }
+        // While Awakened the Watchman reuses the boss ring overlay (07 §3):
+        // discovered via the live snapshot (the radar point carries no phase;
+        // the director mirrors duel HP into the entity while Awakened).
+        const snap = typeof window !== "undefined" && window.__GT2?.snapshots?.latestSnapshot?.();
+        const npcEnt = snap?.entities?.find?.((en) => en.kind?.WorldNpc === "HollowedWatchman");
+        if (npcEnt && ((npcEnt.npc_phase ?? 0) >= 2 || npcEnt.max_hp > 1)) this.bosses.push({ x, y });
       } else if (BOSS_KINDS.has(kind)) {
         this.bosses.push({ x, y });
         // Bright marker so bosses stand out; pulsing ring animates in _loop.
@@ -191,6 +264,10 @@ export class Minimap {
     // Prune remembered groves whose tile no longer holds a Tree radar point.
     for (const key of this.haloTiles.keys()) {
       if (!treeTiles.has(key)) this.haloTiles.delete(key);
+    }
+    // Prune shrine halos whose gated radar point disappeared (07 §3).
+    for (const key of this.shrinePins.keys()) {
+      if (!shrineTiles.has(key)) this.shrinePins.delete(key);
     }
   }
 

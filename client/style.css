@@ -417,6 +417,18 @@ img { display: block; max-width: 100%; }
 .almanac-secret-trophy.earned .trophy-state { color: #ffd700; font-weight: bold; text-shadow: 0 1px 2px #000; }
 .almanac-secret-trophy:not(.earned) { filter: grayscale(1); opacity: 0.6; }
 
+/* ✦ Discovered Shrines row (07 §3.1): compact chips inside the Secret Deeds
+   grid — spans the full row so it never collides with badge cells. */
+.almanac-shrine-row { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid rgba(110, 231, 183, 0.14); border-radius: 10px; background: linear-gradient(165deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01)); }
+.almanac-shrine-row .almanac-shrine-row-title { font-size: 0.68rem; font-weight: bold; color: var(--gt-emerald-soft); text-shadow: 0 1px 2px #000; }
+.almanac-shrine-row .almanac-shrine-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.shrine-chip { display: inline-flex; flex-direction: column; gap: 2px; max-width: 100%; padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); border-left: 3px solid var(--shrine-accent, #4a7c2f); }
+.shrine-chip .shrine-chip-name { font-size: 0.66rem; font-weight: bold; color: #8aa596; }
+.shrine-chip .shrine-chip-riddle { font-size: 0.6rem; font-style: italic; color: #6b8a79; overflow: hidden; text-overflow: ellipsis; }
+.shrine-chip.lit { border-color: color-mix(in srgb, var(--shrine-accent, #4a7c2f) 60%, transparent); background: linear-gradient(165deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01)); }
+.shrine-chip.lit .shrine-chip-name { color: var(--gt-emerald-soft); }
+.shrine-chip.lit .shrine-chip-riddle { color: #a9c4b6; }
+
 /* -- Quest Blessings glyph row (06 §7.2): compact 5-glyph strip inside
       .health-bars (bottom-left). Child of the audited container so the
       container bounding box never grows beyond its reserved footprint

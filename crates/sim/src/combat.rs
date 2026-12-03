@@ -196,6 +196,7 @@ mod tests {
                 parry_lockout_until: None,
                 secondary_cooldown: 0.0,
                 overdrive_secs: 0.0,
+                spawn_grace_ticks: 0,
             },
             angle: 0.0,
             last_hit_by: None,

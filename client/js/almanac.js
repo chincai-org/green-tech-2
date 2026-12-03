@@ -136,16 +136,29 @@ export const SECRET_QUESTS = {
     ],
     blessing: { name: "Font's Purity", desc: "The marsh yields its green more generously." },
   },
+  // 6th Secret Deed (07 §5.2): riddle-free — flavor dialogue only, no
+  // mechanics, no numbers (Q7). Bit 5 of the discovery mask when used.
+  HollowedWatchman: {
+    id: "trophy_secret_hollow_duel", name: "The Hollowed Watchman", accent: "#8a9bb5",
+    riddles: [
+      "The Watchman's Oath: none shall pass untested.",
+      "The lantern was lit for those who never came home. Give it a reason to burn again.",
+      "Iron keeps its word longer than wood does. Outlast the Oath, and the border calls you keeper.",
+    ],
+    blessing: { name: "Watchman's Favor", desc: "The border's old sentinel remembers you kindly." },
+  },
 };
 
-// 5 secret trophy badges (06 §2.2) — separate from the 16 TROPHIES; the
-// slug ids live in the same open-TEXT space of almanac_trophies.
+// 6 secret trophy badges (06 §2.2 + 07 §5.2's Watchman's Oath) — separate
+// from the 16 TROPHIES; the slug ids live in the same open-TEXT space of
+// almanac_trophies.
 export const SECRET_TROPHIES = [
   { id: "trophy_secret_drowned_bell", quest: "DrownedBell", name: "The Drowned Bell", glyph: "quest_bell", feat: "Toll the bell the sea kept" },
   { id: "trophy_secret_antler_gate", quest: "AntlerGate", name: "The Antler Gate", glyph: "quest_antler", feat: "Open Leshy's gate" },
   { id: "trophy_secret_ash_kiln", quest: "AshKiln", name: "The Ash Kiln", glyph: "quest_kiln", feat: "Warm Koschei's kiln" },
   { id: "trophy_secret_storm_stone", quest: "StormStone", name: "The Storm Stone", glyph: "quest_bolt", feat: "Attune to Perun's stone" },
   { id: "trophy_secret_weeping_font", quest: "WeepingFont", name: "The Weeping Font", glyph: "quest_basin", feat: "Still the font's grief" },
+  { id: "trophy_secret_hollow_duel", quest: "HollowedWatchman", name: "Watchman's Oath", glyph: "quest_lantern", feat: "Rouse the border sentinel and keep the Oath" },
 ];
 
 // Per-shrine procedural SVG glyph paths (24×24 viewBox; 06 §1.1 shapes:
@@ -157,6 +170,8 @@ const QUEST_GLYPHS = {
   AshKiln: `<circle cx="12" cy="12" r="8" stroke="ACC" stroke-width="1.8" fill="none" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="2.6" fill="ACC"/>`,
   StormStone: `<path d="M13 3 L7 13 H11 L9 21 L17 10 H12 Z" fill="ACC"/>`,
   WeepingFont: `<path d="M5 11 Q 12 19, 19 11 L 17 16 Q 12 21, 7 16 Z" fill="ACC"/><circle cx="12" cy="7" r="1.6" fill="ACC"/>`,
+  // 07 §5.2: hanging-lantern outline with a cold-blue core (#cfe8ff).
+  HollowedWatchman: `<path d="M12 7 C 10.5 5, 10 4, 12 3 C 14 4, 13.5 5, 12 7" stroke="ACC" stroke-width="1.6" fill="none"/><rect x="8" y="7" width="8" height="10" rx="2" stroke="ACC" stroke-width="1.8" fill="none"/><line x1="8" y1="10" x2="16" y2="10" stroke="ACC" stroke-width="1"/><line x1="8" y1="14" x2="16" y2="14" stroke="ACC" stroke-width="1"/><circle cx="12" cy="12" r="2.2" fill="#cfe8ff"/>`,
 };
 
 /** Bare procedural shrine silhouette (no badge plate) — the quest dialogue
@@ -213,6 +228,7 @@ export function almanacIconSvg(accent, category, discovered) {
     quest_kiln: QUEST_GLYPHS.AshKiln.replaceAll("ACC", a),
     quest_bolt: QUEST_GLYPHS.StormStone.replaceAll("ACC", a),
     quest_basin: QUEST_GLYPHS.WeepingFont.replaceAll("ACC", a),
+    quest_lantern: QUEST_GLYPHS.HollowedWatchman.replaceAll("ACC", a),
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="5" fill="rgba(20,32,24,0.85)" stroke="${a}" stroke-width="1.5" opacity="${opacity}"/>${glyphs[category] ?? glyphs.relic}</svg>`;
 }
@@ -227,6 +243,7 @@ export class AlmanacStore {
     this.secretTrophies = []; // [{ trophy_id, earned, earned_at }] (06 §2.2)
     this._lastFetch = 0;
     this._seen = new Set(); // entry ids toasted this session (dedupe)
+    this.discoveredShrines = 0; // per-viewer bit mask (07 §3.1 wire: bit i = shrine i)
   }
 
   /** Fetch + cache /api/almanac (min 30 s between refetches). Degrades to the
@@ -307,7 +324,14 @@ export class AlmanacStore {
       div.className = `almanac-entry ${cls}`;
       const icon = almanacIconSvg(info?.accent, row.category, row.discovered);
       const name = row.discovered && info ? esc(info.name) : "???";
-      const tease = row.teaser || row.discovered ? (info ? esc(info.tease) : "") : (info ? esc(info.tease) : "Not yet encountered.");
+      // 07 §5.3 tease-leak fix: only discovered rows (epigraph) and server
+      // near-miss `teaser` rows (one-line riddle) show text — fully veiled
+      // rows render a bare silhouette + "Not yet encountered.".
+      const tease = row.discovered
+        ? (info ? esc(info.tease) : "")                     // discovered: quip as epigraph
+        : row.teaser
+          ? (info ? esc(info.tease) : "")                  // near-miss teaser only
+          : "Not yet encountered.";                          // fully veiled: no leak
       const teaseCls = row.discovered ? "almanac-tease" : "almanac-tease";
       div.innerHTML = `<div class="almanac-icon">${icon}</div><div><div class="almanac-name">${name}</div><div class="${teaseCls}">${tease}</div></div><span class="almanac-cat">${esc(row.category)}</span>`;
       grid.appendChild(div);
@@ -338,7 +362,39 @@ export class AlmanacStore {
         div.title = got ? `${q?.blessing?.name ?? ""} — ${q?.blessing?.desc ?? ""}` : "A hidden shrine keeps this deed.";
         secretEl.appendChild(div);
       }
+
+      // ✦ Discovered Shrines (07 §3.1 per-viewer mask): compact row of
+      // discovered shrine names + current riddles; veiled "???" otherwise.
+      // Mask bits 0..4 = Q-1..Q-5; the Watchman is a duel post, not a shrine.
+      const qk = Object.keys(SECRET_QUESTS).slice(0, 5);
+      const shrines = qk.map((quest, i) => {
+        const q = SECRET_QUESTS[quest];
+        const got = (this.discoveredShrines >> i) & 1;
+        const riddle = got ? (q.riddles[0] ?? "") : "???";
+        return `<span class="shrine-chip${got ? " lit" : ""}" style="--shrine-accent:${esc(q.accent)}"><span class="shrine-chip-name">${got ? esc(q.name) : "???"}</span><span class="shrine-chip-riddle">${esc(riddle)}</span></span>`;
+      }).join("");
+      const shrineRow = document.createElement("div");
+      shrineRow.className = "almanac-shrine-row";
+      shrineRow.innerHTML = `<span class="almanac-shrine-row-title">✦ Discovered Shrines</span><div class="almanac-shrine-chips">${shrines}</div>`;
+      secretEl.appendChild(shrineRow);
     }
+  }
+
+  /** Instant in-memory discovery flip (AlmanacDiscovery / RelicPickedUp
+   *  paths): the toast fires immediately while `load(true)` reconciles
+   *  with the authoritative `/api/almanac` rows in the background. */
+  onDiscovery(entryId) {
+    if (!entryId) return;
+    for (const row of this.entries) {
+      if (row.entry_id === entryId) { row.discovered = true; row.teaser = false; }
+    }
+    this.load(true).catch(() => {});
+  }
+
+  /** Per-viewer discovered-shrine bitmask from SelfHudState (07 §3.1).
+   *  Drives the ✦ Discovered Shrines row in the Secret Deeds panel. */
+  setDiscoveredShrines(mask) {
+    this.discoveredShrines = mask >>> 0 & 0xff;
   }
 
   /** QuestCompleted (06 §7.1): toast + forced refetch so the badge lights

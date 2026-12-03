@@ -11,7 +11,7 @@ use green_tech_protocol::{
     xp_for_level, BotPersonality, ClientMsg, Direction, EntityId, EntityKind, EntitySnapshotDto,
     GameEventDto, HotbarSlot, LeaderboardEntryDto, MinimapPointDto, PlayerId, ProjectileDto,
     ProjectileKind, QuestShrineKind, ServerMsg, SproutClass, TreeStage, UnlockedPipsDto,
-    EVOLUTION_LEVELS, TILE_SIZE,
+    WorldNpcKind, EVOLUTION_LEVELS, TILE_SIZE,
 };
 
 use crate::config::*;
@@ -377,11 +377,23 @@ impl World {
                 self.accept_hybrid_evo(player_id, accept);
             }
             ClientMsg::Commune { shrine_id } => {
-                // Secret quest shrine commune (`06` §1.3). Server-
-                // authoritative validation lives in the QuestDirector.
-                let mut quests = std::mem::take(&mut self.quests);
-                quests.commune(self, player_id, shrine_id);
-                self.quests = quests;
+                // Commune routing by entity kind (`07` §1.1 item 7):
+                // `WorldNpc(_)` → the World NPC director (Pilgrim
+                // dialogue/Tithe, Watchman duel challenge); anything else
+                // falls through to the Quest Shrine path (`06` §1.3).
+                let is_world_npc = self
+                    .entity(shrine_id)
+                    .map(|e| e.kind.world_npc_kind().is_some())
+                    .unwrap_or(false);
+                if is_world_npc {
+                    let mut npcs = std::mem::take(&mut self.world_npcs);
+                    npcs.commune(self, player_id, shrine_id);
+                    self.world_npcs = npcs;
+                } else {
+                    let mut quests = std::mem::take(&mut self.quests);
+                    quests.commune(self, player_id, shrine_id);
+                    self.quests = quests;
+                }
             }
         }
     }
@@ -389,6 +401,72 @@ impl World {
     // =====================================================================
     // Primary action (E / left-click)
     // =====================================================================
+
+    /// Spawn Grace gate (`07` §5.5): true when the target Sprout is inside
+    /// its 5 s grace window. Blocking damage sources: bot-owned turret /
+    /// officer / mortar projectiles (owner is a bot player) and hostile
+    /// (Lumberjack-faction) projectiles/melee. Human PvP melee stays live.
+    fn sprout_in_spawn_grace(&self, id: EntityId) -> bool {
+        self.entity(id)
+            .map(|e| match &e.body {
+                EntityBody::Sprout { spawn_grace_ticks, .. } => *spawn_grace_ticks > 0,
+                _ => false,
+            })
+            .unwrap_or(false)
+    }
+
+    /// Whether `pid` is a bot player (grace blocks bot-owned fire).
+    fn player_is_bot(&self, pid: PlayerId) -> bool {
+        self.players.get(&pid).map(|p| p.is_bot).unwrap_or(false)
+    }
+
+    /// Raider/Stalker/ApexStalker melee-preference check (`07` task fix):
+    /// true when a `Tree`, `OvergrowthPatch`, or enemy structure is within
+    /// melee reach (`dist <= reach + e.radius()`) AND closer to
+    /// `(target_x, target_y)` than any enemy unit (enemy Sprout or
+    /// Lumberjack-faction entity) — the dart line is blocked, so the swing
+    /// resolves as a chop/break instead.
+    fn has_closer_chop_target(
+        &self,
+        eid: EntityId,
+        player_id: PlayerId,
+        origin: (f32, f32),
+        aim: (f32, f32),
+        reach: f32,
+    ) -> bool {
+        let (px, py) = origin;
+        let (target_x, target_y) = aim;
+        let mut best_chop: Option<f32> = None;
+        let mut best_enemy: Option<f32> = None;
+        for &id in &self.grid.query_radius(px, py, reach + TILE_SIZE) {
+            if id == eid {
+                continue;
+            }
+            let Some(e) = self.entity(id) else { continue };
+            if dist(px, py, e.x, e.y) > reach + e.radius() {
+                continue;
+            }
+            let is_chop = e.kind == EntityKind::Tree
+                || e.kind == EntityKind::OvergrowthPatch
+                || (e.kind.is_structure()
+                    && e.body.owner().map(|o| o != player_id).unwrap_or(false));
+            let is_enemy = e.kind.is_lumberjack_faction()
+                || (e.kind == EntityKind::Sprout
+                    && e.body.owner().map(|o| o != player_id).unwrap_or(false));
+            let d_click = dist(e.x, e.y, target_x, target_y);
+            if is_chop {
+                best_chop = Some(best_chop.map_or(d_click, |b: f32| b.min(d_click)));
+            }
+            if is_enemy {
+                best_enemy = Some(best_enemy.map_or(d_click, |b: f32| b.min(d_click)));
+            }
+        }
+        match (best_chop, best_enemy) {
+            (Some(c), Some(en)) => c < en,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
 
     /// Chop a nearby tree / overgrowth patch, melee a nearby Lumberjack or
     /// enemy Sprout, or fire a Seed Dart (Raider lineage).
@@ -437,12 +515,23 @@ impl World {
         // against an LJ target (below) so PvP damage stays untouched.
         let kiln_bonus = self.kiln_forged_melee_bonus(player_id);
 
-        // Ranged primary for the Stalker line.
+        // Ranged primary for the Stalker line — unless a choppable/breakable
+        // thing is inside melee reach and closer to the aim point than any
+        // enemy unit (then the swing chops/breaks instead of firing,
+        // `07` task fix: Raiders melee trees, overgrowth, and enemy
+        // structures that stand between them and their dart line).
+        let reach = MELEE_REACH * 2.5;
+        let melee_preferred = matches!(
+            class,
+            SproutClass::Raider | SproutClass::Stalker | SproutClass::ApexStalker
+        ) && melee_cd <= 0.0
+            && self.has_closer_chop_target(eid, player_id, (px, py), (target_x, target_y), reach);
         if matches!(
             class,
             SproutClass::Raider | SproutClass::Stalker | SproutClass::ApexStalker
         ) && melee_cd <= 0.0
             && p.energy >= SEED_DART_ENERGY as f32
+            && !melee_preferred
         {
             let (dx, dy) = normalize(target_x - px, target_y - py);
             self.fire_projectile(
@@ -520,7 +609,6 @@ impl World {
         }
 
         // Find the best melee target within extended reach (~2.75 tiles).
-        let reach = MELEE_REACH * 2.5;
         let aoe = matches!(class, SproutClass::GaiaTitan);
         let mut targets: Vec<(EntityId, EntityKind, f32, f32)> = Vec::new();
         for &id in &self.grid.query_radius(px, py, reach + TILE_SIZE) {
@@ -533,10 +621,25 @@ impl World {
                 let is_lj = e.kind.is_lumberjack_faction();
                 let is_enemy_sprout = e.kind == EntityKind::Sprout
                     && e.body.owner().map(|o| o != player_id).unwrap_or(false);
-                if (is_tree || is_over || is_lj || is_enemy_sprout)
-                    && dist(px, py, e.x, e.y) <= reach + e.radius() {
-                        targets.push((id, e.kind, e.x, e.y));
-                    }
+                // Enemy structures are valid melee targets (siege swings).
+                let is_enemy_structure = e.kind.is_structure()
+                    && e.body.owner().map(|o| o != player_id).unwrap_or(false);
+                // The Awakened Watchman is duel-targetable (by its
+                // challenger only — the damage arm re-checks; `07` §2.4).
+                let is_awakened_watchman = matches!(
+                    e.kind,
+                    EntityKind::WorldNpc(WorldNpcKind::HollowedWatchman)
+                ) && self.world_npcs.is_awakened_watchman(id);
+                if (is_tree
+                    || is_over
+                    || is_lj
+                    || is_enemy_sprout
+                    || is_enemy_structure
+                    || is_awakened_watchman)
+                    && dist(px, py, e.x, e.y) <= reach + e.radius()
+                {
+                    targets.push((id, e.kind, e.x, e.y));
+                }
             }
         }
         // Prefer the candidate closest to the click point.
@@ -556,6 +659,51 @@ impl World {
             match kind {
                 EntityKind::Tree => self.chop_tree(id, &p),
                 EntityKind::OvergrowthPatch => self.harvest_overgrowth(id, &p),
+                EntityKind::WorldNpc(_) => {
+                    // The Awakened Watchman is duel-damageable by its
+                    // challenger only (`07` §2.4); the Pilgrim and the
+                    // dormant post are neutral and take nothing (W3).
+                    let defeated;
+                    {
+                        let mut npcs = std::mem::take(&mut self.world_npcs);
+                        defeated = npcs.watchman_take_damage(self, player_id, melee_dmg);
+                        self.world_npcs = npcs;
+                    }
+                    if defeated {
+                        self.pending_events.push(GameEventDto::FloatingText {
+                            x: tx,
+                            y: ty,
+                            text: format!("-{melee_dmg}"),
+                            color: "#cfe8ff".into(),
+                        });
+                    }
+                }
+                _ if kind.is_structure() => {
+                    // Enemy-structure melee siege: same routing as the
+                    // projectile siege path (removal + wood-chip burst +
+                    // salvage for the attacker).
+                    let mut killed = false;
+                    if let Some(e) = self.entity_mut(id) {
+                        e.last_hit_by = Some(eid);
+                        killed = e.take_damage(melee_dmg);
+                    }
+                    if killed {
+                        self.on_structure_destroyed_by_projectile(id, player_id, false);
+                    }
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: tx,
+                        y: ty,
+                        text: format!("-{melee_dmg}"),
+                        color: "#ffffff".into(),
+                    });
+                    self.pending_events.push(GameEventDto::ParticleBurst {
+                        x: tx,
+                        y: ty,
+                        particle: "wood_chip".into(),
+                        count: 8,
+                        color: "#fbbf24".into(),
+                    });
+                }
                 _ => {
                     let mut killed = false;
                     // Kiln-Forged Bark applies only vs Lumberjack faction.
@@ -595,6 +743,13 @@ impl World {
             }
         }
         if hit_any {
+            // Grace ends on aggression (`07` §5.5): landing outgoing melee
+            // damage zeroes the attacker's own spawn grace.
+            if let Some(e) = self.entity_mut(eid) {
+                if let EntityBody::Sprout { spawn_grace_ticks, .. } = &mut e.body {
+                    *spawn_grace_ticks = 0;
+                }
+            }
             if let Some(e) = self.entity_mut(eid) {
                 if let EntityBody::Sprout { melee_cooldown, overdrive_secs, .. } = &mut e.body {
                     // Overdrive: +35% attack rate (cooldowns tick 1.35x
@@ -2579,7 +2734,7 @@ impl World {
     }
 
     /// Spawns a Power Core pickup (one of the 3 kinds) with its TTL.
-    fn spawn_power_core(
+    pub(crate) fn spawn_power_core(
         &mut self,
         kind: green_tech_protocol::PowerCoreKind,
         x: f32,
@@ -2864,6 +3019,7 @@ impl World {
 
             // AoE: Seed Mortar blast.
             if let Some(aoe) = p.aoe_radius {
+                let blocked_by_spawn_grace = p.hostile || self.player_is_bot(p.owner);
                 let targets = self.grid.query_radius(p.x, p.y, aoe);
                 for tid in targets {
                     let Some(e) = self.entity_mut(tid) else { continue };
@@ -2883,6 +3039,17 @@ impl World {
                                 && e.body.owner() != Some(p.owner))
                     };
                     if enemy {
+                        // Spawn Grace (`07` §5.5): graced Sprouts shrug off
+                        // bot-owned / hostile AoE blasts too.
+                        if blocked_by_spawn_grace
+                            && kind_is_sprout(e.kind)
+                            && matches!(
+                                &e.body,
+                                EntityBody::Sprout { spawn_grace_ticks, .. } if *spawn_grace_ticks > 0
+                            )
+                        {
+                            continue;
+                        }
                         e.last_hit_by = Some(p.id);
                         let kind = e.kind;
                         let killed = e.take_damage(p.damage);
@@ -2918,6 +3085,22 @@ impl World {
             }
 
             // Direct hit.
+            // Spawn Grace (`07` §5.5): a graced Sprout takes no damage from
+            // bot-owned turret/projectile fire or hostile (Lumberjack
+            // faction) shots. The projectile still dies on impact.
+            if (p.hostile || self.player_is_bot(p.owner))
+                && self.sprout_in_spawn_grace(id)
+                && self.entity(id).map(|e| e.kind == EntityKind::Sprout).unwrap_or(false)
+            {
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: p.x,
+                    y: p.y,
+                    particle: "sparks".into(),
+                    count: 4,
+                    color: "#ffffff".into(),
+                });
+                continue;
+            }
             let mut killed = false;
             // ScorchBolt: 1.5x damage vs trees and structures.
             let scorch_target = p.kind == ProjectileKind::ScorchBolt
@@ -3174,6 +3357,10 @@ impl World {
         self.step_cryptids();
         // Quest shrine 1 Hz scan + almanac discovery wiring (`06` §4.1/§6.1).
         self.step_quest_and_discoveries();
+        // World NPC directors (`07`): the Pilgrim circuit + the Watchman
+        // state machine (both 1 Hz-gated inside) and Awakened-Watchman
+        // combat (per-tick, phase-gated).
+        self.step_world_npcs();
         self.step_relics_and_bargains();
         self.step_bots();
         self.step_sprouts();
@@ -3431,6 +3618,21 @@ impl World {
                 }
             }
         }
+    }
+
+    /// World NPC stepping (`07`): the 1 Hz director scan (discovery,
+    /// resonance edges, Watchman timers) + per-tick Pilgrim movement and
+    /// Awakened-Watchman combat.
+    fn step_world_npcs(&mut self) {
+        if self.tick.is_multiple_of(30) {
+            let mut npcs = std::mem::take(&mut self.world_npcs);
+            npcs.step_1hz(self);
+            self.world_npcs = npcs;
+        }
+        let mut npcs = std::mem::take(&mut self.world_npcs);
+        npcs.step_pilgrim(self);
+        npcs.step_watchman_combat(self);
+        self.world_npcs = npcs;
     }
 
     /// Stage 6: relic procs + Break-Bargain channels + ground-drop pickup
@@ -4807,10 +5009,13 @@ impl World {
                 firebird_until,
                 secondary_cooldown,
                 overdrive_secs,
+                spawn_grace_ticks,
                 ..
             } = &mut e.body
             {
                 *f = facing;
+                // Spawn Grace (`07` §5.5): ticks down to 0 (5 s window).
+                *spawn_grace_ticks = spawn_grace_ticks.saturating_sub(1);
                 *melee_cooldown = (*melee_cooldown - DT).max(0.0);
                 *secondary_cooldown = (*secondary_cooldown - DT).max(0.0);
                 *overdrive_secs = (*overdrive_secs - DT).max(0.0);
@@ -4875,9 +5080,16 @@ impl World {
             // Storm-Touched (Q-4 blessing, `06` §4.3): energy regen
             // ×1.10 full / ×1.05 Echo, applied at the regen site.
             let storm_mult = self.storm_touched_regen_mult(owner);
+            // Pilgrim's Tithe boon (`07` §1.3): +6.0 energy/s for 60 s.
+            let tithe_boost = if self.pilgrim_boon_active(owner) {
+                crate::world_npcs::TITHE_BOON_ENERGY_PER_SEC
+            } else {
+                0.0
+            };
             if let Some(p) = self.players.get_mut(&owner) {
-                p.energy =
-                    (p.energy + (ENERGY_REGEN_PER_SEC + solar_boost) * storm_mult * DT).min(100.0);
+                p.energy = (p.energy
+                    + (ENERGY_REGEN_PER_SEC + solar_boost + tithe_boost) * storm_mult * DT)
+                    .min(100.0);
                 if gaia {
                     p.credits += GAIA_CREDITS_PER_SEC * DT;
                 }
@@ -4890,6 +5102,33 @@ impl World {
                 let gaia_heal_tick = self.tick.is_multiple_of(10);
                 if let Some(e) = self.entity_mut(entity_id) {
                     if gaia_heal_tick {
+                        e.hp = e.hp.saturating_add(1).min(e.max_hp);
+                    }
+                }
+            }
+            // Grove Resonance (`07` §4): +8% max HP (reconciled each tick —
+            // gaining a 2nd blessing raises current HP by the same delta,
+            // a heal rather than a cap raise) and +2 HP/s regen (heal +1 HP
+            // on every 15th tick).
+            let resonance_regal_tick = self.tick.is_multiple_of(15);
+            if self.grove_resonance_active(owner) {
+                let base_max = self
+                    .players
+                    .get(&owner)
+                    .map(|p| {
+                        // Class base + per-level bonus, without resonance.
+                        let (hp, _) = p.sprout_class.base_stats();
+                        hp.saturating_add((p.level.saturating_sub(1) as u16) * LEVEL_UP_MAX_HP)
+                    })
+                    .unwrap_or(100);
+                let target_max = ((base_max as f32) * 1.08).round() as u16;
+                if let Some(e) = self.entity_mut(entity_id) {
+                    if e.max_hp != target_max {
+                        let delta = target_max.saturating_sub(e.max_hp);
+                        e.max_hp = target_max;
+                        e.hp = e.hp.saturating_add(delta).min(target_max);
+                    }
+                    if resonance_regal_tick {
                         e.hp = e.hp.saturating_add(1).min(e.max_hp);
                     }
                 }
@@ -4934,6 +5173,24 @@ impl World {
     }
 
     // -- Quest blessing readers (`06` §2.1 / §4.3) ----------------------
+
+    /// Grove Resonance (`07` §4): active while the player holds 2+ full
+    /// Quest Blessings (low 5 bits; Echo bits 5..9 do not count).
+    fn grove_resonance_active(&self, pid: PlayerId) -> bool {
+        self.players
+            .get(&pid)
+            .map(|p| (p.blessings & 0x1F).count_ones() >= 2)
+            .unwrap_or(false)
+    }
+
+    /// Pilgrim's Tithe boon (`07` §1.3): +6.0 energy/s while live.
+    fn pilgrim_boon_active(&self, pid: PlayerId) -> bool {
+        self.players
+            .get(&pid)
+            .and_then(|p| p.pilgrim_boon_until)
+            .map(|u| self.tick < u)
+            .unwrap_or(false)
+    }
 
     /// Font's Purity (Q-5) biomass multiplier: ×1.20 full / ×1.10 Echo.
     fn font_purity_biomass_mult(&self, pid: PlayerId) -> f32 {
@@ -5984,6 +6241,11 @@ impl World {
                             }
                         }
                         Some(EntityKind::Sprout) => {
+                            // Spawn Grace (`07` §5.5): Lumberjack melee is
+                            // blocked while the fresh Sprout is graced.
+                            if self.sprout_in_spawn_grace(tid) {
+                                continue;
+                            }
                             let killed = self.grove_warden_armored_damage(tid, attack_dmg);
                             if let Some(e) = self.entity_mut(tid) {
                                 combat::apply_knockback(e, x, y);
@@ -6752,6 +7014,11 @@ impl World {
                     EntityBody::QuestShrine { kind } => {
                         (Some(kind.name().to_string()), None, None, None, false, false, None)
                     }
+                    // World NPC label (`07` §1.1 item 3): the NPC name rides
+                    // the same `label` + `kind` fields.
+                    EntityBody::WorldNpc { kind } => {
+                        (Some(kind.name().to_string()), None, None, None, false, false, None)
+                    }
                     EntityBody::PowerCore { kind, .. } => {
                         let l = match kind {
                             green_tech_protocol::PowerCoreKind::Overdrive => {
@@ -7028,6 +7295,8 @@ impl World {
                 relic_charges: self_relic_charges,
                 blessings: p.blessings & 0x1F,
                 echo_ready: self_echo_ready,
+                discovered_shrines: p.discovered_shrines,
+                grove_resonance: self.grove_resonance_active(player_id),
             },
             climate: self.climate.to_dto(),
             entities,
@@ -7205,6 +7474,33 @@ impl World {
         self.pending_hybrid_offers.push((pid, kind));
     }
 
+    /// Places an enemy-owned structure at a tile (the Raider
+    /// structure-breaking test; a direct entity allocation so placement
+    /// costs/caps never interfere).
+    #[cfg(test)]
+    pub(crate) fn test_alloc_enemy_structure(
+        &mut self,
+        owner: PlayerId,
+        tx: u16,
+        ty: u16,
+    ) -> EntityId {
+        use crate::config::VINE_WALL_HP;
+        let (x, y) = tile_center(tx, ty);
+        self.alloc_entity(
+            EntityKind::VineWall,
+            x,
+            y,
+            VINE_WALL_HP,
+            EntityBody::Structure {
+                owner,
+                slot: HotbarSlot::Slot4Wall,
+                action_timer: 0.0,
+                spawned_officers: 0,
+                overclock_secs: 0.0,
+            },
+        )
+    }
+
     /// Spawns a hostile projectile aimed at the given world position (a
     /// parry-test fixture: the sprout's whiff-swing deflects it).
     #[cfg(test)]
@@ -7232,6 +7528,12 @@ impl World {
             false,
         );
     }
+}
+
+/// Whether the kind is a Sprout (Spawn Grace check helper, `07` §5.5).
+#[inline]
+fn kind_is_sprout(kind: EntityKind) -> bool {
+    kind == EntityKind::Sprout
 }
 
 #[inline]

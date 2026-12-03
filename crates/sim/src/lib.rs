@@ -37,6 +37,7 @@ pub mod quest_shrines;
 pub mod relics;
 pub mod rng;
 pub mod strains;
+pub mod world_npcs;
 
 mod step;
 
@@ -153,6 +154,9 @@ pub struct World {
     /// The Quest Shrine Director (`06` §1/§4.1) — 5 shrines + per-player
     /// quest state (bots never commune).
     pub quests: quest_shrines::QuestDirector,
+    /// The World NPC Director (`07` §1–§2) — the Mossbound Pilgrim + the
+    /// Hollowed Watchman (bots never commune/tithe/duel, W5).
+    pub world_npcs: world_npcs::WorldNpcDirector,
     /// Vine Snares placed by players (`02` §1.8.1, Erratum #2).
     pub vine_snares: Vec<momentum::VineSnare>,
     /// Local Micro-Fever Pockets (Erratum #3): 18-tile radius overlays.
@@ -249,6 +253,7 @@ impl World {
             relic_drops: relics::RelicDrops::default(),
             cryptid_director: cryptids::CryptidDirector::default(),
             quests: quest_shrines::QuestDirector::default(),
+            world_npcs: world_npcs::WorldNpcDirector::default(),
             vine_snares: Vec::new(),
             fever_pockets: Vec::new(),
             last_bark_tick: 0,
@@ -335,6 +340,11 @@ impl World {
         let mut quests = std::mem::take(&mut w.quests);
         quests.place_shrines(&mut w);
         w.quests = quests;
+        // The 2 World NPCs (`07` §1.2): a new dedicated RNG stream
+        // `seed ^ 0x5EED_7E7C` (the shrine stream stays byte-untouched).
+        let mut npcs = std::mem::take(&mut w.world_npcs);
+        npcs.place_npcs(&mut w);
+        w.world_npcs = npcs;
         w
     }
 
@@ -402,6 +412,8 @@ impl World {
                 needle: relics::NeedleState::default(),
                 blessings: 0,
                 echo_ready: 0,
+                discovered_shrines: 0,
+                resonance_announced: false,
                 current_biome: 0,
                 cryptid_seen: 0,
                 combo_seen: 0,
@@ -409,6 +421,7 @@ impl World {
                 biomes_visited: 0,
                 silent_grove_ticks: 0,
                 earned_talismans: 0,
+                pilgrim_boon_until: None,
             },
         );
         player_id
@@ -614,6 +627,7 @@ impl World {
             parry_lockout_until: None,
             secondary_cooldown: 0.0,
             overdrive_secs: 0.0,
+            spawn_grace_ticks: SPAWN_GRACE_TICKS,
         };
         let id = self.alloc_entity(EntityKind::Sprout, x, y, hp, body);
         // Spawn protection: 150 HP shield so nearby bots/turrets cannot
@@ -990,6 +1004,38 @@ impl World {
     }
 
     // -- Server-facing account bridge --------------------------------------
+
+    /// Fires a World-NPC projectile (the Awakened Watchman's sawblades;
+    /// owner `u64::MAX` = no player, hostile to players, `07` §2.4).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fire_npc_projectile(
+        &mut self,
+        kind: green_tech_protocol::ProjectileKind,
+        x: f32,
+        y: f32,
+        dir: (f32, f32),
+        speed: f32,
+        damage: u16,
+        life_secs: f32,
+    ) {
+        let (dir_x, dir_y) = dir;
+        let mut p = combat::spawn_projectile(
+            u64::MAX,
+            kind,
+            x,
+            y,
+            dir_x,
+            dir_y,
+            speed,
+            damage,
+            life_secs,
+        );
+        p.id = self.next_projectile_id;
+        self.next_projectile_id += 1;
+        p.hostile = true;
+        self.projectiles.push(p);
+        self.metrics.projectiles_fired += 1;
+    }
 
     /// Removes a player's owned entities: `Structure` and `PoliceOfficer`
     /// entities are deleted, `Tree` ownership reverts to wild (`None`) so
@@ -1483,6 +1529,14 @@ impl World {
             h.write_u8(p.biomes_visited);
             h.write_u16(p.silent_grove_ticks);
             h.write_u8(p.earned_talismans);
+            // World-NPC layer (`07`): shrine discovery mask, resonance
+            // edge flag, and the Pilgrim's Tithe boon expiry.
+            h.write_u8(p.discovered_shrines);
+            h.write_bool(p.resonance_announced);
+            h.write_bool(p.pilgrim_boon_until.is_some());
+            if let Some(u) = p.pilgrim_boon_until {
+                h.write_u64(u);
+            }
         }
         for e in self.entities_iter() {
             h.write_u64(e.id);
@@ -1524,6 +1578,7 @@ impl World {
                     parry_lockout_until,
                     secondary_cooldown,
                     overdrive_secs,
+                    spawn_grace_ticks,
                     ..
                 } => {
                     h.write_u64(0);
@@ -1592,6 +1647,8 @@ impl World {
                     // Secondary power + Overdrive (new evolution loop).
                     h.write_f32(*secondary_cooldown);
                     h.write_f32(*overdrive_secs);
+                    // Spawn Grace (`07` §5.5).
+                    h.write_u16(*spawn_grace_ticks);
                 }
                 EntityBody::Tree {
                     owner,
@@ -1683,6 +1740,10 @@ impl World {
                     h.write_u64(9);
                     h.write_u64(*kind as u64);
                 }
+                EntityBody::WorldNpc { kind } => {
+                    h.write_u64(10);
+                    h.write_u64(*kind as u64);
+                }
             }
             // Boss phase machine (04 Part 2): phase + channel + stagger.
             h.write_bool(e.boss_phase.is_some());
@@ -1741,6 +1802,8 @@ impl World {
         self.cryptid_director.state_hash(&mut h);
         // The quest shrine director (`06` §4.1) — full per-player state.
         self.quests.state_hash(&mut h);
+        // The World NPC director (`07` §1.2 item 1) — full state.
+        self.world_npcs.state_hash(&mut h);
         h.write_u64(self.vine_snares.len() as u64);
         for s in &self.vine_snares {
             h.write_u64(s.owner);

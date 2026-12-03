@@ -254,6 +254,11 @@ impl QuestDirector {
         }
         self.commune_cd.insert(player_id, tick);
 
+        // Belt-and-braces shrine discovery (`07` §3): any non-rejected
+        // commune sets the bit (commune range 2.5 tiles ⊂ discovery range
+        // 6 tiles — a fast mover between 1 Hz scans still gets the pin).
+        crate::world_npcs::WorldNpcDirector::discover_shrines_at(world, player_id, px, py);
+
         let kind = shrine.kind;
         let idx = Self::index(kind);
         let stage = self.stage.entry(player_id).or_insert([0; 5])[idx];
