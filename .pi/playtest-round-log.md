@@ -5,11 +5,11 @@
 | Verdict | **✅ OK** |
 | Duration | 120s (requested) / 121s (played) |
 | Strategy | balanced |
-| Ephemeral server | http://127.0.0.1:39477 |
-| SQLite (removed) | /tmp/gt2-round-25452-1796258768998.db |
+| Ephemeral server | http://127.0.0.1:36917 |
+| SQLite (removed) | /tmp/gt2-round-62936-1796264146859.db |
 | Server log | /tmp/gt2-playtest-round/server.log |
 | Browser console log | /tmp/gt2-playtest-round/browser-console.log |
-| Report MD | /home/lhl/proj/rust/green-tech-2-second/.pi/playtest-round-log.md |
+| Report MD | /home/lhl/proj/rust/green-tech-2/.pi/playtest-round-log.md |
 | Screenshots | 6 |
 | Issues | 0 |
 
@@ -31,15 +31,15 @@
 | Metric | Value |
 | --- | --- |
 | Start level | 1 |
-| End level | 7 |
-| Max level | 7 |
-| XP (end) | 2400 |
+| End level | 9 |
+| Max level | 9 |
+| XP (end) | 3912 |
 | Final class | Warden |
-| Evolutions | #0 @ 26.8s |
-| Wood / Biomass / Credits (end) | 228 / 200 / 49 |
+| Evolutions | #0 @ 26.4s |
+| Wood / Biomass / Credits (end) | 751 / 557 / 11 |
 | Deaths / Respawns | 1 / 1 |
-| Tech pips (Grove/Law/Tech) | 3 / 2 / 2 |
-| Owned trees / structures (end) | 1 / 8 |
+| Tech pips (Grove/Law/Tech) | 3 / 3 / 2 |
+| Owned trees / structures (end) | 1 / 5 |
 
 ## Climate
 
@@ -54,13 +54,13 @@
 
 | # | Player | Eco Score |
 | --- | --- | --- |
-| 1 | CedarCleo | 4361 |
-| 2 | PalmPia | 4229 |
-| 3 | WeedWanda | 3922 |
-| 4 | LeafLuna | 3826 |
-| 5 | CloverCal | 3531 |
+| 1 | CedarCleo | 4468 |
+| 2 | LeafLuna | 4458 |
+| 3 | Sprout **(you)** | 3922 |
+| 4 | RootRex | 3843 |
+| 5 | WeedWanda | 3527 |
 
-Self rank: **7**, self eco score: **2549**.
+Self rank: **3**, self eco score: **3922**.
 
 ## Frame Pacing & Netcode
 
@@ -71,58 +71,58 @@ Self rank: **7**, self eco score: **2549**.
 | max frame | 16.8 ms |
 | jank frames >33ms | 2 |
 | Snapshot rate | 30 Hz |
-| Input→ack p95 | 62.6 ms |
+| Input→ack p95 | 63.7 ms |
 
 ## Audio & Juice
 
 | Metric | Value |
 | --- | --- |
-| Particles spawned | 14019 |
-| Floating texts spawned | 965 |
-| Screen shakes | 1008 |
-| Audio cues fired | upgrade:124, chop:1108, bounty:1, footstep:319, ability:47, plant:6, hurt:4, evolve:1 |
+| Particles spawned | 18239 |
+| Floating texts spawned | 784 |
+| Screen shakes | 1332 |
+| Audio cues fired | cryptid:5, almanac:4, chop:1267, upgrade:140, bounty:1, footstep:319, ability:63, plant:6, evolve:1, hurt:5 |
 
 ## Actions & Counters
 
 | Counter | Value |
 | --- | --- |
-| Primary actions sent | 142 |
-| Abilities used | 2 |
+| Primary actions sent | 144 |
+| Abilities used | 4 |
 | Structures placed | 13 (saplings: 3) |
-| Tech pips bought | 7 |
+| Tech pips bought | 8 |
 | Bounties placed | 1 |
 | Emotes sent | 8 |
 | Flee episodes | 0 |
 | Build attempts | 13 |
-| Kills observed (kill_feed) | 21 |
+| Kills observed (kill_feed) | 30 |
 
 ## Progression Curve
 
 | t (s) | Level | XP | Wood | Biomass | Credits | HP |
 | --- | --- | --- | --- | --- | --- | --- |
-| 5 | 2 | 366 | 190 | 71 | 4 | 100 |
-| 10 | 3 | 728 | 254 | 107 | 4 | 100 |
-| 20 | 4 | 950 | 244 | 146 | 4 | 100 |
-| 25 | 4 | 1168 | 302 | 174 | 24 | 100 |
-| 30 | 5 | 1495 | 374 | 213 | 10 | 160 |
-| 35 | 5 | 1673 | 426 | 239 | 2 | 160 |
-| 40 | 6 | 1816 | 392 | 226 | 35 | 160 |
-| 45 | 6 | 1946 | 432 | 242 | 8 | 160 |
-| 50 | 6 | 1981 | 420 | 238 | 20 | 160 |
-| 55 | 6 | 2042 | 422 | 238 | 33 | 160 |
-| 60 | 6 | 2042 | 422 | 238 | 45 | 160 |
-| 65 | 6 | 2077 | 372 | 238 | 58 | 160 |
-| 70 | 6 | 2142 | 392 | 246 | 11 | 160 |
-| 75 | 6 | 2177 | 367 | 236 | 25 | 160 |
-| 80 | 6 | 2177 | 367 | 236 | 40 | 160 |
-| 85 | 6 | 2212 | 297 | 206 | 55 | 160 |
-| 90 | 6 | 2212 | 297 | 206 | 70 | 160 |
-| 95 | 6 | 2247 | 285 | 202 | 85 | 160 |
-| 100 | 6 | 2265 | 283 | 202 | 100 | 160 |
-| 105 | 6 | 2265 | 283 | 202 | 116 | 160 |
-| 110 | 6 | 2300 | 233 | 202 | 132 | 160 |
-| 115 | 6 | 2300 | 233 | 202 | 8 | 160 |
-| 120 | 7 | 2400 | 228 | 200 | 46 | 160 |
+| 5 | 2 | 307 | 176 | 73 | 5 | 100 |
+| 10 | 3 | 521 | 215 | 93 | 10 | 100 |
+| 15 | 4 | 748 | 269 | 124 | 11 | 100 |
+| 20 | 4 | 982 | 263 | 164 | 8 | 100 |
+| 25 | 4 | 1080 | 287 | 177 | 9 | 100 |
+| 30 | 5 | 1345 | 326 | 219 | 17 | 160 |
+| 40 | 5 | 1607 | 343 | 235 | 38 | 160 |
+| 45 | 6 | 1823 | 415 | 269 | 52 | 160 |
+| 50 | 6 | 2128 | 506 | 320 | 66 | 160 |
+| 55 | 7 | 2398 | 609 | 375 | 0 | 160 |
+| 60 | 7 | 2717 | 693 | 415 | 14 | 160 |
+| 65 | 7 | 2968 | 715 | 449 | 69 | 160 |
+| 70 | 8 | 3206 | 791 | 482 | 63 | 160 |
+| 75 | 8 | 3422 | 818 | 528 | 97 | 160 |
+| 80 | 8 | 3610 | 874 | 568 | 14 | 160 |
+| 85 | 9 | 3746 | 836 | 571 | 31 | 160 |
+| 90 | 9 | 3746 | 836 | 571 | 47 | 160 |
+| 95 | 9 | 3781 | 824 | 567 | 64 | 160 |
+| 100 | 9 | 3781 | 824 | 567 | 81 | 160 |
+| 105 | 9 | 3842 | 826 | 567 | 97 | 160 |
+| 110 | 9 | 3842 | 826 | 567 | 114 | 160 |
+| 115 | 9 | 3877 | 776 | 567 | 131 | 160 |
+| 120 | 9 | 3912 | 751 | 557 | 8 | 160 |
 
 ## Chronological Event Timeline
 
@@ -130,57 +130,57 @@ Self rank: **7**, self eco score: **2549**.
 | --- | --- |
 | 0 | round brain installed: strategy=balanced, duration=120s |
 | 0.1 | bounty placed via #leaderboard-list .btn-bounty |
-| 0.1 | engaging RegularLumberjack @ 461px (hp 100%) |
+| 0.1 | engaging RegularLumberjack @ 838px (hp 100%) |
 | 1 | climate event: SmogHaze (carbon 0, temp 21.5°C) |
 | 1.3 | buy tech pip: Grove #1 (cost 40 credits) |
-| 1.8 | harvesting nearest Tree @ 306px |
-| 3.8 | buy tech pip: Grove #2 (cost 80 credits) |
+| 3.5 | class ability used on RegularLumberjack @ 257px |
+| 3.9 | buy tech pip: Grove #2 (cost 80 credits) |
+| 3.9 | harvesting nearest Tree @ 145px |
 | 5 | climate event: Cool (carbon 0, temp 20.4°C) |
-| 7.8 | placed Sapling at tile 186,39 (wood 223) |
+| 7.8 | placed Sapling at tile 109,67 (wood 190) |
 | 13.8 | emote sent (KeyC) |
-| 13.9 | player died (level 4, hp=0); waiting for respawn |
-| 17.8 | player respawned |
-| 17.8 | placed PoliceStation at tile 155,59 (wood 274) |
-| 17.8 | harvesting nearest Tree @ 320px |
-| 20.2 | engaging RegularLumberjack @ 666px (hp 100%) |
-| 22.7 | class ability used on RegularLumberjack @ 245px |
-| 23 | harvesting nearest Tree @ 166px |
-| 23.2 | engaging RegularLumberjack @ 859px (hp 100%) |
-| 26.8 | evolution chosen: card index 0 (strategy=balanced) |
-| 26.9 | placed SolarPanel at tile 155,77 (wood 312) |
-| 26.9 | engaging RegularLumberjack @ 188px (hp 100%) |
-| 27.3 | buy tech pip: Law #1 (cost 40 credits) |
-| 27.3 | harvesting nearest Tree @ 223px |
-| 27.8 | engaging RegularLumberjack @ 1321px (hp 100%) |
+| 15.4 | buy tech pip: Law #1 (cost 40 credits) |
+| 16.9 | placed PoliceStation at tile 107,87 (wood 279) |
+| 26 | placed SolarPanel at tile 92,92 (wood 297) |
+| 26.4 | evolution chosen: card index 0 (strategy=balanced) |
+| 26.5 | harvesting nearest Tree @ 379px |
 | 28.9 | emote sent (KeyC) |
 | 29 | climate event: GaiaBloom (carbon 0, temp 16.4°C) |
-| 34 | class ability used on RegularLumberjack @ 246px |
-| 34.3 | buy tech pip: Tech #1 (cost 40 credits) |
-| 35.4 | harvesting nearest Tree @ 138px |
-| 35.9 | placed Turret at tile 175,92 (wood 446) |
-| 42 | engaging RegularLumberjack @ 711px (hp 100%) |
+| 34 | player died (level 5, hp=0); waiting for respawn |
+| 37.7 | player respawned |
+| 37.7 | placed Turret at tile 170,74 (wood 381) |
+| 37.7 | engaging RegularLumberjack @ 979px (hp 100%) |
+| 40.7 | buy tech pip: Tech #1 (cost 40 credits) |
+| 41.1 | class ability used on RegularLumberjack @ 248px |
+| 43.4 | harvesting nearest Tree @ 267px |
 | 44 | emote sent (KeyC) |
-| 44.9 | buy tech pip: Law #2 (cost 80 credits) |
-| 44.9 | harvesting nearest Tree @ 286px |
-| 45 | placed Wall at tile 176,93 (wood 432) |
-| 54.1 | placed Sapling at tile 176,89 (wood 420) |
+| 46.7 | placed Wall at tile 166,56 (wood 431) |
+| 54.7 | engaging RegularLumberjack @ 1298px (hp 100%) |
+| 54.8 | buy tech pip: Law #2 (cost 80 credits) |
+| 55.8 | placed Sapling at tile 161,40 (wood 609) |
 | 59.1 | emote sent (KeyC) |
-| 63.1 | placed PoliceStation at tile 177,93 (wood 422) |
-| 66.2 | buy tech pip: Tech #2 (cost 80 credits) |
-| 72.2 | placed SolarPanel at tile 177,89 (wood 392) |
-| 74.2 | emote sent (KeyC) |
-| 81.2 | placed Turret at tile 177,94 (wood 367) |
-| 89.3 | emote sent (KeyC) |
-| 90.2 | placed Wall at tile 177,88 (wood 297) |
-| 99.3 | placed Sapling at tile 177,95 (wood 285) |
-| 104.4 | emote sent (KeyC) |
-| 108.4 | placed PoliceStation at tile 173,93 (wood 283) |
-| 112.4 | buy tech pip: Grove #3 (cost 140 credits) |
-| 117.4 | placed SolarPanel at tile 173,89 (wood 233) |
-| 119.5 | emote sent (KeyC) |
+| 60.4 | class ability used on RegularLumberjack @ 259px |
+| 64.9 | placed PoliceStation at tile 138,36 (wood 765) |
+| 67.5 | buy tech pip: Tech #2 (cost 80 credits) |
+| 71 | harvesting nearest Tree @ 223px |
+| 71.5 | engaging RegularLumberjack @ 1355px (hp 100%) |
+| 73.9 | placed SolarPanel at tile 120,32 (wood 843) |
+| 74.1 | emote sent (KeyC) |
+| 78.6 | class ability used on RegularLumberjack @ 257px |
+| 79.4 | buy tech pip: Grove #3 (cost 140 credits) |
+| 79.4 | harvesting nearest Tree @ 227px |
+| 83 | placed Turret at tile 115,35 (wood 906) |
+| 89.2 | emote sent (KeyC) |
+| 92.1 | placed Wall at tile 116,37 (wood 836) |
+| 101.2 | placed Sapling at tile 116,33 (wood 824) |
+| 104.2 | emote sent (KeyC) |
+| 110.3 | placed PoliceStation at tile 116,38 (wood 826) |
+| 117.7 | buy tech pip: Law #3 (cost 140 credits) |
+| 119.3 | emote sent (KeyC) |
+| 119.4 | placed SolarPanel at tile 116,32 (wood 776) |
 
 ## Raw Logs
 
 - Server (all stdout/stderr, timestamped): `/tmp/gt2-playtest-round/server.log`
 - Browser (all console/pageerror/failed responses, timestamped): `/tmp/gt2-playtest-round/browser-console.log`
-- JSON report: `/home/lhl/proj/rust/green-tech-2-second/.pi/playtest-round-report.json` and `/tmp/gt2-playtest-round/round-report.json`
+- JSON report: `/home/lhl/proj/rust/green-tech-2/.pi/playtest-round-report.json` and `/tmp/gt2-playtest-round/round-report.json`
