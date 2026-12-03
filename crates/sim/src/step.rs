@@ -3555,9 +3555,9 @@ impl World {
                             if t.kind == EntityKind::Sprout
                                 && t.body.owner() == Some(owner)
                             {
-                                // SHRINE_HEAL_PER_SEC (7.5) is truncated away by
-                                // `as u16` (`7.5 * DT` < 1), so heal +1 HP on
-                                // every 4th tick (7.5 HP/s at 30 TPS).
+                                // Heal exactly +1 HP on every 4th tick,
+                                // matching SHRINE_HEAL_PER_SEC
+                                // (`TICK_RATE / 4.0` = 7.5 HP/s at 30 TPS).
                                 if shrine_heal_tick {
                                     t.hp = t.hp.saturating_add(1).min(t.max_hp);
                                 }

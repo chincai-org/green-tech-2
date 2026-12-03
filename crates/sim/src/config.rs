@@ -85,7 +85,10 @@ pub const ANCIENT_REGROW_SECS: f32 = 8.0;
 /// Credits generated per second by a Golden Eco-Shrine for its owner.
 pub const SHRINE_CREDITS_PER_SEC: f32 = 2.0;
 /// HP per second healed by a Golden Eco-Shrine aura (8-tile radius).
-pub const SHRINE_HEAL_PER_SEC: f32 = 8.0;
+/// The step-loop heal is applied as an exact integer `+1 HP` every 4th tick
+/// (`7.5 HP/s` at 30 TPS); this constant documents that rate and is derived
+/// from it (`TICK_RATE / 4.0`) rather than being applied per-tick.
+pub const SHRINE_HEAL_PER_SEC: f32 = TICK_RATE as f32 / 4.0;
 /// Golden Eco-Shrine aura radius (tiles).
 pub const SHRINE_AURA_TILES: f32 = 8.0;
 
