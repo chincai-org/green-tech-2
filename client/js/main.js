@@ -517,16 +517,24 @@ class Game {
   useAbility() {
     if (this.isDead()) return;
     const s = this.selfState;
+    if (s && (s.ability_cooldown_remaining ?? 0) > 0) {
+      this.particles.addFloatingText(this.camera.x, this.camera.y - 36, `⏳ ${s.ability_cooldown_remaining.toFixed(1)}s`, "#ffd700");
+      return;
+    }
+    if (s && (s.energy ?? 0) < 25) {
+      this.particles.addFloatingText(this.camera.x, this.camera.y - 36, "🔋 Need 25 Energy", "#ff7675");
+      return;
+    }
     // Dash classes lunge toward the cursor locally before the server confirms.
     // Impulse magnitude mirrors server `begin_dash`: WALK_SPEED * DASH_SPEED_MULTIPLIER
     // adjusted for the same additive sprint/firebird bonuses (capped).
-    if (s && (s.ability_cooldown_remaining ?? 0) <= 0 && (s.energy ?? 0) >= 25 &&
-        ["Sproutling", "Raider", "Stalker", "ApexStalker"].includes(s.sprout_class)) {
+    if (s && ["Sproutling", "Raider", "Stalker", "ApexStalker"].includes(s.sprout_class)) {
       const aim = this._aimAt(this.mouse);
       const dashSpeed = this._effectiveSpeed(true) * DASH_SPEED_MULTIPLIER;
       this.snapshots.applyDashImpulse?.(Math.cos(aim) * dashSpeed, Math.sin(aim) * dashSpeed, 0.24); }
     T.recordAction("abilitySent", { x: Math.round(this.mouse.worldX), y: Math.round(this.mouse.worldY) });
     this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY); this.audio.playCue("ability");
+    this.particles.triggerShake(3, 0.14);
     for (let i = 0; i < 12; i++) this.particles.addBurst(
       this.camera.x + Math.cos((i / 12) * Math.PI * 2) * 80,
       this.camera.y + Math.sin((i / 12) * Math.PI * 2) * 80, "pollen", 1, "#7cf7a5", 90);

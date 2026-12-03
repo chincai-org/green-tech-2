@@ -469,12 +469,18 @@ export class Renderer {
     }
     ctx.restore(); }
   _sprout(ctx, e, s, state) {
-    const skin = e.cosmetic_skin, size = 48, isSelf = e.id === state?.self_state?.entity_id;
+    const skin = e.cosmetic_skin, cls = e.sprout_class || "Sproutling";
+    const size = cls === "GaiaTitan" ? 72
+      : (cls === "EcoMogul" || cls === "ApexStalker") ? 66
+      : (cls === "GroveWarden" || cls === "BioArchitect" || cls === "Stalker") ? 60
+      : (cls === "Warden" || cls === "BioEngineer" || cls === "Raider") ? 54
+      : 48;
+    const isSelf = e.id === state?.self_state?.entity_id;
     if (isSelf) { // emerald ground ring + golden aim chevron
-      this._queueAura(s.x, s.y + 14, 27, "rgba(80,250,123,0.18)");
+      this._queueAura(s.x, s.y + 14, size * 0.56, "rgba(80,250,123,0.18)");
       ctx.save(); ctx.strokeStyle = "rgba(80,250,123,0.9)"; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(s.x, s.y + 14, 24, 10, 0, 0, 6.284); ctx.stroke();
-      ctx.translate(s.x + Math.cos(this.aimAngle) * 46, s.y + Math.sin(this.aimAngle) * 46); ctx.rotate(this.aimAngle);
+      ctx.beginPath(); ctx.ellipse(s.x, s.y + 14, size * 0.5, 10, 0, 0, 6.284); ctx.stroke();
+      ctx.translate(s.x + Math.cos(this.aimAngle) * (size * 0.95), s.y + Math.sin(this.aimAngle) * (size * 0.95)); ctx.rotate(this.aimAngle);
       ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-4, -7); ctx.lineTo(-1, 0); ctx.lineTo(-4, 7); ctx.closePath();
       ctx.fillStyle = "rgba(255,215,0,0.9)"; ctx.fill(); ctx.restore();
       if (this.swingTimer > 0) this._swingArc(ctx, s); }
@@ -483,9 +489,11 @@ export class Renderer {
     if (skin === "skin_gaia_avatar") this._queueAura(s.x, s.y, 36, "rgba(80,255,120,0.35)");
     if (e.firebird_active) { const p = 0.75 + 0.25 * Math.abs(Math.sin(performance.now() * 0.006)); this._queueAura(s.x, s.y, 34 * p, "rgba(255, 123, 37, 0.35)"); // Firebird Frenzy ember-gold aura
       ctx.save(); ctx.globalAlpha = p; ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y, 40 * p, 0, 6.284); ctx.stroke(); ctx.restore(); }
+    this._classEvolutionBack(ctx, cls, s, size);
     const img = this._img(SPROUT_IMGS[e.facing] || "sproutFront");
     if (img) ctx.drawImage(img, s.x - size / 2, s.y - size / 2, size, size);
     else { ctx.fillStyle = "#2e8b57"; ctx.beginPath(); ctx.arc(s.x, s.y, size / 2, 0, 6.284); ctx.fill(); }
+    this._classEvolutionFront(ctx, cls, s, size);
     if (e.hybrid) this._hybridOverlay(ctx, e, s, now0()); // secret evolution silhouette
     if (e.combo_rank) this._comboOverlays(ctx, e, s, now0()); // feet-ring + SSS aura
     if (e.relic) this._relicHolderRing(ctx, s, now0()); // hot-potato tell ring
@@ -494,8 +502,9 @@ export class Renderer {
       const txt = `${e.is_bot ? "[AI] " : ""}${e.label}${e.level != null ? ` Lv${e.level}` : ""}${e.sprout_class ? ` [${e.sprout_class}]` : ""}`;
       ctx.save(); ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = e.is_bot ? "#9fd8b0" : "#ffffff";
       ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 3;
-      ctx.strokeText(txt, s.x, s.y - 34); ctx.fillText(txt, s.x, s.y - 34); ctx.restore(); }
-    if (e.cosmetic_skin === "supporter") this._crown(ctx, s.x, s.y - 44); // 👑 badge
+      const tagY = s.y - size * 0.56 - 8;
+      ctx.strokeText(txt, s.x, tagY); ctx.fillText(txt, s.x, tagY); ctx.restore(); }
+    if (e.cosmetic_skin === "supporter") this._crown(ctx, s.x, s.y - size * 0.56 - 20); // 👑 badge
     const ownerId = e.owner_id != null ? e.owner_id : (isSelf ? state?.self_state?.player_id : null);
     const em = ownerId != null ? this.emotes.get(ownerId) : null; // white emote speech pill
     if (em && em.expires > performance.now()) {
@@ -505,6 +514,74 @@ export class Renderer {
       ctx.beginPath(); ctx.moveTo(s.x - 5, by + 21); ctx.lineTo(s.x, by + 28); ctx.lineTo(s.x + 5, by + 21); ctx.closePath(); ctx.fill();
       ctx.globalAlpha = 1; ctx.font = "18px 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillStyle = "#1c1c1c"; ctx.fillText(em.icon, s.x, by + 12); ctx.textBaseline = "alphabetic"; ctx.restore(); } }
+  _classEvolutionBack(ctx, cls, s, size) {
+    if (cls === "Sproutling") return;
+    const t = performance.now() * 0.0025;
+    if (cls === "Warden" || cls === "GroveWarden" || cls === "GaiaTitan") {
+      // Emerald guardian aura + bark/stone shoulder plates on Tier 2/3.
+      this._queueAura(s.x, s.y, size * 0.62, cls === "GaiaTitan" ? "rgba(255, 215, 0, 0.28)" : "rgba(46, 204, 113, 0.26)");
+      if (cls === "GroveWarden" || cls === "GaiaTitan") {
+        ctx.save();
+        ctx.strokeStyle = cls === "GaiaTitan" ? "#ffd700" : "#6ee7b7";
+        ctx.lineWidth = cls === "GaiaTitan" ? 3 : 2;
+        for (let i = 0; i < (cls === "GaiaTitan" ? 4 : 2); i++) {
+          const a = t + (i * Math.PI * 2) / (cls === "GaiaTitan" ? 4 : 2);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, size * 0.56, a - 0.35, a + 0.35);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (cls === "BioEngineer" || cls === "BioArchitect" || cls === "EcoMogul") {
+      // Cyan/gold tech ring + orbiting capacitor drones.
+      this._queueAura(s.x, s.y, size * 0.6, cls === "EcoMogul" ? "rgba(255, 215, 0, 0.28)" : "rgba(64, 224, 208, 0.25)");
+      const orbs = cls === "EcoMogul" ? 3 : cls === "BioArchitect" ? 2 : 1;
+      ctx.save();
+      for (let i = 0; i < orbs; i++) {
+        const a = t * 1.4 + (i * Math.PI * 2) / orbs;
+        const ox = s.x + Math.cos(a) * (size * 0.58), oy = s.y + Math.sin(a) * (size * 0.45);
+        ctx.fillStyle = cls === "EcoMogul" ? "#ffd700" : "#40e0d0";
+        ctx.beginPath(); ctx.arc(ox, oy, 4, 0, 6.284); ctx.fill();
+      }
+      ctx.restore();
+    } else if (cls === "Raider" || cls === "Stalker" || cls === "ApexStalker") {
+      // Crimson/violet predator wing-fins & speed aura.
+      this._queueAura(s.x, s.y, size * 0.58, cls === "ApexStalker" ? "rgba(187, 134, 252, 0.3)" : "rgba(255, 71, 87, 0.24)");
+      if (cls === "Stalker" || cls === "ApexStalker") {
+        ctx.save();
+        ctx.fillStyle = cls === "ApexStalker" ? "rgba(187, 134, 252, 0.72)" : "rgba(255, 71, 87, 0.65)";
+        const wing = size * 0.58;
+        ctx.beginPath(); ctx.moveTo(s.x - size * 0.25, s.y - 4); ctx.lineTo(s.x - wing, s.y - 14); ctx.lineTo(s.x - size * 0.3, s.y + 8); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(s.x + size * 0.25, s.y - 4); ctx.lineTo(s.x + wing, s.y - 14); ctx.lineTo(s.x + size * 0.3, s.y + 8); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+  _classEvolutionFront(ctx, cls, s, size) {
+    if (cls === "Sproutling") return;
+    ctx.save();
+    if (cls === "Warden" || cls === "GroveWarden" || cls === "GaiaTitan") {
+      // Leaf-crest / crown on top of the sprite.
+      ctx.fillStyle = cls === "GaiaTitan" ? "#ffd700" : "#6ee7b7";
+      ctx.strokeStyle = "#0b2e1b"; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y - size * 0.54);
+      ctx.lineTo(s.x - 7, s.y - size * 0.38);
+      ctx.lineTo(s.x + 7, s.y - size * 0.38);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (cls === "BioEngineer" || cls === "BioArchitect" || cls === "EcoMogul") {
+      // Glowing cyber-eco visor.
+      ctx.fillStyle = cls === "EcoMogul" ? "#ffd700" : "#40e0d0";
+      ctx.globalAlpha = 0.88;
+      ctx.fillRect(s.x - size * 0.2, s.y - size * 0.16, size * 0.4, 4);
+    } else if (cls === "Raider" || cls === "Stalker" || cls === "ApexStalker") {
+      // Sleek crimson/violet headband.
+      ctx.fillStyle = cls === "ApexStalker" ? "#bb86fc" : "#ff4757";
+      ctx.globalAlpha = 0.88;
+      ctx.fillRect(s.x - size * 0.22, s.y - size * 0.26, size * 0.44, 4);
+    }
+    ctx.restore();
+  }
   _swingArc(ctx, s) { // Animated melee slash arc + leaf-blade/axe sweeping toward the swing angle.
     const prog = 1 - this.swingTimer / SWING_MS, a = this.swingAngle, from = a - 1.1 + prog * 2.2, lead = from + 0.9;
     ctx.save(); ctx.lineCap = "round";

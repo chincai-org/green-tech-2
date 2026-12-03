@@ -306,7 +306,7 @@ pub const LUMBERJACK_PATHFIND_RANGE_TILES: i32 = 50;
 /// Minimum simultaneous regular Lumberjacks ("always" present; DESIGN.md
 /// caps the escalation at 16 via `MAX_REGULAR_LUMBERJACKS`).
 /// Minimum simultaneous regular Lumberjacks (time & carbon baseline).
-pub const MIN_REGULAR_LUMBERJACKS: u32 = 4;
+pub const MIN_REGULAR_LUMBERJACKS: u32 = 6;
 /// Maximum simultaneous regular Lumberjacks (DESIGN.md §5.2: 2–16 active).
 pub const MAX_REGULAR_LUMBERJACKS: u32 = 16;
 /// Knockback: moveBy impulse decayed over this many ticks (`SPEC.md` §4.2).

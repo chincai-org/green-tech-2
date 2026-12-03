@@ -832,7 +832,54 @@ impl World {
         let aura_r = TILE_SIZE * 5.0;
         match class {
             SproutClass::Sproutling => {
+                // Leaf Dash: quick directional lunge + 25 AoE leaf-burst damage along the path.
                 self.begin_dash(eid, dx, dy);
+                let r = DASH_DURATION_SECS * WALK_SPEED * DASH_SPEED_MULTIPLIER;
+                let mut hits: Vec<EntityId> = Vec::new();
+                for &id in &self.grid.query_radius(
+                    px + dx * r * 0.5,
+                    py + dy * r * 0.5,
+                    r * 0.5 + TILE_SIZE,
+                ) {
+                    if id == eid {
+                        continue;
+                    }
+                    if let Some(e) = self.entity(id) {
+                        if e.kind.is_lumberjack_faction()
+                            || (e.kind == EntityKind::Sprout
+                                && e.body.owner().map(|o| o != player_id).unwrap_or(false))
+                        {
+                            hits.push(id);
+                        }
+                    }
+                }
+                for id in hits {
+                    let mut killed = false;
+                    if let Some(e) = self.entity_mut(id) {
+                        e.last_hit_by = Some(eid);
+                        killed = e.take_damage(25);
+                    }
+                    if killed {
+                        if self.entity(id).map(|e| e.kind.is_lumberjack_faction()).unwrap_or(false) {
+                            self.kill_lumberjack(id, Some(player_id));
+                        } else {
+                            self.kill_sprout(id, Some(player_id), "leaf_dash");
+                        }
+                    }
+                }
+                self.pending_events.push(GameEventDto::ParticleBurst {
+                    x: px + dx * 32.0,
+                    y: py + dy * 32.0,
+                    particle: "leaves".into(),
+                    count: 14,
+                    color: "#6ee7b7".into(),
+                });
+                self.pending_events.push(GameEventDto::FloatingText {
+                    x: px,
+                    y: py - 24.0,
+                    text: "🌿 LEAF DASH!".into(),
+                    color: "#6ee7b7".into(),
+                });
             }
             SproutClass::Warden | SproutClass::GroveWarden => {
                 // Overgrowth: mature nearby Saplings + heal 35 HP.
