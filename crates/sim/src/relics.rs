@@ -68,12 +68,9 @@ impl RelicFrame {
     /// any, for ground-drop placement.
     pub fn pick_up(&mut self, relic: RelicId) -> Option<RelicId> {
         let old = self.relic.replace(relic);
-        // Jar charges reset on swap.
-        if old != Some(RelicId::LightningJar) && relic != RelicId::LightningJar {
-            self.charges = 0;
-        } else {
-            self.charges = 0;
-        }
+        // Jar charges reset on swap (charges only belong to the Jar, so any
+        // swap clears them).
+        self.charges = 0;
         old
     }
 

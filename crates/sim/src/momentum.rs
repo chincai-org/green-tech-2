@@ -95,7 +95,7 @@ impl MomentumChannel {
             if self.ticks_since_grant > FLOW_WINDOW_TICKS as u32 {
                 self.flow_grants = 0;
             }
-            self.flow_grants = (self.flow_grants + 1).min(u8::MAX);
+            self.flow_grants = self.flow_grants.saturating_add(1);
         }
         self.ticks_since_grant = 0;
         self.clamp_channel();
@@ -423,7 +423,7 @@ mod tests {
         // Bin 3.
         assert_eq!(trap_effect(500.0), Some((TRAP_BIN3_ROOT_SECS, 0.0, 0.0)));
         // Shatter-payoff identity: 1.8 s × 480 ≥ 864 u.
-        assert!(TRAP_BIN3_ROOT_SECS * 480.0 >= 864.0);
+        const { assert!(TRAP_BIN3_ROOT_SECS * 480.0 >= 864.0) };
     }
 
     /// Flow State: 3 hostile grants in the window + speed floor; hostile-only

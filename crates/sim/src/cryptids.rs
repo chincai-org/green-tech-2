@@ -253,7 +253,7 @@ pub fn biome_at(seed: u64, tx: u16, ty: u16) -> Biome {
         (true, false) => Biome::DeepGrove,
         (false, true) => {
             // South-west block: Ashen vs Marsh split by the seed's parity.
-            if seed % 2 == 0 {
+            if seed.is_multiple_of(2) {
                 Biome::AshenClearings
             } else {
                 Biome::MarshHollows
@@ -338,7 +338,7 @@ mod tests {
         for i in 0..12 {
             let kind = kind_from_index(i);
             let d = dwell_secs(kind);
-            assert!(d >= 15.0 && d <= 150.0, "{kind:?} dwell {d}");
+            assert!((15.0..=150.0).contains(&d), "{kind:?} dwell {d}");
             let _ = reward_charm(kind);
         }
         assert_eq!(reward_charm(CryptidKind::Rusalka), Some(CharmId::WaterSilk));

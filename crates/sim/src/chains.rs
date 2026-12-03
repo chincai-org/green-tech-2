@@ -440,46 +440,54 @@ pub fn evaluate_hybrid_triggers(
     );
     // Hybrid_02 Iron-Sapling: Guardian Lv 10+ holding Hollow Needle with 3
     // own boss killing blows.
-    if guardian_line && level >= 10 && relic == Some(RelicId::HollowNeedle) {
-        if counters.boss_kill_credit >= IRONSAPLING_BOSS_KILLS {
-            return Some(HybridKind::IronSapling);
-        }
+    if guardian_line
+        && level >= 10
+        && relic == Some(RelicId::HollowNeedle)
+        && counters.boss_kill_credit >= IRONSAPLING_BOSS_KILLS
+    {
+        return Some(HybridKind::IronSapling);
     }
     // Hybrid_03 Zhar-Ptitsa Herald: Stalker Lv 10+ holding the Feather
     // reaching SSS (6 distinct verbs, live chain).
-    if stalker_line && level >= 10 && relic == Some(RelicId::FirebirdFeather) {
-        if combo.rank(tick) == Some(ComboRank::Sss) {
-            return Some(HybridKind::ZharPtitsaHerald);
-        }
+    if stalker_line
+        && level >= 10
+        && relic == Some(RelicId::FirebirdFeather)
+        && combo.rank(tick) == Some(ComboRank::Sss)
+    {
+        return Some(HybridKind::ZharPtitsaHerald);
     }
     // Hybrid_04 Yaga's Apprentice: Bio Lv 10+ holding Witch's Toll with 3
     // distinct own strains alive.
-    if bio_line && level >= 10 && relic == Some(RelicId::WitchToll) {
-        if counters.strain_count >= APPRENTICE_STRAINS {
-            return Some(HybridKind::YagaApprentice);
-        }
+    if bio_line
+        && level >= 10
+        && relic == Some(RelicId::WitchToll)
+        && counters.strain_count >= APPRENTICE_STRAINS
+    {
+        return Some(HybridKind::YagaApprentice);
     }
     // Hybrid_05 Storm-Warden: Guardian Lv 10+, no relic, 7 parries during
     // one Acid Rain event (counters reset when rain ends — caller's job).
-    if guardian_line && level >= 10 && relic.is_none() {
-        if counters.parry_streak >= STORMWARDEN_PARRY_STREAK {
-            return Some(HybridKind::StormWarden);
-        }
+    if guardian_line
+        && level >= 10
+        && relic.is_none()
+        && counters.parry_streak >= STORMWARDEN_PARRY_STREAK
+    {
+        return Some(HybridKind::StormWarden);
     }
     // Hybrid_06 Blight-Root: any Lv 15 with the 5-hop poison chain
     // (catastrophe-live gating handled by the caller).
-    if level >= 15 {
-        if counters.poison_chain_progress >= BLIGHTROOT_POISON_HOPS {
-            return Some(HybridKind::BlightRoot);
-        }
+    if level >= 15 && counters.poison_chain_progress >= BLIGHTROOT_POISON_HOPS {
+        return Some(HybridKind::BlightRoot);
     }
     // Hybrid_01 Vodyanoy Conductor: Bio Lv 10+ holding the Lightning Jar;
     // the 3-fork arc-termination is handled where arc forks resolve (the
     // caller sets `boss_kill_credit` — see relics/step wiring — to signal it).
-    if bio_line && level >= 10 && relic == Some(RelicId::LightningJar) {
-        if counters.boss_kill_credit >= 3 {
-            return Some(HybridKind::VodyanoyConductor);
-        }
+    if bio_line
+        && level >= 10
+        && relic == Some(RelicId::LightningJar)
+        && counters.boss_kill_credit >= 3
+    {
+        return Some(HybridKind::VodyanoyConductor);
     }
     None
 }
@@ -520,7 +528,7 @@ mod tests {
         assert_eq!(chain_hop_damage(MAX_CHAIN_DEPTH + 1, 100), 0);
         // Per-target burst cap.
         let cap = chain_burst_cap(100);
-        assert!(cap <= 85 && cap >= 1, "cap {cap}");
+        assert!((1..=85).contains(&cap), "cap {cap}");
         // Ledger: self-closure + depth cap + dedup.
         let mut led = ChainLedger::default();
         let root = led.open(7, 1, 0, 100);
@@ -621,8 +629,10 @@ mod tests {
     #[test]
     fn hybrid_trigger_table() {
         use green_tech_protocol::{HybridKind, RelicId, SproutClass};
-        let mut c = HybridCounters::default();
-        c.boss_kill_credit = IRONSAPLING_BOSS_KILLS;
+        let c = HybridCounters {
+            boss_kill_credit: IRONSAPLING_BOSS_KILLS,
+            ..HybridCounters::default()
+        };
         // Guardian line, level 10, holding the Needle → Iron-Sapling.
         assert_eq!(
             evaluate_hybrid_triggers(
@@ -663,8 +673,10 @@ mod tests {
             None
         );
         // Storm-Warden: pure skill (no relic), 7 parries.
-        let mut c2 = HybridCounters::default();
-        c2.parry_streak = STORMWARDEN_PARRY_STREAK;
+        let c2 = HybridCounters {
+            parry_streak: STORMWARDEN_PARRY_STREAK,
+            ..HybridCounters::default()
+        };
         assert_eq!(
             evaluate_hybrid_triggers(
                 10,
@@ -678,8 +690,10 @@ mod tests {
             Some(HybridKind::StormWarden)
         );
         // Blight-Root: any Lv 15 + 5-hop poison chain.
-        let mut c3 = HybridCounters::default();
-        c3.poison_chain_progress = BLIGHTROOT_POISON_HOPS;
+        let c3 = HybridCounters {
+            poison_chain_progress: BLIGHTROOT_POISON_HOPS,
+            ..HybridCounters::default()
+        };
         assert_eq!(
             evaluate_hybrid_triggers(
                 15,

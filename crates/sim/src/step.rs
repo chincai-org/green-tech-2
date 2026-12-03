@@ -1338,10 +1338,10 @@ impl World {
             let refusal = self
                 .players
                 .get_mut(&victim_pid)
-                .and_then(|p| {
+                .map(|p| {
                     let tick = self.tick;
                     let n = &mut p.needle;
-                    Some(n.try_refuse(tick, &mut credits, &mut wood))
+                    n.try_refuse(tick, &mut credits, &mut wood)
                 });
             if let Some(Some(_)) = refusal {
                 // Survive: 30% HP, rooted 5 s, bankruptcy applied.
@@ -1936,11 +1936,11 @@ impl World {
             // Magnet: any sprout within 1.5 tiles picks it up.
             let mut claimed_by = None;
             for e in self.entities_iter() {
-                if e.kind == EntityKind::Sprout {
-                    if dist(e.x, e.y, g.x, g.y) <= RELIC_PICKUP_RADIUS_TILES * TILE_SIZE {
-                        claimed_by = e.body.owner();
-                        break;
-                    }
+                if e.kind == EntityKind::Sprout
+                    && dist(e.x, e.y, g.x, g.y) <= RELIC_PICKUP_RADIUS_TILES * TILE_SIZE
+                {
+                    claimed_by = e.body.owner();
+                    break;
                 }
             }
             let Some(pid) = claimed_by else { continue };
@@ -1951,8 +1951,7 @@ impl World {
                 let EntityBody::Sprout { relic_frame, .. } = &mut e.body else {
                     continue;
                 };
-                let displaced = relic_frame.pick_up(g.relic);
-                displaced
+                relic_frame.pick_up(g.relic)
             };
             self.relic_drops.ground.remove(&gid);
             self.pending_events.push(GameEventDto::RelicPickedUp {
@@ -2850,13 +2849,13 @@ impl World {
         // Advance bot brain cooldowns.
         let decision_dt = BOT_DECISION_INTERVAL_TICKS as f32 * DT;
         let current_tick = self.tick;
-        if let Some(EntityBody::Sprout { brain, .. }) = self.entity_mut(eid).map(|e| &mut e.body) {
-            if let Some(brain) = brain {
-                brain.build_cooldown = (brain.build_cooldown - decision_dt).max(0.0);
-                brain.plant_cooldown = (brain.plant_cooldown - decision_dt).max(0.0);
-                brain.chop_cooldown = (brain.chop_cooldown - decision_dt).max(0.0);
-                brain.last_decision_tick = current_tick;
-            }
+        if let Some(EntityBody::Sprout { brain: Some(brain), .. }) =
+            self.entity_mut(eid).map(|e| &mut e.body)
+        {
+            brain.build_cooldown = (brain.build_cooldown - decision_dt).max(0.0);
+            brain.plant_cooldown = (brain.plant_cooldown - decision_dt).max(0.0);
+            brain.chop_cooldown = (brain.chop_cooldown - decision_dt).max(0.0);
+            brain.last_decision_tick = current_tick;
         }
 
         // Credits trickle.
@@ -4192,9 +4191,8 @@ impl World {
                 } else if new_attack_cd <= 0.0 && target_kind.is_some() {
                     // Attack the target.
                     new_attack_cd = attack_secs;
-                    let tid = tid;
                     match target_kind {
-                        Some(k) if k == EntityKind::Tree => {
+                        Some(EntityKind::Tree) => {
                             let dmg = combat::tree_damage(kind, attack_dmg);
                             let killed = self
                                 .entity_mut(tid)
@@ -4206,7 +4204,7 @@ impl World {
                                 self.remove_entity(tid);
                             }
                         }
-                        Some(k) if k == EntityKind::Sprout => {
+                        Some(EntityKind::Sprout) => {
                             let killed = self.grove_warden_armored_damage(tid, attack_dmg);
                             if let Some(e) = self.entity_mut(tid) {
                                 combat::apply_knockback(e, x, y);
@@ -4215,7 +4213,7 @@ impl World {
                                 self.kill_sprout(tid, None, "lumberjack");
                             }
                         }
-                        Some(k) if k == EntityKind::PoliceOfficer => {
+                        Some(EntityKind::PoliceOfficer) => {
                             // Lumberjacks fight back against Police Officers
                             // hunting them; a killed officer frees its station
                             // spawn slot via `remove_police_officer`.

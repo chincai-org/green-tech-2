@@ -296,6 +296,7 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fresh_player(
         &mut self,
         display_name: String,

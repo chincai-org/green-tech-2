@@ -174,7 +174,7 @@ mod tests {
         // the max cap.
         assert_eq!(regular_target(0.0, 400.0), MIN_REGULAR_LUMBERJACKS);
         assert_eq!(regular_target(100_000.0, 1000.0), MAX_REGULAR_LUMBERJACKS);
-        assert!(MIN_REGULAR_LUMBERJACKS <= MAX_REGULAR_LUMBERJACKS);
+        const { assert!(MIN_REGULAR_LUMBERJACKS <= MAX_REGULAR_LUMBERJACKS) };
     }
 
     #[test]

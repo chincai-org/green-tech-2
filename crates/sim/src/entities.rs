@@ -174,6 +174,11 @@ impl BotBrain {
 }
 
 /// The one entity enum covering every body in the world.
+///
+/// The `Sprout` variant is intentionally large (278 bytes: brain, combo
+/// chain, relic frame, hybrid counters); boxing the hot-path variant would
+/// add per-tick allocations, so the size disparity is accepted.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum EntityBody {
     Sprout {
