@@ -160,6 +160,7 @@ fn create_session(conn: &Connection, user_id: i64) -> DbResult<String> {
     Ok(token)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_ledger(
     conn: &Connection,
     user_id: i64,
@@ -186,6 +187,7 @@ fn insert_ledger(
 
 /// Rewrites an existing (previously declined) ledger row in place so a retry
 /// with the same `idem_key` never trips the UNIQUE constraint.
+#[allow(clippy::too_many_arguments)]
 fn update_ledger(
     conn: &Connection,
     row_id: i64,

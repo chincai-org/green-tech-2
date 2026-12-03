@@ -667,7 +667,7 @@ fn accumulate_discoveries(
             GameEventDto::KillFeed { killer, .. } => {
                 // Zero-kill tracking for the Naturalist's Vow: any kill by a
                 // named human disqualifies them for this match.
-                if let Some(uid) = resolve_user_by_name(&state, &p2u, killer) {
+                if let Some(uid) = resolve_user_by_name(state, &p2u, killer) {
                     acc.zero_kills.remove(&uid);
                 }
             }

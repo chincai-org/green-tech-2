@@ -22,8 +22,7 @@ fn golden_determinism_test() {
 
     let mut a = World::new(seed);
     let mut b = World::new(seed);
-    for i in 0..1_000 {
-        let ia = &inputs[i];
+    for ia in inputs.iter().take(1_000) {
         a.step(ia);
         b.step(ia);
     }
@@ -77,12 +76,10 @@ fn test_deterministic_replay() {
 
 fn deterministic_inputs(ticks: usize) -> Vec<Vec<crate::PlayerInputCmd>> {
     let mut out = Vec::with_capacity(ticks);
-    let mut seq = 0u32;
-    for i in 0..ticks {
-        seq += 1;
+    for (seq, i) in (0..ticks).enumerate() {
         let cmd = crate::PlayerInputCmd {
             player_id: (i % 24) as u64 + 1,
-            seq,
+            seq: (seq + 1) as u32,
             move_x: ((i % 7) as f32 - 3.0) / 3.0,
             move_y: ((i % 11) as f32 - 5.0) / 5.0,
             sprint: i % 30 == 0,
@@ -1499,9 +1496,50 @@ fn test_shrine_credits_no_double_dip() {
     let credits = w.player(pid).unwrap().credits;
     // Shrine alone pays SHRINE_CREDITS_PER_SEC (2.0/s) without sequestration double-dip.
     assert!(
-        credits >= SHRINE_CREDITS_PER_SEC - 0.15 && credits <= SHRINE_CREDITS_PER_SEC + 0.15,
+        (SHRINE_CREDITS_PER_SEC - 0.15..=SHRINE_CREDITS_PER_SEC + 0.15).contains(&credits),
         "expected ~{SHRINE_CREDITS_PER_SEC} credits/s from non-blessed shrine, got {credits:.3}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Overhead Sprout level desync: `grant_xp_to` must update both the player
+// and the entity body's level so snapshots show the new level immediately.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_grant_xp_updates_sprout_entity_level() {
+    use crate::EntityBody;
+
+    let mut w = World::new(0x565C);
+    let (pid, eid) = w.add_human_player(
+        "LevelSync".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+
+    // Fresh sprout starts at level 1 in both places.
+    let body_level = |w: &World| match &w.entity(eid).unwrap().body {
+        EntityBody::Sprout { level, .. } => *level,
+        _ => panic!("player entity should be a Sprout"),
+    };
+    assert_eq!(w.player(pid).unwrap().level, 1);
+    assert_eq!(body_level(&w), 1);
+
+    // Cross several levels in one grant: xp for level 5 is far above the
+    // starting xp, so this multi-level jump must sync both stores.
+    w.grant_xp_to(pid, green_tech_protocol::xp_for_level(5).unwrap());
+    assert_eq!(w.player(pid).unwrap().level, 5);
+    assert_eq!(body_level(&w), 5, "Sprout entity level must track Player.level");
+
+    // A further single-level grant keeps them in lockstep (4 extra xp,
+    // just enough for one more level-up).
+    let four = green_tech_protocol::xp_for_level(6).unwrap()
+        - green_tech_protocol::xp_for_level(5).unwrap();
+    w.grant_xp_to(pid, four);
+    assert_eq!(w.player(pid).unwrap().level, 6);
+    assert_eq!(body_level(&w), 6, "Sprout entity level must track Player.level");
 }
 
 #[test]

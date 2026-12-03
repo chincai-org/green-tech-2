@@ -33,10 +33,15 @@ img { display: block; max-width: 100%; }
 #game-canvas { position: absolute; inset: 0; width: 100vw; height: 100vh; display: block; background: #1c6340; }
 .hidden { display: none !important; }
 
-/* -- Hotbar (bottom-center): 6 x 64px slots + 4px gaps = 404px -> x 438..842 at 1280x720 -- */
+/* -- Hotbar (bottom-center): 6 x 66px slots + 4px gaps = 416px -> x 432..848 at 1280x720
+   (x 296..712 at 1024x768). Slot width 64->66px plus tighter badge/label
+   typography gives `GUARD 2·P` / `WALL 4·R` labels headroom so the hotkey
+   badge (top-right) never touches the slot label (top-left), while the
+   hotbar stays ≥16px clear of #combo-badge and 200px+ clear of .health-bars
+   and #side-box-container at both 1280x720 and 1024x768. -- */
 .inventory-container { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; pointer-events: auto; }
-.inventory-box { position: relative; padding: 5px; border: none; transition: transform 0.1s ease; width: 64px; pointer-events: auto; }
-.ability-slot { position: relative; padding: 5px; transition: transform 0.1s ease; width: 64px; border: 1px solid rgba(110, 231, 183, 0.55); border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); background: rgba(7, 18, 12, 0.55); }
+.inventory-box { position: relative; padding: 5px; border: none; transition: transform 0.1s ease; width: 66px; pointer-events: auto; }
+.ability-slot { position: relative; padding: 5px; transition: transform 0.1s ease; width: 66px; border: 1px solid rgba(110, 231, 183, 0.55); border-radius: 8px; cursor: pointer; pointer-events: auto; box-shadow: 0 0 10px rgba(46, 204, 113, 0.4); background: rgba(7, 18, 12, 0.55); }
 .ability-slot:hover { transform: scale(1.2); }
 .ability-icon-box { text-align: center; }
 .ability-icon-box .class-emoji { font-size: clamp(1.5rem, 4vh, 2.5rem); display: inline-block; line-height: 1.4; }
@@ -44,14 +49,14 @@ img { display: block; max-width: 100%; }
 .icon-box svg { display: block; width: 100%; height: auto; }
 .inventory-box:hover, .inventory-box.selected { transform: scale(1.2); }
 .inventory-box.selected .image-box { background: linear-gradient(180deg, rgba(46, 204, 113, 0.4), rgba(27, 94, 59, 0.55)); box-shadow: 0 0 14px rgba(46, 204, 113, 0.65), inset 0 0 10px rgba(110, 231, 183, 0.25); border-color: #7dffa8; border-radius: 6px; }
-.hotkey-badge { position: absolute; top: 0; right: 0; background: rgba(7, 18, 12, 0.92); color: #ffd700; font-size: 0.68rem; font-weight: 800; padding: 2px 6px; border-radius: 5px; border: 1px solid rgba(255, 215, 0, 0.45); text-shadow: 0 1px 2px #000; letter-spacing: 0.02em; }
+.hotkey-badge { position: absolute; top: 0; right: 0; background: rgba(7, 18, 12, 0.92); color: #ffd700; font-size: 0.62rem; font-weight: 800; padding: 2px 4px; border-radius: 5px; border: 1px solid rgba(255, 215, 0, 0.45); text-shadow: 0 1px 2px #000; letter-spacing: 0.02em; white-space: nowrap; }
 .cost-tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); background: rgba(6, 14, 10, 0.88); color: #ffe9b8; font-size: 0.65rem; padding: 1px 7px; border-radius: 5px; border: 1px solid rgba(255, 215, 0, 0.28); white-space: nowrap; text-shadow: 0 1px 2px #000; }
-.slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.6rem; font-weight: 800; letter-spacing: 0.05em; color: #d9fbe9; text-shadow: 0 1px 2px #000, 0 0 6px rgba(110, 231, 183, 0.5); pointer-events: none; }
+.slot-label { position: absolute; top: 2px; left: 4px; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.03em; color: #d9fbe9; text-shadow: 0 1px 2px #000, 0 0 6px rgba(110, 231, 183, 0.5); pointer-events: none; white-space: nowrap; }
 .cooldown-sweep { position: absolute; inset: 0; border-radius: 6px; pointer-events: none; }
 
 /* -- Zero-tutorial intro card: shown once per browser (gt2_intro_seen) -- */
 #intro-card { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(410px, 90vw); background: var(--gt-glass); border: 1px solid rgba(110, 231, 183, 0.4); border-radius: 16px; padding: 18px 22px; color: var(--gt-text); z-index: 25; box-shadow: 0 0 28px rgba(110, 231, 183, 0.14), 0 14px 44px rgba(0, 0, 0, 0.8); transition: opacity 0.45s ease; }
-#intro-card h2 { color: var(--gt-emerald-soft); letter-spacing: 0.06em; text-shadow: 0 0 14px rgba(110, 231, 183, 0.4), 0 1px 3px #000; }
+#intro-card h2 { color: var(--gt-emerald-soft); letter-spacing: 0.04em; text-shadow: 0 0 14px rgba(110, 231, 183, 0.4), 0 1px 3px #000; font-size: 1.4rem; white-space: nowrap; }
 #intro-card > p { color: var(--gt-text-dim); margin-top: 6px; font-size: 0.85rem; }
 #intro-card .intro-step { display: flex; align-items: center; gap: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(110, 231, 183, 0.3); border-radius: 10px; padding: 9px 12px; margin-top: 8px; color: var(--gt-text); }
 #intro-card .intro-step small { color: var(--gt-text-dim); }
@@ -139,6 +144,9 @@ img { display: block; max-width: 100%; }
     #controls-guide .guide-controls { white-space: normal; font-size: 0.62rem; line-height: 1.3; }
 }
 .kill-feed .feed-line.notice-line { color: #40E0D0; }
+/* Evolution celebration line: subtle emerald/gold glow. */
+.kill-feed .feed-line.kf-evo { color: #7dffa8; border-color: rgba(255, 215, 0, 0.45); background: rgba(27, 94, 59, 0.72); text-shadow: 0 1px 2px #000; }
+.kill-feed .feed-line.kf-evo b { color: #ffd700; }
 .boss-hp-banner { position: absolute; top: 6.5vh; left: 50%; transform: translateX(-50%); width: min(40rem, 70vw); z-index: 7; text-align: center; pointer-events: none; }
 .boss-hp-name { color: #ff4757; font-weight: bold; text-shadow: 0 0 6px #000; margin-bottom: 4px; }
 .boss-hp-track { height: 14px; background: hsla(0, 0%, 0%, 0.7); border: 1px solid #ff4757; border-radius: 100vh; overflow: hidden; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7); }
@@ -240,12 +248,12 @@ img { display: block; max-width: 100%; }
    Living-world HUD (04 §4.1–§4.3) — #combo-badge / #relic-slot /
    #discovery-toast / hybrid offer banner. All four keep zero bounding-box
    overlap with the 9 gate-protected elements at 1280×720 AND 1024×768.
-   Measured: hotbar 404px → x 438..842@1280 / x 310..714@1024; minimap
+   Measured: hotbar 416px → x 432..848@1280 / x 296..712@1024; minimap
    x 1101..1270@1280 / x 845..1014@1024 (y 553..710 both).
    ================================================================= */
 
 /* -- §4.1 Eco-Combo badge: x 950..1090, y 666..710 @1280 (right:190 w:140).
-      @1024: x 728..832 (right:192 w:104) — 14px gap to hotbar, 13px to minimap. -- */
+      @1024: x 728..832 (right:192 w:104) — 16px gap to hotbar, 13px to minimap. -- */
 #combo-badge { position: absolute; right: 190px; bottom: 10px; width: 140px; height: 44px; background: rgba(11, 28, 19, 0.82); border: 1px solid rgba(110, 231, 183, 0.3); border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none; z-index: 5; opacity: 0; transform: translateY(8px); transition: opacity 0.3s ease, transform 0.3s ease; backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
 #combo-badge.visible { opacity: 0.92; transform: translateY(0); }
 #combo-badge.expiring { transition: opacity 0.25s ease; opacity: 0; }

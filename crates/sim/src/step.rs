@@ -513,12 +513,16 @@ impl World {
                     })
                 });
             if near {
-                self.pending_events.push(GameEventDto::FloatingText {
-                    x: px,
-                    y: py - 24.0,
-                    text: "Walk closer to hit!".into(),
-                    color: "#ffd166".into(),
-                });
+                if self.tick.is_multiple_of(24) {
+                    // Throttled to once per 0.8s so holding click out of
+                    // range doesn't stack identical floating texts.
+                    self.pending_events.push(GameEventDto::FloatingText {
+                        x: px,
+                        y: py - 24.0,
+                        text: "Walk closer to hit!".into(),
+                        color: "#ffd166".into(),
+                    });
+                }
                 if let Some(e) = self.entity_mut(eid) {
                     if let EntityBody::Sprout { melee_cooldown, .. } = &mut e.body {
                         *melee_cooldown = 0.25;
@@ -1459,6 +1463,15 @@ impl World {
         }
         self.metrics.level_ups += levels.len() as u32;
         let level = *levels.last().unwrap();
+        // Keep the overhead Sprout entity's level in lockstep with the
+        // player's authoritative level (snapshot uses the body's value).
+        if let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) {
+            if let Some(entity) = self.entity_mut(eid) {
+                if let EntityBody::Sprout { level: body_level, .. } = &mut entity.body {
+                    *body_level = level;
+                }
+            }
+        }
         // Celebratory level-up fanfare at the sprout's position.
         if let Some((px, py)) = self
             .players

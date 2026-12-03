@@ -373,7 +373,11 @@ export class HudController {
     // the template. Wit lines fire only for known chained causes.
     const verbs = CAUSE_VERB[ev.cause ?? ""];
     const killer = escapeHtml(ev.killer ?? "?"), victim = escapeHtml(ev.victim ?? "?");
-    if (verbs) {
+    if (ev.cause === "evolution") {
+      // Celebrations, not eliminations: "🌟 You evolved into Warden!".
+      line.classList.add("kf-evo");
+      line.innerHTML = `🌟 <b>${killer}</b> ${victim}!`;
+    } else if (verbs) {
       const verb = verbs[(Math.random() * verbs.length) | 0];
       line.innerHTML = `<b>${killer}</b> ${verb} ${victim}!`;
     } else {
