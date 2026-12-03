@@ -1,6 +1,8 @@
 // Account / Store / Cosmetics Locker / Battle Pass modal controller.
 // Talks to the server only through the injected NetClient (net.js).
 
+import { T } from "./telemetry.js?v=5";
+
 const EQUIP_SLOT_BY_CATEGORY = {
   skin: "skin", tree: "tree", drone: "drone", kill: "kill", emote: "emote",
 };
@@ -208,17 +210,22 @@ export class ModalController {
 
   async _checkoutSandbox(sku) {
     const card = el("sandbox-card")?.value ?? "4242424242424242";
+    T.actions.checkoutAttempts++;
     const res = await this.net.checkout({
       sku: sku.sku, idem_key: uuid(),
       payment_method: "sandbox_card", card_number: card,
     }).catch(() => null);
     if (res?.ok) {
+      T.actions.checkoutSuccess++;
+      T.recordLog("checkout", { sku: sku.sku, method: "sandbox_card", ok: true });
       if (res.data?.status === "checkout_url" && res.data?.checkout_url) {
         window.location.href = res.data.checkout_url;
         return;
       }
       this._toast(`Purchased ${sku.display_name}! +${res.data?.credits_granted ?? 0} ⚗`);
     } else {
+      T.recordLog("checkout", { sku: sku.sku, method: "sandbox_card", ok: false,
+        reason: res?.data?.message ?? "card_declined" });
       this._toast(`Purchase failed: ${res?.data?.message ?? "Card declined (4000...0002)."}`);
     }
     await this.net.getProfile().catch(() => {});
@@ -226,11 +233,19 @@ export class ModalController {
   }
 
   async _checkoutCredits(sku) {
+    T.actions.checkoutAttempts++;
     const res = await this.net.checkout({
       sku: sku.sku, idem_key: uuid(), payment_method: "credits",
     }).catch(() => null);
-    this._toast(res?.ok
-      ? `Purchased ${sku.display_name} with credits!` : "Not enough Carbon Credits.");
+    if (res?.ok) {
+      T.actions.checkoutSuccess++;
+      T.recordLog("checkout", { sku: sku.sku, method: "credits", ok: true });
+      this._toast(`Purchased ${sku.display_name} with credits!`);
+    } else {
+      T.recordLog("checkout", { sku: sku.sku, method: "credits", ok: false,
+        reason: res?.data?.message ?? "insufficient_credits" });
+      this._toast("Not enough Carbon Credits.");
+    }
     await this.net.getProfile().catch(() => {});
     this._rerender();
   }

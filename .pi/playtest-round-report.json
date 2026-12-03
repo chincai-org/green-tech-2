@@ -1,0 +1,8846 @@
+{
+  "ok": true,
+  "durationSecs": 120,
+  "roundSecs": 121,
+  "strategy": "balanced",
+  "outDir": "/tmp/gt2-playtest-round",
+  "serverLogPath": "/tmp/gt2-playtest-round/server.log",
+  "browserLogPath": "/tmp/gt2-playtest-round/browser-console.log",
+  "reportMdPath": "/home/lhl/proj/rust/green-tech-2-second/.pi/playtest-round-log.md",
+  "ephemeralServer": {
+    "url": "http://127.0.0.1:39477",
+    "sqlitePath": "/tmp/gt2-round-25452-1796258768998.db"
+  },
+  "screenshots": [
+    "/tmp/gt2-playtest-round/01-spawn.png",
+    "/tmp/gt2-playtest-round/02-early-base.png",
+    "/tmp/gt2-playtest-round/evolution.png",
+    "/tmp/gt2-playtest-round/03-mid-round.png",
+    "/tmp/gt2-playtest-round/04-combat-or-boss.png",
+    "/tmp/gt2-playtest-round/05-late-round.png"
+  ],
+  "issues": [],
+  "progression": {
+    "startLevel": 1,
+    "endLevel": 7,
+    "maxLevel": 7,
+    "levelUps": 6,
+    "xp": 2400,
+    "nextLevelXp": 3069,
+    "finalClass": "Warden",
+    "evolutionsChosen": [
+      {
+        "atSecs": 26.8,
+        "index": 0,
+        "strategy": "balanced"
+      }
+    ],
+    "wood": 228,
+    "biomass": 200,
+    "credits": 49,
+    "deaths": 1,
+    "respawns": 1,
+    "pips": {
+      "grove": 3,
+      "law": 2,
+      "tech": 2
+    }
+  },
+  "actions": {
+    "primaryActions": 142,
+    "abilities": 2,
+    "placements": 13,
+    "saplings": 3,
+    "pips": 7,
+    "bounties": 1,
+    "emotes": 8
+  },
+  "counters": {
+    "primaryActions": 142,
+    "abilities": 2,
+    "placements": 13,
+    "saplings": 3,
+    "pips": 7,
+    "emotes": 8,
+    "bounties": 1,
+    "fleeEpisodes": 0,
+    "buildAttempts": 13,
+    "killsObserved": 21,
+    "floatingTexts": 965,
+    "particleBursts": 983,
+    "soundCues": 829,
+    "climateBanners": 2,
+    "bossAlerts": 0
+  },
+  "climate": {
+    "startCarbon": 0,
+    "endCarbon": 0,
+    "startTemp": 21.8,
+    "endTemp": 14.1,
+    "transitions": 2,
+    "eventsSeen": [
+      "SmogHaze",
+      "Cool",
+      "GaiaBloom"
+    ],
+    "finalActiveEvent": "GaiaBloom"
+  },
+  "leaderboard": {
+    "top5": [
+      {
+        "self": false,
+        "name": "CedarCleo",
+        "rank": 1,
+        "ecoScore": 4361
+      },
+      {
+        "self": false,
+        "name": "PalmPia",
+        "rank": 2,
+        "ecoScore": 4229
+      },
+      {
+        "self": false,
+        "name": "WeedWanda",
+        "rank": 3,
+        "ecoScore": 3922
+      },
+      {
+        "self": false,
+        "name": "LeafLuna",
+        "rank": 4,
+        "ecoScore": 3826
+      },
+      {
+        "self": false,
+        "name": "CloverCal",
+        "rank": 5,
+        "ecoScore": 3531
+      }
+    ],
+    "selfRank": 7,
+    "selfEcoScore": 2549
+  },
+  "framePacing": {
+    "avgFps": 60,
+    "p95FrameMs": 16.8,
+    "maxFrameMs": 16.8,
+    "jankFramesOver33ms": 2,
+    "snapshotHz": 30,
+    "ackLatencyP95Ms": 62.6,
+    "sessionSecs": 121.9
+  },
+  "audioAndJuice": {
+    "particlesSpawned": 14019,
+    "floatingTextsSpawned": 965,
+    "shakes": 1008,
+    "audioEvents": {
+      "upgrade": 124,
+      "chop": 1108,
+      "bounty": 1,
+      "footstep": 319,
+      "ability": 47,
+      "plant": 6,
+      "hurt": 4,
+      "evolve": 1
+    },
+    "audioDropped": 5,
+    "audioUnlocked": true
+  },
+  "entities": {
+    "total": 39,
+    "lumberjacks": 0,
+    "trees": 13,
+    "treeStages": {
+      "Sapling": 0,
+      "Young": 0,
+      "Mature": 13,
+      "AncientWorldTree": 0,
+      "GoldenEcoShrine": 0
+    },
+    "structures": 8,
+    "sprouts": 1,
+    "kindCounts": {
+      "Rock": 4,
+      "Tree": 13,
+      "PoliceOfficer": 9,
+      "PoisonThornWall": 1,
+      "OvergrowthPatch": 4,
+      "Sprout": 1,
+      "EcoTurret": 2,
+      "VineWall": 1,
+      "SwatBarracks": 2,
+      "SolarPanel": 2
+    }
+  },
+  "ownedEntities": {
+    "trees": 1,
+    "structures": 8
+  },
+  "timeline": [
+    {
+      "t": 0,
+      "msg": "round brain installed: strategy=balanced, duration=120s"
+    },
+    {
+      "t": 0.1,
+      "msg": "bounty placed via #leaderboard-list .btn-bounty"
+    },
+    {
+      "t": 0.1,
+      "msg": "engaging RegularLumberjack @ 461px (hp 100%)"
+    },
+    {
+      "t": 1,
+      "msg": "climate event: SmogHaze (carbon 0, temp 21.5°C)"
+    },
+    {
+      "t": 1.3,
+      "msg": "buy tech pip: Grove #1 (cost 40 credits)"
+    },
+    {
+      "t": 1.8,
+      "msg": "harvesting nearest Tree @ 306px"
+    },
+    {
+      "t": 3.8,
+      "msg": "buy tech pip: Grove #2 (cost 80 credits)"
+    },
+    {
+      "t": 5,
+      "msg": "climate event: Cool (carbon 0, temp 20.4°C)"
+    },
+    {
+      "t": 7.8,
+      "msg": "placed Sapling at tile 186,39 (wood 223)"
+    },
+    {
+      "t": 13.8,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 13.9,
+      "msg": "player died (level 4, hp=0); waiting for respawn"
+    },
+    {
+      "t": 17.8,
+      "msg": "player respawned"
+    },
+    {
+      "t": 17.8,
+      "msg": "placed PoliceStation at tile 155,59 (wood 274)"
+    },
+    {
+      "t": 17.8,
+      "msg": "harvesting nearest Tree @ 320px"
+    },
+    {
+      "t": 20.2,
+      "msg": "engaging RegularLumberjack @ 666px (hp 100%)"
+    },
+    {
+      "t": 22.7,
+      "msg": "class ability used on RegularLumberjack @ 245px"
+    },
+    {
+      "t": 23,
+      "msg": "harvesting nearest Tree @ 166px"
+    },
+    {
+      "t": 23.2,
+      "msg": "engaging RegularLumberjack @ 859px (hp 100%)"
+    },
+    {
+      "t": 26.8,
+      "msg": "evolution chosen: card index 0 (strategy=balanced)"
+    },
+    {
+      "t": 26.9,
+      "msg": "placed SolarPanel at tile 155,77 (wood 312)"
+    },
+    {
+      "t": 26.9,
+      "msg": "engaging RegularLumberjack @ 188px (hp 100%)"
+    },
+    {
+      "t": 27.3,
+      "msg": "buy tech pip: Law #1 (cost 40 credits)"
+    },
+    {
+      "t": 27.3,
+      "msg": "harvesting nearest Tree @ 223px"
+    },
+    {
+      "t": 27.8,
+      "msg": "engaging RegularLumberjack @ 1321px (hp 100%)"
+    },
+    {
+      "t": 28.9,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 29,
+      "msg": "climate event: GaiaBloom (carbon 0, temp 16.4°C)"
+    },
+    {
+      "t": 34,
+      "msg": "class ability used on RegularLumberjack @ 246px"
+    },
+    {
+      "t": 34.3,
+      "msg": "buy tech pip: Tech #1 (cost 40 credits)"
+    },
+    {
+      "t": 35.4,
+      "msg": "harvesting nearest Tree @ 138px"
+    },
+    {
+      "t": 35.9,
+      "msg": "placed Turret at tile 175,92 (wood 446)"
+    },
+    {
+      "t": 42,
+      "msg": "engaging RegularLumberjack @ 711px (hp 100%)"
+    },
+    {
+      "t": 44,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 44.9,
+      "msg": "buy tech pip: Law #2 (cost 80 credits)"
+    },
+    {
+      "t": 44.9,
+      "msg": "harvesting nearest Tree @ 286px"
+    },
+    {
+      "t": 45,
+      "msg": "placed Wall at tile 176,93 (wood 432)"
+    },
+    {
+      "t": 54.1,
+      "msg": "placed Sapling at tile 176,89 (wood 420)"
+    },
+    {
+      "t": 59.1,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 63.1,
+      "msg": "placed PoliceStation at tile 177,93 (wood 422)"
+    },
+    {
+      "t": 66.2,
+      "msg": "buy tech pip: Tech #2 (cost 80 credits)"
+    },
+    {
+      "t": 72.2,
+      "msg": "placed SolarPanel at tile 177,89 (wood 392)"
+    },
+    {
+      "t": 74.2,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 81.2,
+      "msg": "placed Turret at tile 177,94 (wood 367)"
+    },
+    {
+      "t": 89.3,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 90.2,
+      "msg": "placed Wall at tile 177,88 (wood 297)"
+    },
+    {
+      "t": 99.3,
+      "msg": "placed Sapling at tile 177,95 (wood 285)"
+    },
+    {
+      "t": 104.4,
+      "msg": "emote sent (KeyC)"
+    },
+    {
+      "t": 108.4,
+      "msg": "placed PoliceStation at tile 173,93 (wood 283)"
+    },
+    {
+      "t": 112.4,
+      "msg": "buy tech pip: Grove #3 (cost 140 credits)"
+    },
+    {
+      "t": 117.4,
+      "msg": "placed SolarPanel at tile 173,89 (wood 233)"
+    },
+    {
+      "t": 119.5,
+      "msg": "emote sent (KeyC)"
+    }
+  ],
+  "progressionCurve": [
+    {
+      "t": 5,
+      "level": 2,
+      "xp": 366,
+      "wood": 190,
+      "biomass": 71,
+      "credits": 4,
+      "hp": 100
+    },
+    {
+      "t": 10,
+      "level": 3,
+      "xp": 728,
+      "wood": 254,
+      "biomass": 107,
+      "credits": 4,
+      "hp": 100
+    },
+    {
+      "t": 20,
+      "level": 4,
+      "xp": 950,
+      "wood": 244,
+      "biomass": 146,
+      "credits": 4,
+      "hp": 100
+    },
+    {
+      "t": 25,
+      "level": 4,
+      "xp": 1168,
+      "wood": 302,
+      "biomass": 174,
+      "credits": 24,
+      "hp": 100
+    },
+    {
+      "t": 30,
+      "level": 5,
+      "xp": 1495,
+      "wood": 374,
+      "biomass": 213,
+      "credits": 10,
+      "hp": 160
+    },
+    {
+      "t": 35,
+      "level": 5,
+      "xp": 1673,
+      "wood": 426,
+      "biomass": 239,
+      "credits": 2,
+      "hp": 160
+    },
+    {
+      "t": 40,
+      "level": 6,
+      "xp": 1816,
+      "wood": 392,
+      "biomass": 226,
+      "credits": 35,
+      "hp": 160
+    },
+    {
+      "t": 45,
+      "level": 6,
+      "xp": 1946,
+      "wood": 432,
+      "biomass": 242,
+      "credits": 8,
+      "hp": 160
+    },
+    {
+      "t": 50,
+      "level": 6,
+      "xp": 1981,
+      "wood": 420,
+      "biomass": 238,
+      "credits": 20,
+      "hp": 160
+    },
+    {
+      "t": 55,
+      "level": 6,
+      "xp": 2042,
+      "wood": 422,
+      "biomass": 238,
+      "credits": 33,
+      "hp": 160
+    },
+    {
+      "t": 60,
+      "level": 6,
+      "xp": 2042,
+      "wood": 422,
+      "biomass": 238,
+      "credits": 45,
+      "hp": 160
+    },
+    {
+      "t": 65,
+      "level": 6,
+      "xp": 2077,
+      "wood": 372,
+      "biomass": 238,
+      "credits": 58,
+      "hp": 160
+    },
+    {
+      "t": 70,
+      "level": 6,
+      "xp": 2142,
+      "wood": 392,
+      "biomass": 246,
+      "credits": 11,
+      "hp": 160
+    },
+    {
+      "t": 75,
+      "level": 6,
+      "xp": 2177,
+      "wood": 367,
+      "biomass": 236,
+      "credits": 25,
+      "hp": 160
+    },
+    {
+      "t": 80,
+      "level": 6,
+      "xp": 2177,
+      "wood": 367,
+      "biomass": 236,
+      "credits": 40,
+      "hp": 160
+    },
+    {
+      "t": 85,
+      "level": 6,
+      "xp": 2212,
+      "wood": 297,
+      "biomass": 206,
+      "credits": 55,
+      "hp": 160
+    },
+    {
+      "t": 90,
+      "level": 6,
+      "xp": 2212,
+      "wood": 297,
+      "biomass": 206,
+      "credits": 70,
+      "hp": 160
+    },
+    {
+      "t": 95,
+      "level": 6,
+      "xp": 2247,
+      "wood": 285,
+      "biomass": 202,
+      "credits": 85,
+      "hp": 160
+    },
+    {
+      "t": 100,
+      "level": 6,
+      "xp": 2265,
+      "wood": 283,
+      "biomass": 202,
+      "credits": 100,
+      "hp": 160
+    },
+    {
+      "t": 105,
+      "level": 6,
+      "xp": 2265,
+      "wood": 283,
+      "biomass": 202,
+      "credits": 116,
+      "hp": 160
+    },
+    {
+      "t": 110,
+      "level": 6,
+      "xp": 2300,
+      "wood": 233,
+      "biomass": 202,
+      "credits": 132,
+      "hp": 160
+    },
+    {
+      "t": 115,
+      "level": 6,
+      "xp": 2300,
+      "wood": 233,
+      "biomass": 202,
+      "credits": 8,
+      "hp": 160
+    },
+    {
+      "t": 120,
+      "level": 7,
+      "xp": 2400,
+      "wood": 228,
+      "biomass": 200,
+      "credits": 46,
+      "hp": 160
+    }
+  ],
+  "samples": [
+    {
+      "t": 1.2,
+      "climate": {
+        "carbon": 0,
+        "temperature": 21.4,
+        "activeEvent": "SmogHaze"
+      },
+      "self": {
+        "level": 1,
+        "xp": 43,
+        "wood": 129,
+        "biomass": 45,
+        "credits": 102,
+        "hp": 100,
+        "maxHp": 100,
+        "sproutClass": "Sproutling",
+        "dead": false
+      },
+      "entities": {
+        "total": 28,
+        "lumberjacks": 1,
+        "trees": 16,
+        "sprouts": 2
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 172,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 2,
+          "ecoScore": 144,
+          "self": true
+        },
+        {
+          "name": "FernFelix",
+          "rank": 3,
+          "ecoScore": 75,
+          "self": false
+        },
+        {
+          "name": "RootRex",
+          "rank": 4,
+          "ecoScore": 75,
+          "self": false
+        },
+        {
+          "name": "PetalPia",
+          "rank": 5,
+          "ecoScore": 75,
+          "self": false
+        }
+      ],
+      "selfRank": 2,
+      "brain": {
+        "mode": "combat",
+        "counters": {
+          "primaryActions": 2,
+          "abilities": 0,
+          "placements": 0,
+          "saplings": 0,
+          "pips": 0,
+          "emotes": 0,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 0
+        },
+        "deaths": 0,
+        "respawns": 0,
+        "evolved": false,
+        "evolutions": [],
+        "climateTransitions": 0,
+        "timelineTail": [
+          {
+            "t": 0.1,
+            "msg": "bounty placed via #leaderboard-list .btn-bounty"
+          },
+          {
+            "t": 0.1,
+            "msg": "engaging RegularLumberjack @ 461px (hp 100%)"
+          },
+          {
+            "t": 1,
+            "msg": "climate event: SmogHaze (carbon 0, temp 21.5°C)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 10.2,
+      "climate": {
+        "carbon": 0,
+        "temperature": 19.2,
+        "activeEvent": "Cool"
+      },
+      "self": {
+        "level": 3,
+        "xp": 728,
+        "wood": 254,
+        "biomass": 107,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "sproutClass": "Sproutling",
+        "dead": false
+      },
+      "entities": {
+        "total": 23,
+        "lumberjacks": 0,
+        "trees": 9,
+        "sprouts": 2
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 848,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 2,
+          "ecoScore": 732,
+          "self": true
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 3,
+          "ecoScore": 552,
+          "self": false
+        },
+        {
+          "name": "SproutSid",
+          "rank": 4,
+          "ecoScore": 485,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 5,
+          "ecoScore": 478,
+          "self": false
+        }
+      ],
+      "selfRank": 2,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 13,
+          "abilities": 0,
+          "placements": 1,
+          "saplings": 1,
+          "pips": 2,
+          "emotes": 0,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 1
+        },
+        "deaths": 0,
+        "respawns": 0,
+        "evolved": false,
+        "evolutions": [],
+        "climateTransitions": 1,
+        "timelineTail": [
+          {
+            "t": 3.8,
+            "msg": "buy tech pip: Grove #2 (cost 80 credits)"
+          },
+          {
+            "t": 5,
+            "msg": "climate event: Cool (carbon 0, temp 20.4°C)"
+          },
+          {
+            "t": 7.8,
+            "msg": "placed Sapling at tile 186,39 (wood 223)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 20.2,
+      "climate": {
+        "carbon": 0,
+        "temperature": 17.4,
+        "activeEvent": "Cool"
+      },
+      "self": {
+        "level": 4,
+        "xp": 950,
+        "wood": 244,
+        "biomass": 146,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "sproutClass": "Sproutling",
+        "dead": false
+      },
+      "entities": {
+        "total": 31,
+        "lumberjacks": 1,
+        "trees": 19,
+        "sprouts": 2
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 1582,
+          "self": false
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 2,
+          "ecoScore": 1445,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 1115,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 4,
+          "ecoScore": 954,
+          "self": true
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 5,
+          "ecoScore": 844,
+          "self": false
+        }
+      ],
+      "selfRank": 4,
+      "brain": {
+        "mode": "combat",
+        "counters": {
+          "primaryActions": 21,
+          "abilities": 0,
+          "placements": 2,
+          "saplings": 1,
+          "pips": 2,
+          "emotes": 1,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 2
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": false,
+        "evolutions": [],
+        "climateTransitions": 1,
+        "timelineTail": [
+          {
+            "t": 17.8,
+            "msg": "placed PoliceStation at tile 155,59 (wood 274)"
+          },
+          {
+            "t": 17.8,
+            "msg": "harvesting nearest Tree @ 320px"
+          },
+          {
+            "t": 20.2,
+            "msg": "engaging RegularLumberjack @ 666px (hp 100%)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 30.5,
+      "climate": {
+        "carbon": 0,
+        "temperature": 16.3,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 5,
+        "xp": 1495,
+        "wood": 374,
+        "biomass": 213,
+        "credits": 11,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 27,
+        "lumberjacks": 2,
+        "trees": 10,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 2385,
+          "self": false
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 2,
+          "ecoScore": 2184,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 1556,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 4,
+          "ecoScore": 1505,
+          "self": true
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 5,
+          "ecoScore": 1282,
+          "self": false
+        }
+      ],
+      "selfRank": 4,
+      "brain": {
+        "mode": "combat",
+        "counters": {
+          "primaryActions": 35,
+          "abilities": 1,
+          "placements": 3,
+          "saplings": 1,
+          "pips": 3,
+          "emotes": 2,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 3
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 27.8,
+            "msg": "engaging RegularLumberjack @ 1321px (hp 100%)"
+          },
+          {
+            "t": 28.9,
+            "msg": "emote sent (KeyC)"
+          },
+          {
+            "t": 29,
+            "msg": "climate event: GaiaBloom (carbon 0, temp 16.4°C)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 40.5,
+      "climate": {
+        "carbon": 0,
+        "temperature": 15.5,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 1881,
+        "wood": 412,
+        "biomass": 234,
+        "credits": 56,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 20,
+        "lumberjacks": 0,
+        "trees": 11,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 3142,
+          "self": false
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 2,
+          "ecoScore": 2984,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 2478,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 4,
+          "ecoScore": 2192,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 5,
+          "ecoScore": 2037,
+          "self": true
+        }
+      ],
+      "selfRank": 5,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 49,
+          "abilities": 2,
+          "placements": 4,
+          "saplings": 1,
+          "pips": 4,
+          "emotes": 2,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 4
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 34.3,
+            "msg": "buy tech pip: Tech #1 (cost 40 credits)"
+          },
+          {
+            "t": 35.4,
+            "msg": "harvesting nearest Tree @ 138px"
+          },
+          {
+            "t": 35.9,
+            "msg": "placed Turret at tile 175,92 (wood 446)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 50.5,
+      "climate": {
+        "carbon": 0,
+        "temperature": 15,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 21,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 21,
+        "lumberjacks": 0,
+        "trees": 11,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 3596,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 2,
+          "ecoScore": 3352,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 3024,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 4,
+          "ecoScore": 2799,
+          "self": false
+        },
+        {
+          "name": "Sprout",
+          "rank": 5,
+          "ecoScore": 2102,
+          "self": true
+        }
+      ],
+      "selfRank": 5,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 61,
+          "abilities": 2,
+          "placements": 5,
+          "saplings": 1,
+          "pips": 5,
+          "emotes": 3,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 5
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 44.9,
+            "msg": "buy tech pip: Law #2 (cost 80 credits)"
+          },
+          {
+            "t": 44.9,
+            "msg": "harvesting nearest Tree @ 286px"
+          },
+          {
+            "t": 45,
+            "msg": "placed Wall at tile 176,93 (wood 432)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 60.6,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.7,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2042,
+        "wood": 422,
+        "biomass": 238,
+        "credits": 47,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 23,
+        "lumberjacks": 0,
+        "trees": 12,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 3755,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 2,
+          "ecoScore": 3692,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 3,
+          "ecoScore": 3656,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 4,
+          "ecoScore": 3108,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 5,
+          "ecoScore": 2534,
+          "self": false
+        }
+      ],
+      "selfRank": 6,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 73,
+          "abilities": 2,
+          "placements": 6,
+          "saplings": 2,
+          "pips": 5,
+          "emotes": 4,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 6
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 45,
+            "msg": "placed Wall at tile 176,93 (wood 432)"
+          },
+          {
+            "t": 54.1,
+            "msg": "placed Sapling at tile 176,89 (wood 420)"
+          },
+          {
+            "t": 59.1,
+            "msg": "emote sent (KeyC)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 70.6,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.4,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2142,
+        "wood": 392,
+        "biomass": 246,
+        "credits": 12,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 26,
+        "lumberjacks": 0,
+        "trees": 12,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "LeafLuna",
+          "rank": 1,
+          "ecoScore": 3720,
+          "self": false
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 2,
+          "ecoScore": 3708,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 3648,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 4,
+          "ecoScore": 3332,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 5,
+          "ecoScore": 3151,
+          "self": false
+        }
+      ],
+      "selfRank": 6,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 85,
+          "abilities": 2,
+          "placements": 7,
+          "saplings": 2,
+          "pips": 6,
+          "emotes": 4,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 7
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 59.1,
+            "msg": "emote sent (KeyC)"
+          },
+          {
+            "t": 63.1,
+            "msg": "placed PoliceStation at tile 177,93 (wood 422)"
+          },
+          {
+            "t": 66.2,
+            "msg": "buy tech pip: Tech #2 (cost 80 credits)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 80.6,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.3,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2177,
+        "wood": 367,
+        "biomass": 236,
+        "credits": 42,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 30,
+        "lumberjacks": 0,
+        "trees": 12,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 3807,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 2,
+          "ecoScore": 3764,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 3756,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 4,
+          "ecoScore": 3523,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 5,
+          "ecoScore": 3311,
+          "self": false
+        }
+      ],
+      "selfRank": 6,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 97,
+          "abilities": 2,
+          "placements": 8,
+          "saplings": 2,
+          "pips": 6,
+          "emotes": 5,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 8
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 66.2,
+            "msg": "buy tech pip: Tech #2 (cost 80 credits)"
+          },
+          {
+            "t": 72.2,
+            "msg": "placed SolarPanel at tile 177,89 (wood 392)"
+          },
+          {
+            "t": 74.2,
+            "msg": "emote sent (KeyC)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 90.7,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.2,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2247,
+        "wood": 285,
+        "biomass": 202,
+        "credits": 72,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 32,
+        "lumberjacks": 0,
+        "trees": 12,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "WeedWanda",
+          "rank": 1,
+          "ecoScore": 3851,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 2,
+          "ecoScore": 3847,
+          "self": false
+        },
+        {
+          "name": "CedarCleo",
+          "rank": 3,
+          "ecoScore": 3761,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 4,
+          "ecoScore": 3719,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 5,
+          "ecoScore": 3286,
+          "self": false
+        }
+      ],
+      "selfRank": 7,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 108,
+          "abilities": 2,
+          "placements": 10,
+          "saplings": 2,
+          "pips": 6,
+          "emotes": 6,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 10
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 81.2,
+            "msg": "placed Turret at tile 177,94 (wood 367)"
+          },
+          {
+            "t": 89.3,
+            "msg": "emote sent (KeyC)"
+          },
+          {
+            "t": 90.2,
+            "msg": "placed Wall at tile 177,88 (wood 297)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 100.7,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.1,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 103,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 33,
+        "lumberjacks": 0,
+        "trees": 13,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 3914,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 2,
+          "ecoScore": 3881,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 3,
+          "ecoScore": 3874,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 4,
+          "ecoScore": 3792,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 5,
+          "ecoScore": 3261,
+          "self": false
+        }
+      ],
+      "selfRank": 7,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 120,
+          "abilities": 2,
+          "placements": 11,
+          "saplings": 3,
+          "pips": 6,
+          "emotes": 6,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 11
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 89.3,
+            "msg": "emote sent (KeyC)"
+          },
+          {
+            "t": 90.2,
+            "msg": "placed Wall at tile 177,88 (wood 297)"
+          },
+          {
+            "t": 99.3,
+            "msg": "placed Sapling at tile 177,95 (wood 285)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 110.7,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.1,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 6,
+        "xp": 2300,
+        "wood": 233,
+        "biomass": 202,
+        "credits": 134,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 34,
+        "lumberjacks": 0,
+        "trees": 13,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 4261,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 2,
+          "ecoScore": 4121,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 3,
+          "ecoScore": 3877,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 4,
+          "ecoScore": 3829,
+          "self": false
+        },
+        {
+          "name": "AspenAsh",
+          "rank": 5,
+          "ecoScore": 3376,
+          "self": false
+        }
+      ],
+      "selfRank": 7,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 131,
+          "abilities": 2,
+          "placements": 12,
+          "saplings": 3,
+          "pips": 6,
+          "emotes": 7,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 12
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 99.3,
+            "msg": "placed Sapling at tile 177,95 (wood 285)"
+          },
+          {
+            "t": 104.4,
+            "msg": "emote sent (KeyC)"
+          },
+          {
+            "t": 108.4,
+            "msg": "placed PoliceStation at tile 173,93 (wood 283)"
+          }
+        ]
+      }
+    },
+    {
+      "t": 120.7,
+      "climate": {
+        "carbon": 0,
+        "temperature": 14.1,
+        "activeEvent": "GaiaBloom"
+      },
+      "self": {
+        "level": 7,
+        "xp": 2400,
+        "wood": 228,
+        "biomass": 200,
+        "credits": 49,
+        "hp": 160,
+        "maxHp": 160,
+        "sproutClass": "Warden",
+        "dead": false
+      },
+      "entities": {
+        "total": 39,
+        "lumberjacks": 0,
+        "trees": 13,
+        "sprouts": 1
+      },
+      "leaderboardTop5": [
+        {
+          "name": "CedarCleo",
+          "rank": 1,
+          "ecoScore": 4361,
+          "self": false
+        },
+        {
+          "name": "PalmPia",
+          "rank": 2,
+          "ecoScore": 4229,
+          "self": false
+        },
+        {
+          "name": "WeedWanda",
+          "rank": 3,
+          "ecoScore": 3922,
+          "self": false
+        },
+        {
+          "name": "LeafLuna",
+          "rank": 4,
+          "ecoScore": 3826,
+          "self": false
+        },
+        {
+          "name": "CloverCal",
+          "rank": 5,
+          "ecoScore": 3531,
+          "self": false
+        }
+      ],
+      "selfRank": 7,
+      "brain": {
+        "mode": "harvest",
+        "counters": {
+          "primaryActions": 142,
+          "abilities": 2,
+          "placements": 13,
+          "saplings": 3,
+          "pips": 7,
+          "emotes": 8,
+          "bounties": 1,
+          "fleeEpisodes": 0,
+          "buildAttempts": 13
+        },
+        "deaths": 1,
+        "respawns": 1,
+        "evolved": true,
+        "evolutions": [
+          {
+            "atSecs": 26.8,
+            "index": 0,
+            "strategy": "balanced"
+          }
+        ],
+        "climateTransitions": 2,
+        "timelineTail": [
+          {
+            "t": 112.4,
+            "msg": "buy tech pip: Grove #3 (cost 140 credits)"
+          },
+          {
+            "t": 117.4,
+            "msg": "placed SolarPanel at tile 173,89 (wood 233)"
+          },
+          {
+            "t": 119.5,
+            "msg": "emote sent (KeyC)"
+          }
+        ]
+      }
+    }
+  ],
+  "roundSummary": {
+    "stats": {
+      "avgFps": 60,
+      "p95FrameMs": 16.8,
+      "maxFrameMs": 16.8,
+      "jankFramesOver33ms": 2,
+      "snapshotHz": 30,
+      "snapshotCount": 3693,
+      "lastSnapshotEntities": 39,
+      "viewportDensity": 36.7,
+      "ackLatencyP95Ms": 62.6,
+      "ackCount": 2624,
+      "audioEvents": {
+        "upgrade": 124,
+        "chop": 1108,
+        "bounty": 1,
+        "footstep": 319,
+        "ability": 47,
+        "plant": 6,
+        "hurt": 4,
+        "evolve": 1
+      },
+      "audioDropped": 5,
+      "audioUnlocked": true,
+      "eventsByType": {
+        "floating_text": 965,
+        "particle_burst": 983,
+        "sound_cue": 829,
+        "kill_feed": 21,
+        "climate_banner": 2,
+        "emote_bubble": 8
+      },
+      "particlesSpawned": 14019,
+      "floatingTextsSpawned": 965,
+      "shakes": 1008,
+      "sessionSecs": 121.9
+    },
+    "counters": {
+      "levelUps": 6,
+      "deaths": 1,
+      "respawns": 2,
+      "evolutionsChosen": 1,
+      "techPipsBought": 7,
+      "reconnects": 0,
+      "welcomes": 1
+    },
+    "actions": {
+      "primaryActionSent": 442,
+      "placeStructureSent": 13,
+      "abilitySent": 2,
+      "techPipSent": 0,
+      "evolutionSent": 1,
+      "bountySent": 1,
+      "emoteSent": 8,
+      "checkoutAttempts": 0,
+      "checkoutSuccess": 0
+    },
+    "eventLog": [
+      {
+        "t": 0.23,
+        "type": "welcome",
+        "detail": {
+          "entity_id": 1199,
+          "player_id": 25
+        }
+      },
+      {
+        "t": 0.24,
+        "type": "respawn",
+        "detail": {
+          "level": 1
+        }
+      },
+      {
+        "t": 1.36,
+        "type": "action",
+        "detail": {
+          "kind": "bountySent",
+          "detail": {
+            "target": 3
+          }
+        }
+      },
+      {
+        "t": 1.36,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12447,
+            "y": 2272
+          }
+        }
+      },
+      {
+        "t": 1.63,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12443,
+            "y": 2276
+          }
+        }
+      },
+      {
+        "t": 1.9,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12443,
+            "y": 2276
+          }
+        }
+      },
+      {
+        "t": 2.17,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12443,
+            "y": 2276
+          }
+        }
+      },
+      {
+        "t": 2.43,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12443,
+            "y": 2276
+          }
+        }
+      },
+      {
+        "t": 2.59,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 1,
+            "law": 0,
+            "tech": 0
+          }
+        }
+      },
+      {
+        "t": 2.7,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12417,
+            "y": 2303
+          }
+        }
+      },
+      {
+        "t": 2.96,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12415,
+            "y": 2335
+          }
+        }
+      },
+      {
+        "t": 2.99,
+        "type": "level_up",
+        "detail": {
+          "from": 1,
+          "to": 2,
+          "xp": 151
+        }
+      },
+      {
+        "t": 3.06,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12576,
+            "y": 2464
+          }
+        }
+      },
+      {
+        "t": 3.33,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12352,
+            "y": 2360
+          }
+        }
+      },
+      {
+        "t": 3.6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12397,
+            "y": 2404
+          }
+        }
+      },
+      {
+        "t": 3.86,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12256,
+            "y": 2720
+          }
+        }
+      },
+      {
+        "t": 4.13,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12347,
+            "y": 2497
+          }
+        }
+      },
+      {
+        "t": 4.4,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12301,
+            "y": 2542
+          }
+        }
+      },
+      {
+        "t": 4.47,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "JungleJo",
+          "victim": "AspenAsh",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 4.66,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12320,
+            "y": 2784
+          }
+        }
+      },
+      {
+        "t": 4.93,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12320,
+            "y": 2784
+          }
+        }
+      },
+      {
+        "t": 5.11,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 2,
+            "law": 0,
+            "tech": 0
+          }
+        }
+      },
+      {
+        "t": 5.2,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12064,
+            "y": 2784
+          }
+        }
+      },
+      {
+        "t": 5.46,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12192,
+            "y": 2720
+          }
+        }
+      },
+      {
+        "t": 5.73,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12064,
+            "y": 2784
+          }
+        }
+      },
+      {
+        "t": 5.76,
+        "type": "climate_banner",
+        "detail": {
+          "event": "Cool",
+          "message": "Climate event: Temperate"
+        }
+      },
+      {
+        "t": 5.76,
+        "type": "climate_change",
+        "detail": {
+          "from": "SmogHaze",
+          "to": "Cool",
+          "carbon": 0,
+          "temp": 20.5
+        }
+      },
+      {
+        "t": 6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12064,
+            "y": 2784
+          }
+        }
+      },
+      {
+        "t": 6.26,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12384,
+            "y": 2656
+          }
+        }
+      },
+      {
+        "t": 6.53,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12201,
+            "y": 2700
+          }
+        }
+      },
+      {
+        "t": 6.56,
+        "type": "level_up",
+        "detail": {
+          "from": 2,
+          "to": 3,
+          "xp": 409
+        }
+      },
+      {
+        "t": 6.8,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12176,
+            "y": 2653
+          }
+        }
+      },
+      {
+        "t": 6.95,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "BloomBea",
+          "victim": "BarkBoris",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 7.06,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11872,
+            "y": 2464
+          }
+        }
+      },
+      {
+        "t": 7.33,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12084,
+            "y": 2560
+          }
+        }
+      },
+      {
+        "t": 7.6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 12038,
+            "y": 2514
+          }
+        }
+      },
+      {
+        "t": 7.86,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11872,
+            "y": 2336
+          }
+        }
+      },
+      {
+        "t": 8.13,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11872,
+            "y": 2336
+          }
+        }
+      },
+      {
+        "t": 8.4,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11744,
+            "y": 2400
+          }
+        }
+      },
+      {
+        "t": 8.66,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11744,
+            "y": 2400
+          }
+        }
+      },
+      {
+        "t": 8.93,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11744,
+            "y": 2272
+          }
+        }
+      },
+      {
+        "t": 9.06,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot1Sapling",
+            "tx": 186,
+            "ty": 39
+          }
+        }
+      },
+      {
+        "t": 9.2,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11744,
+            "y": 2272
+          }
+        }
+      },
+      {
+        "t": 9.45,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "MapleMax",
+          "victim": "IvyInes",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 9.46,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11680,
+            "y": 2208
+          }
+        }
+      },
+      {
+        "t": 9.73,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11699,
+            "y": 2289
+          }
+        }
+      },
+      {
+        "t": 10,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11733,
+            "y": 2324
+          }
+        }
+      },
+      {
+        "t": 10.19,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "ThymeTom",
+          "victim": "CloverCal",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 10.26,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11745,
+            "y": 2370
+          }
+        }
+      },
+      {
+        "t": 10.28,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "VeraVale",
+          "victim": "PetalPia",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 10.53,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11759,
+            "y": 2416
+          }
+        }
+      },
+      {
+        "t": 10.8,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11802,
+            "y": 2461
+          }
+        }
+      },
+      {
+        "t": 11.06,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11794,
+            "y": 2508
+          }
+        }
+      },
+      {
+        "t": 11.33,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11488,
+            "y": 2912
+          }
+        }
+      },
+      {
+        "t": 11.6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11488,
+            "y": 2912
+          }
+        }
+      },
+      {
+        "t": 11.86,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11488,
+            "y": 2912
+          }
+        }
+      },
+      {
+        "t": 11.9,
+        "type": "level_up",
+        "detail": {
+          "from": 3,
+          "to": 4,
+          "xp": 743
+        }
+      },
+      {
+        "t": 12.13,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11488,
+            "y": 2912
+          }
+        }
+      },
+      {
+        "t": 12.4,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11488,
+            "y": 2912
+          }
+        }
+      },
+      {
+        "t": 12.66,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11808,
+            "y": 3360
+          }
+        }
+      },
+      {
+        "t": 12.79,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "CedarCleo",
+          "victim": "ThymeTom",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 12.93,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11612,
+            "y": 2832
+          }
+        }
+      },
+      {
+        "t": 13.2,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11658,
+            "y": 2877
+          }
+        }
+      },
+      {
+        "t": 13.46,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11704,
+            "y": 2925
+          }
+        }
+      },
+      {
+        "t": 13.73,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11750,
+            "y": 2971
+          }
+        }
+      },
+      {
+        "t": 14,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11797,
+            "y": 3017
+          }
+        }
+      },
+      {
+        "t": 14.1,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "VeraVale",
+          "victim": "IvyInes",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 14.26,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11812,
+            "y": 3062
+          }
+        }
+      },
+      {
+        "t": 14.53,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11808,
+            "y": 3360
+          }
+        }
+      },
+      {
+        "t": 14.74,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "ThymeTom",
+          "victim": "FernFelix",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 14.8,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11808,
+            "y": 3360
+          }
+        }
+      },
+      {
+        "t": 15.06,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11744,
+            "y": 3680
+          }
+        }
+      },
+      {
+        "t": 15.07,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_wave"
+          }
+        }
+      },
+      {
+        "t": 15.1,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_wave"
+        }
+      },
+      {
+        "t": 15.1,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "PinePete",
+          "victim": "Sprout",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 15.1,
+        "type": "death",
+        "detail": {
+          "level": 4
+        }
+      },
+      {
+        "t": 16.49,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "MapleMax",
+          "victim": "ReedRio",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 16.49,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "IvyInes",
+          "victim": "GroveGus",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 19.03,
+        "type": "respawn",
+        "detail": {
+          "level": 4
+        }
+      },
+      {
+        "t": 19.07,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot2PoliceStation",
+            "tx": 155,
+            "ty": 59
+          }
+        }
+      },
+      {
+        "t": 19.07,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10016,
+            "y": 3936
+          }
+        }
+      },
+      {
+        "t": 19.33,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10016,
+            "y": 3936
+          }
+        }
+      },
+      {
+        "t": 19.6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9887,
+            "y": 3743
+          }
+        }
+      },
+      {
+        "t": 19.86,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9884,
+            "y": 3778
+          }
+        }
+      },
+      {
+        "t": 20.13,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9854,
+            "y": 3811
+          }
+        }
+      },
+      {
+        "t": 20.4,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9823,
+            "y": 3846
+          }
+        }
+      },
+      {
+        "t": 20.66,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9819,
+            "y": 3881
+          }
+        }
+      },
+      {
+        "t": 20.93,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9825,
+            "y": 3915
+          }
+        }
+      },
+      {
+        "t": 21.2,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9888,
+            "y": 4256
+          }
+        }
+      },
+      {
+        "t": 21.41,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "IvyInes",
+          "victim": "PetalPia",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 21.46,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9888,
+            "y": 4256
+          }
+        }
+      },
+      {
+        "t": 21.73,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10486,
+            "y": 4235
+          }
+        }
+      },
+      {
+        "t": 22,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10474,
+            "y": 4275
+          }
+        }
+      },
+      {
+        "t": 22.26,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10464,
+            "y": 4306
+          }
+        }
+      },
+      {
+        "t": 22.52,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "SproutSid",
+          "victim": "GroveGus",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 22.53,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10440,
+            "y": 4335
+          }
+        }
+      },
+      {
+        "t": 22.8,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10036,
+            "y": 4155
+          }
+        }
+      },
+      {
+        "t": 23.06,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10070,
+            "y": 4189
+          }
+        }
+      },
+      {
+        "t": 23.33,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10104,
+            "y": 4223
+          }
+        }
+      },
+      {
+        "t": 23.6,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10139,
+            "y": 4258
+          }
+        }
+      },
+      {
+        "t": 23.86,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10173,
+            "y": 4292
+          }
+        }
+      },
+      {
+        "t": 23.97,
+        "type": "action",
+        "detail": {
+          "kind": "abilitySent",
+          "detail": {
+            "x": 10404,
+            "y": 4423
+          }
+        }
+      },
+      {
+        "t": 24.13,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10295,
+            "y": 4373
+          }
+        }
+      },
+      {
+        "t": 24.28,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10400,
+            "y": 4512
+          }
+        }
+      },
+      {
+        "t": 24.55,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10270,
+            "y": 4391
+          }
+        }
+      },
+      {
+        "t": 24.81,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10242,
+            "y": 4423
+          }
+        }
+      },
+      {
+        "t": 25.08,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 25.33,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "MapleMax",
+          "victim": "FernFelix",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 25.35,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10174,
+            "y": 4491
+          }
+        }
+      },
+      {
+        "t": 25.61,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10139,
+            "y": 4526
+          }
+        }
+      },
+      {
+        "t": 25.88,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 26.15,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 26.41,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 26.68,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 26.95,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 27.21,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 27.48,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 27.75,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9660,
+            "y": 4979
+          }
+        }
+      },
+      {
+        "t": 28.01,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9832,
+            "y": 4834
+          }
+        }
+      },
+      {
+        "t": 28.04,
+        "type": "level_up",
+        "detail": {
+          "from": 4,
+          "to": 5,
+          "xp": 1211
+        }
+      },
+      {
+        "t": 28.07,
+        "type": "evolution_available",
+        "detail": {
+          "level": 5,
+          "options": [
+            "Warden",
+            "BioEngineer",
+            "Raider"
+          ]
+        }
+      },
+      {
+        "t": 28.07,
+        "type": "action",
+        "detail": {
+          "kind": "evolutionSent",
+          "detail": {
+            "choice": "Warden"
+          }
+        }
+      },
+      {
+        "t": 28.07,
+        "type": "evolution_chosen",
+        "detail": {
+          "choice": "Warden"
+        }
+      },
+      {
+        "t": 28.17,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot3SolarPanel",
+            "tx": 155,
+            "ty": 77
+          }
+        }
+      },
+      {
+        "t": 28.28,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9693,
+            "y": 4995
+          }
+        }
+      },
+      {
+        "t": 28.55,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9763,
+            "y": 4903
+          }
+        }
+      },
+      {
+        "t": 28.57,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9888,
+            "y": 5088
+          }
+        }
+      },
+      {
+        "t": 28.6,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 2,
+            "law": 1,
+            "tech": 0
+          }
+        }
+      },
+      {
+        "t": 28.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9786,
+            "y": 4942
+          }
+        }
+      },
+      {
+        "t": 29.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 9821,
+            "y": 4976
+          }
+        }
+      },
+      {
+        "t": 29.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11039,
+            "y": 5515
+          }
+        }
+      },
+      {
+        "t": 29.39,
+        "type": "climate_banner",
+        "detail": {
+          "event": "GaiaBloom",
+          "message": "Climate event: Gaia Bloom"
+        }
+      },
+      {
+        "t": 29.39,
+        "type": "climate_change",
+        "detail": {
+          "from": "Cool",
+          "to": "GaiaBloom",
+          "carbon": 0,
+          "temp": 16.5
+        }
+      },
+      {
+        "t": 29.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 29.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 30.17,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_cry"
+          }
+        }
+      },
+      {
+        "t": 30.18,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_cry"
+        }
+      },
+      {
+        "t": 30.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 30.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 30.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 30.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 31.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10106,
+            "y": 5240
+          }
+        }
+      },
+      {
+        "t": 31.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10152,
+            "y": 5286
+          }
+        }
+      },
+      {
+        "t": 31.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 32.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10245,
+            "y": 5379
+          }
+        }
+      },
+      {
+        "t": 32.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10291,
+            "y": 5425
+          }
+        }
+      },
+      {
+        "t": 32.43,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "OakOtto",
+          "victim": "BirchBo",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 32.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 32.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 33.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 33.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 33.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 33.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 34.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 34.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10661,
+            "y": 5530
+          }
+        }
+      },
+      {
+        "t": 34.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10708,
+            "y": 5527
+          }
+        }
+      },
+      {
+        "t": 34.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 35.11,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "Sprout",
+          "victim": "PinePete",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 35.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10799,
+            "y": 5531
+          }
+        }
+      },
+      {
+        "t": 35.27,
+        "type": "action",
+        "detail": {
+          "kind": "abilitySent",
+          "detail": {
+            "x": 11051,
+            "y": 5529
+          }
+        }
+      },
+      {
+        "t": 35.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 10846,
+            "y": 5533
+          }
+        }
+      },
+      {
+        "t": 35.59,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 2,
+            "law": 1,
+            "tech": 1
+          }
+        }
+      },
+      {
+        "t": 35.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11135,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 36.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11135,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 36.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11135,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 36.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11135,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 36.62,
+        "type": "level_up",
+        "detail": {
+          "from": 5,
+          "to": 6,
+          "xp": 1738
+        }
+      },
+      {
+        "t": 36.67,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11168,
+            "y": 5792
+          }
+        }
+      },
+      {
+        "t": 36.95,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11168,
+            "y": 5792
+          }
+        }
+      },
+      {
+        "t": 37.17,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot5Turret",
+            "tx": 175,
+            "ty": 92
+          }
+        }
+      },
+      {
+        "t": 37.21,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11168,
+            "y": 5792
+          }
+        }
+      },
+      {
+        "t": 37.31,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "IvyInes",
+          "victim": "BirchBo",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 37.48,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 37.75,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11171,
+            "y": 5847
+          }
+        }
+      },
+      {
+        "t": 38.01,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5873
+          }
+        }
+      },
+      {
+        "t": 38.28,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 38.55,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11199,
+            "y": 5875
+          }
+        }
+      },
+      {
+        "t": 38.81,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11199,
+            "y": 5875
+          }
+        }
+      },
+      {
+        "t": 39.08,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 39.35,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 39.61,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 39.88,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 40.15,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 40.41,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 40.68,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 40.95,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 41.21,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 41.48,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 41.75,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5873
+          }
+        }
+      },
+      {
+        "t": 42.01,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 42.28,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 42.55,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 42.82,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 43.08,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 43.35,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 6585
+          }
+        }
+      },
+      {
+        "t": 43.61,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 43.88,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 44.15,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 44.41,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 44.68,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 44.95,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 45.21,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 45.27,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_laugh"
+          }
+        }
+      },
+      {
+        "t": 45.29,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_laugh"
+        }
+      },
+      {
+        "t": 45.48,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 45.53,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "CedarCleo",
+          "victim": "CloverCal",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 45.75,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 46.01,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11233,
+            "y": 6559
+          }
+        }
+      },
+      {
+        "t": 46.17,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 46.18,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 2,
+            "law": 2,
+            "tech": 1
+          }
+        }
+      },
+      {
+        "t": 46.27,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot4Wall",
+            "tx": 176,
+            "ty": 93
+          }
+        }
+      },
+      {
+        "t": 46.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 46.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 46.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 47.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 47.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 47.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 48.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 48.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 48.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 48.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11199,
+            "y": 5875
+          }
+        }
+      },
+      {
+        "t": 49.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 49.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 49.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 49.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 50.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 50.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 50.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 50.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 51.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 51.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 51.63,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "PinePete",
+          "victim": "RootRex",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 51.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 52.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 52.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 52.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 52.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 53.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 53.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 53.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 53.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 54.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 54.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11199,
+            "y": 5875
+          }
+        }
+      },
+      {
+        "t": 54.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 54.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 55.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11198,
+            "y": 5874
+          }
+        }
+      },
+      {
+        "t": 55.37,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot1Sapling",
+            "tx": 176,
+            "ty": 89
+          }
+        }
+      },
+      {
+        "t": 55.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11296,
+            "y": 5728
+          }
+        }
+      },
+      {
+        "t": 55.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 56.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 56.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 56.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 56.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 57.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 57.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 57.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 57.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 58.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 58.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 58.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 58.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 59.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 59.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 59.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 60.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 60.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 60.37,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_laugh"
+          }
+        }
+      },
+      {
+        "t": 60.41,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_laugh"
+        }
+      },
+      {
+        "t": 60.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 60.85,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 61.1,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "CedarCleo",
+          "victim": "RootRex",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 61.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 61.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 61.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 61.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 62.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 62.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 62.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 62.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 63.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 63.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 63.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 64.05,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 64.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 64.37,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot2PoliceStation",
+            "tx": 177,
+            "ty": 93
+          }
+        }
+      },
+      {
+        "t": 64.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 64.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 65.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 65.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 65.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 65.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 66.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 66.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 66.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 66.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 67.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 67.5,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 2,
+            "law": 2,
+            "tech": 2
+          }
+        }
+      },
+      {
+        "t": 67.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 67.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 68.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 68.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 68.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 68.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5872
+          }
+        }
+      },
+      {
+        "t": 69.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 69.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 69.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 69.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 70.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 70.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 70.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 70.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 71.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 71.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 71.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 72.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 72.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 72.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 72.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 73.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 73.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 73.47,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot3SolarPanel",
+            "tx": 177,
+            "ty": 89
+          }
+        }
+      },
+      {
+        "t": 73.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 73.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 74.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 74.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 74.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 74.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 75.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 75.47,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_wave"
+          }
+        }
+      },
+      {
+        "t": 75.49,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_wave"
+        }
+      },
+      {
+        "t": 75.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 75.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 76.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 76.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 76.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 76.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 77.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11208,
+            "y": 5871
+          }
+        }
+      },
+      {
+        "t": 77.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 77.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 77.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 78.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 78.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 78.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 78.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 79.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 79.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 79.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 80.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 80.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 80.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 80.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 81.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 81.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 81.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 81.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 82.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 82.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 82.47,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot5Turret",
+            "tx": 177,
+            "ty": 94
+          }
+        }
+      },
+      {
+        "t": 82.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 82.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 83.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 83.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 83.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 84.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 84.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 84.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 84.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 85.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 85.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 85.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 85.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 86.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 86.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 86.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 86.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 87.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 87.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 87.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 88.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 88.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 88.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 88.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 89.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 89.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 89.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 89.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 90.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 90.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 90.56,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_wave"
+          }
+        }
+      },
+      {
+        "t": 90.61,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_wave"
+        }
+      },
+      {
+        "t": 90.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 90.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 91.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 91.48,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot4Wall",
+            "tx": 177,
+            "ty": 88
+          }
+        }
+      },
+      {
+        "t": 91.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 91.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 92.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 92.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 92.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 92.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 93.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 93.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 93.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 93.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 94.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 94.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 94.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 94.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 95.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 95.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 95.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 96.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 96.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 96.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 96.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 97.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 97.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 97.65,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 97.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 98.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 98.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 98.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 98.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 99.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 99.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 99.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 100.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 100.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 100.56,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot1Sapling",
+            "tx": 177,
+            "ty": 95
+          }
+        }
+      },
+      {
+        "t": 100.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 100.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 101.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 101.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 101.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 101.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 102.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 102.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 102.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 102.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 103.25,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 103.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 103.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 104.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 104.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 104.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 104.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 105.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 105.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 105.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 105.67,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_laugh"
+          }
+        }
+      },
+      {
+        "t": 105.73,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_laugh"
+        }
+      },
+      {
+        "t": 105.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 106.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 106.21,
+        "type": "kill_feed",
+        "detail": {
+          "killer": "BarkBoris",
+          "victim": "BloomBea",
+          "cause": "projectile"
+        }
+      },
+      {
+        "t": 106.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 106.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 106.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 107.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 107.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 107.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 108.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 108.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 108.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 108.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 109.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 109.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 109.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 109.66,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot2PoliceStation",
+            "tx": 173,
+            "ty": 93
+          }
+        }
+      },
+      {
+        "t": 109.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 110.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 110.45,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 110.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 110.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 111.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 111.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 111.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 112.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 112.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 112.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 112.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 113.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 113.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 113.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 113.7,
+        "type": "tech_pip",
+        "detail": {
+          "pips": {
+            "grove": 3,
+            "law": 2,
+            "tech": 2
+          }
+        }
+      },
+      {
+        "t": 113.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 114.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 114.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 114.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 114.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 115.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 115.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 115.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 116.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 116.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 116.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 116.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 117.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 117.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 117.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 117.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5869
+          }
+        }
+      },
+      {
+        "t": 118.18,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 118.44,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 118.68,
+        "type": "action",
+        "detail": {
+          "kind": "placeStructureSent",
+          "detail": {
+            "slot": "Slot3SolarPanel",
+            "tx": 173,
+            "ty": 89
+          }
+        }
+      },
+      {
+        "t": 118.71,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 118.72,
+        "type": "level_up",
+        "detail": {
+          "from": 6,
+          "to": 7,
+          "xp": 2335
+        }
+      },
+      {
+        "t": 118.98,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 119.24,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 119.51,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 119.78,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 120.04,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 120.31,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 120.58,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11424,
+            "y": 6048
+          }
+        }
+      },
+      {
+        "t": 120.76,
+        "type": "action",
+        "detail": {
+          "kind": "emoteSent",
+          "detail": {
+            "emote": "emote_wave"
+          }
+        }
+      },
+      {
+        "t": 120.8,
+        "type": "emote_bubble",
+        "detail": {
+          "player_id": 25,
+          "emote_id": "emote_wave"
+        }
+      },
+      {
+        "t": 120.84,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 121.11,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 121.38,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11206,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 121.64,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      },
+      {
+        "t": 121.91,
+        "type": "action",
+        "detail": {
+          "kind": "primaryActionSent",
+          "detail": {
+            "x": 11207,
+            "y": 5870
+          }
+        }
+      }
+    ],
+    "progression": [
+      {
+        "level": 1,
+        "xp": 43,
+        "wood": 129,
+        "biomass": 45,
+        "credits": 101,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 0,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "SmogHaze",
+        "carbon": 0,
+        "temp": 21.6,
+        "t": 2.01
+      },
+      {
+        "level": 2,
+        "xp": 194,
+        "wood": 168,
+        "biomass": 64,
+        "credits": 83,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 1,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "SmogHaze",
+        "carbon": 0,
+        "temp": 21,
+        "t": 4.07
+      },
+      {
+        "level": 2,
+        "xp": 366,
+        "wood": 190,
+        "biomass": 71,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 20.4,
+        "t": 6.1
+      },
+      {
+        "level": 3,
+        "xp": 452,
+        "wood": 203,
+        "biomass": 77,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 19.9,
+        "t": 8.14
+      },
+      {
+        "level": 3,
+        "xp": 642,
+        "wood": 241,
+        "biomass": 101,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 19.4,
+        "t": 10.14
+      },
+      {
+        "level": 4,
+        "xp": 743,
+        "wood": 254,
+        "biomass": 122,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 19,
+        "t": 12.16
+      },
+      {
+        "level": 4,
+        "xp": 786,
+        "wood": 264,
+        "biomass": 128,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 0,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 18.6,
+        "t": 14.17
+      },
+      {
+        "level": 4,
+        "xp": 829,
+        "wood": 274,
+        "biomass": 134,
+        "credits": 4,
+        "hp": 0,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 18.3,
+        "t": 16.19
+      },
+      {
+        "level": 4,
+        "xp": 829,
+        "wood": 274,
+        "biomass": 134,
+        "credits": 4,
+        "hp": 0,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 17.9,
+        "t": 18.22
+      },
+      {
+        "level": 4,
+        "xp": 907,
+        "wood": 234,
+        "biomass": 140,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 17.6,
+        "t": 20.25
+      },
+      {
+        "level": 4,
+        "xp": 1005,
+        "wood": 258,
+        "biomass": 153,
+        "credits": 4,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 100,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 17.3,
+        "t": 22.27
+      },
+      {
+        "level": 4,
+        "xp": 1070,
+        "wood": 278,
+        "biomass": 161,
+        "credits": 24,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 76,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 17.1,
+        "t": 24.28
+      },
+      {
+        "level": 4,
+        "xp": 1168,
+        "wood": 302,
+        "biomass": 174,
+        "credits": 24,
+        "hp": 100,
+        "maxHp": 100,
+        "energy": 82,
+        "sproutClass": "Sproutling",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 16.8,
+        "t": 26.29
+      },
+      {
+        "level": 5,
+        "xp": 1246,
+        "wood": 287,
+        "biomass": 170,
+        "credits": 25,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 88,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 0,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "Cool",
+        "carbon": 0,
+        "temp": 16.6,
+        "t": 28.3
+      },
+      {
+        "level": 5,
+        "xp": 1440,
+        "wood": 351,
+        "biomass": 203,
+        "credits": 7,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 16.4,
+        "t": 30.32
+      },
+      {
+        "level": 5,
+        "xp": 1495,
+        "wood": 374,
+        "biomass": 213,
+        "credits": 12,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 16.2,
+        "t": 32.32
+      },
+      {
+        "level": 5,
+        "xp": 1538,
+        "wood": 390,
+        "biomass": 222,
+        "credits": 18,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 0
+        },
+        "kills": 0,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 16,
+        "t": 34.35
+      },
+      {
+        "level": 5,
+        "xp": 1673,
+        "wood": 426,
+        "biomass": 239,
+        "credits": 3,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 86,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.9,
+        "t": 36.36
+      },
+      {
+        "level": 6,
+        "xp": 1816,
+        "wood": 392,
+        "biomass": 226,
+        "credits": 28,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.7,
+        "t": 38.37
+      },
+      {
+        "level": 6,
+        "xp": 1816,
+        "wood": 392,
+        "biomass": 226,
+        "credits": 33,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.6,
+        "t": 40.38
+      },
+      {
+        "level": 6,
+        "xp": 1881,
+        "wood": 412,
+        "biomass": 234,
+        "credits": 58,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.5,
+        "t": 42.4
+      },
+      {
+        "level": 6,
+        "xp": 1881,
+        "wood": 412,
+        "biomass": 234,
+        "credits": 63,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 1,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.4,
+        "t": 44.4
+      },
+      {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 8,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.3,
+        "t": 46.42
+      },
+      {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 13,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.2,
+        "t": 48.43
+      },
+      {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 18,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15.1,
+        "t": 50.44
+      },
+      {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 23,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 15,
+        "t": 52.45
+      },
+      {
+        "level": 6,
+        "xp": 1981,
+        "wood": 420,
+        "biomass": 238,
+        "credits": 28,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.9,
+        "t": 54.47
+      },
+      {
+        "level": 6,
+        "xp": 2042,
+        "wood": 422,
+        "biomass": 238,
+        "credits": 33,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.8,
+        "t": 56.48
+      },
+      {
+        "level": 6,
+        "xp": 2042,
+        "wood": 422,
+        "biomass": 238,
+        "credits": 39,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.8,
+        "t": 58.49
+      },
+      {
+        "level": 6,
+        "xp": 2042,
+        "wood": 422,
+        "biomass": 238,
+        "credits": 44,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.7,
+        "t": 60.51
+      },
+      {
+        "level": 6,
+        "xp": 2042,
+        "wood": 422,
+        "biomass": 238,
+        "credits": 49,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.7,
+        "t": 62.52
+      },
+      {
+        "level": 6,
+        "xp": 2077,
+        "wood": 372,
+        "biomass": 238,
+        "credits": 54,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.6,
+        "t": 64.53
+      },
+      {
+        "level": 6,
+        "xp": 2077,
+        "wood": 372,
+        "biomass": 238,
+        "credits": 59,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 1
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.6,
+        "t": 66.55
+      },
+      {
+        "level": 6,
+        "xp": 2142,
+        "wood": 392,
+        "biomass": 246,
+        "credits": 4,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.5,
+        "t": 68.57
+      },
+      {
+        "level": 6,
+        "xp": 2142,
+        "wood": 392,
+        "biomass": 246,
+        "credits": 9,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.5,
+        "t": 70.58
+      },
+      {
+        "level": 6,
+        "xp": 2142,
+        "wood": 392,
+        "biomass": 246,
+        "credits": 14,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.4,
+        "t": 72.59
+      },
+      {
+        "level": 6,
+        "xp": 2177,
+        "wood": 367,
+        "biomass": 236,
+        "credits": 20,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.4,
+        "t": 74.6
+      },
+      {
+        "level": 6,
+        "xp": 2177,
+        "wood": 367,
+        "biomass": 236,
+        "credits": 26,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.4,
+        "t": 76.62
+      },
+      {
+        "level": 6,
+        "xp": 2177,
+        "wood": 367,
+        "biomass": 236,
+        "credits": 32,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.3,
+        "t": 78.62
+      },
+      {
+        "level": 6,
+        "xp": 2177,
+        "wood": 367,
+        "biomass": 236,
+        "credits": 38,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.3,
+        "t": 80.65
+      },
+      {
+        "level": 6,
+        "xp": 2212,
+        "wood": 297,
+        "biomass": 206,
+        "credits": 44,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.3,
+        "t": 82.67
+      },
+      {
+        "level": 6,
+        "xp": 2212,
+        "wood": 297,
+        "biomass": 206,
+        "credits": 50,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.3,
+        "t": 84.67
+      },
+      {
+        "level": 6,
+        "xp": 2212,
+        "wood": 297,
+        "biomass": 206,
+        "credits": 56,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 86.67
+      },
+      {
+        "level": 6,
+        "xp": 2212,
+        "wood": 297,
+        "biomass": 206,
+        "credits": 62,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 88.68
+      },
+      {
+        "level": 6,
+        "xp": 2212,
+        "wood": 297,
+        "biomass": 206,
+        "credits": 68,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 90.69
+      },
+      {
+        "level": 6,
+        "xp": 2247,
+        "wood": 285,
+        "biomass": 202,
+        "credits": 75,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 92.69
+      },
+      {
+        "level": 6,
+        "xp": 2247,
+        "wood": 285,
+        "biomass": 202,
+        "credits": 81,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 94.72
+      },
+      {
+        "level": 6,
+        "xp": 2247,
+        "wood": 285,
+        "biomass": 202,
+        "credits": 87,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 96.72
+      },
+      {
+        "level": 6,
+        "xp": 2247,
+        "wood": 285,
+        "biomass": 202,
+        "credits": 93,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.2,
+        "t": 98.72
+      },
+      {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 99,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 100.74
+      },
+      {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 105,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 102.75
+      },
+      {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 112,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 104.77
+      },
+      {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 118,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 106.8
+      },
+      {
+        "level": 6,
+        "xp": 2265,
+        "wood": 283,
+        "biomass": 202,
+        "credits": 124,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 108.83
+      },
+      {
+        "level": 6,
+        "xp": 2300,
+        "wood": 233,
+        "biomass": 202,
+        "credits": 131,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 110.83
+      },
+      {
+        "level": 6,
+        "xp": 2300,
+        "wood": 233,
+        "biomass": 202,
+        "credits": 137,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 2,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 112.85
+      },
+      {
+        "level": 6,
+        "xp": 2300,
+        "wood": 233,
+        "biomass": 202,
+        "credits": 3,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 3,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 114.85
+      },
+      {
+        "level": 6,
+        "xp": 2300,
+        "wood": 233,
+        "biomass": 202,
+        "credits": 10,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 3,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 116.88
+      },
+      {
+        "level": 7,
+        "xp": 2335,
+        "wood": 208,
+        "biomass": 192,
+        "credits": 17,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 3,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 118.9
+      },
+      {
+        "level": 7,
+        "xp": 2335,
+        "wood": 208,
+        "biomass": 192,
+        "credits": 25,
+        "hp": 160,
+        "maxHp": 160,
+        "energy": 100,
+        "sproutClass": "Warden",
+        "pips": {
+          "grove": 3,
+          "law": 2,
+          "tech": 2
+        },
+        "kills": 1,
+        "deaths": 1,
+        "climateEvent": "GaiaBloom",
+        "carbon": 0,
+        "temp": 14.1,
+        "t": 120.91
+      }
+    ],
+    "climateTransitions": [
+      {
+        "t": 5.76,
+        "from": "SmogHaze",
+        "to": "Cool",
+        "carbon": 0,
+        "temp": 20.5
+      },
+      {
+        "t": 29.39,
+        "from": "Cool",
+        "to": "GaiaBloom",
+        "carbon": 0,
+        "temp": 16.5
+      }
+    ]
+  },
+  "serverExitCode": null,
+  "serverPanics": 0,
+  "consoleErrors": [],
+  "failedAssets": []
+}

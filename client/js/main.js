@@ -37,9 +37,9 @@ class Game {
     this.hud = new HudController({
       onSelectSlot: (s) => { this.selectedSlot = s; },
       onUseAbility: () => this.useAbility(),
-      onBuyTechPip: (b) => this.net.sendBuyTechPip(b),
+      onBuyTechPip: (b) => { T.recordAction("techPipSent", { branch: b }); this.net.sendBuyTechPip(b); },
       onSelectEvolution: (c) => this._onEvolve(c),
-      onPlaceBounty: (p) => this.net.sendPlaceBounty(p),
+      onPlaceBounty: (p) => { T.recordAction("bountySent", { target: p }); this.net.sendPlaceBounty(p); },
       onToggleMenu: () => this.modals.toggle(),
     });
     this.minimap = new Minimap("minimap-canvas");
@@ -51,6 +51,11 @@ class Game {
     this.lastActionFire = 0; this.inputSeq = 0; this.lastInputSent = 0; this.lastPing = 0;
     this.lastFrame = performance.now(); this.selfState = null; this.climate = null;
     this.camera = { x: 6400, y: 6400 }; this.lastSelfHp = null; this.joined = false;
+    // Round-progression tracking (main.js owns the edge detection; telemetry
+    // only stores the samples): last-seen level/pips/climate, progression
+    // sampling cadence, own kill count, and WebSocket reconnect detection.
+    this.lastLevel = null; this.lastPips = 0; this.lastClimateEvent = null;
+    this.lastProgressionSampleMs = 0; this.kills = 0; this._wsClosed = false;
     this._bindInput();
     // Live client state for automated end-to-end tests.
     window.__GT2 = { net: this.net, hud: this.hud, modals: this.modals, snapshots: this.snapshots,
@@ -60,19 +65,27 @@ class Game {
   async start() {
     await this.net.ensureSession();
     await this.net.getCatalog().catch(() => {}); await this.modals.init().catch(() => {});
-    this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; } });
+    this.net.connectWs({ onMessage: (m) => this.onServerMsg(m), onClose: () => { this.joined = false; this._wsClosed = true; } });
     requestAnimationFrame((t) => this.frame(t));
   }
   onServerMsg(msg) {
     switch (msg.type) {
-      case "welcome": this.joined = true; this.snapshots.setSelfEntity(msg.entity_id); this.intro?.show(); break;
+      case "welcome":
+        this.joined = true; this.snapshots.setSelfEntity(msg.entity_id); this.intro?.show();
+        // A welcome after an observed close means the auto-reconnect succeeded.
+        if (this._wsClosed) { this._wsClosed = false; T.counters.reconnects++; T.recordLog("reconnect", { entity_id: msg.entity_id, player_id: msg.player_id }); }
+        T.counters.welcomes++; T.recordLog("welcome", { entity_id: msg.entity_id, player_id: msg.player_id });
+        break;
       case "snapshot": this._snapshot(msg); break;
       case "radar_and_leaderboard":
         window.__GT2.lastRadar = { minimap_points: msg.minimap_points || [], t: performance.now() };
         this.hud.updateRadar(msg.leaderboard || [], msg.active_bounties || [], this.selfState?.player_id);
         this.minimap.update(msg.minimap_points || [], this.selfState, this.climate);
         break;
-      case "evolution_available": this.hud.showEvolutionPrompt(msg.level, msg.options || []); break;
+      case "evolution_available":
+        this.hud.showEvolutionPrompt(msg.level, msg.options || []);
+        T.recordLog("evolution_available", { level: msg.level, options: msg.options || [] });
+        break;
       case "notice": this.hud.pushEvent({ type: "notice", message: msg.message }); break;
       default: break;
     }
@@ -86,6 +99,7 @@ class Game {
     this.selfState = snap.self_state ?? this.selfState;
     this.climate = snap.climate ?? this.climate;
     for (const ev of snap.events || []) this._gameEvent(ev);
+    this._trackRound(wasDead);
     const s = this.selfState;
     // Just respawned: reseed HP tracking so the drop to 0 doesn't replay a false hurt cue.
     if (wasDead && !this.isDead()) this.lastSelfHp = s ? s.hp : null;
@@ -95,6 +109,50 @@ class Game {
 
   /** True while the local player is dead (no self state, 0 HP, or 0 entity_id). */
   isDead() { return !this.selfState || this.selfState.hp <= 0 || this.selfState.entity_id === 0; }
+
+  /**
+   * Edge-detect gameplay progression once per snapshot (30 Hz): level-ups,
+   * tech pips, deaths/respawns, climate transitions, and a 2s-cadence
+   * progression sample ring. Pure telemetry: no gameplay side effects.
+   */
+  _trackRound(wasDead) {
+    const s = this.selfState, c = this.climate, now = performance.now();
+    if (wasDead && !this.isDead()) { T.counters.respawns++; T.recordLog("respawn", { level: s?.level }); }
+    else if (!wasDead && this.isDead()) { T.counters.deaths++; T.recordLog("death", { level: this.selfState?.level }); }
+    if (s) {
+      if (this.lastLevel != null && s.level > this.lastLevel) {
+        T.counters.levelUps++; T.recordLog("level_up", { from: this.lastLevel, to: s.level, xp: s.xp });
+      }
+      this.lastLevel = this.lastLevel == null ? s.level : Math.max(this.lastLevel, s.level);
+      const p = s.unlocked_pips ?? {};
+      const totalPips = (p.grove || 0) + (p.law || 0) + (p.tech || 0);
+      if (totalPips > this.lastPips) {
+        T.counters.techPipsBought += totalPips - this.lastPips;
+        T.recordLog("tech_pip", { pips: s.unlocked_pips });
+      }
+      this.lastPips = Math.max(this.lastPips, totalPips);
+    }
+    if (c) {
+      const ev = c.active_event ?? "Cool";
+      if (ev !== this.lastClimateEvent) {
+        if (this.lastClimateEvent != null) {
+          T.recordClimateTransition(this.lastClimateEvent, ev, c.carbon, c.temperature);
+          T.recordLog("climate_change", { from: this.lastClimateEvent, to: ev, carbon: c.carbon, temp: c.temperature });
+        }
+        this.lastClimateEvent = ev;
+      }
+    }
+    if (s && now - this.lastProgressionSampleMs >= 2000) {
+      this.lastProgressionSampleMs = now;
+      T.recordProgression({
+        level: s.level, xp: s.xp, wood: s.wood, biomass: s.biomass,
+        credits: s.carbon_credits, hp: s.hp, maxHp: s.max_hp, energy: s.energy,
+        sproutClass: s.sprout_class, pips: s.unlocked_pips,
+        kills: this.kills, deaths: T.counters.deaths,
+        climateEvent: c?.active_event, carbon: c?.carbon, temp: c?.temperature,
+      });
+    }
+  }
 
   _gameEvent(ev) {
     if (!ev) return;
@@ -110,16 +168,22 @@ class Game {
         break;
       case "sound_cue": this.audio.playCue(ev.cue); break;
       case "kill_feed":
+        // Own kills (Sprouts and lumberjack-faction victims, DESIGN.md §5.2 names).
+        if (this.selfState && ev.killer === this.selfState.display_name) this.kills++;
+        T.recordLog("kill_feed", { killer: ev.killer, victim: ev.victim, cause: ev.cause });
         this.hud.pushEvent({ type: "kill", killer: ev.killer, victim: ev.victim, cause: ev.cause });
         this.particles.triggerShake(3, 0.12); break;
       case "climate_banner":
+        T.recordLog("climate_banner", { event: ev.event, message: ev.message });
         this.hud.pushEvent({ type: "climate", message: ev.message, event: ev.event });
         if (ev.event === "AcidRain") this.audio.playCue("thunder");
         break;
       case "boss_alert":
+        T.recordLog("boss_alert", { kind: ev.kind, x: ev.x, y: ev.y });
         this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
         this.particles.triggerShake(10, 0.5); break;
       case "emote_bubble":
+        T.recordLog("emote_bubble", { player_id: ev.player_id, emote_id: ev.emote_id });
         this.hud.pushEvent({ type: "emote", player_id: ev.player_id, emote_id: ev.emote_id });
         this.renderer.showEmote?.(ev.player_id, ev.emote_id); break;
       default: break;
@@ -162,6 +226,7 @@ class Game {
       return; }
     if (e.code === "KeyC") { // random emote; show own bubble immediately
       const emote = EMOTES[(Math.random() * EMOTES.length) | 0];
+      T.recordAction("emoteSent", { emote });
       this.net.sendEmote(emote);
       if (this.selfState) this.renderer.showEmote?.(this.selfState.player_id, emote); }
     const slot = KEY_TO_SLOT[e.code];
@@ -188,6 +253,7 @@ class Game {
     if (this.isDead()) return;
     const placedSlot = this.selectedSlot;
     const tx = Math.floor(x / 64), ty = Math.floor(y / 64);
+    T.recordAction("placeStructureSent", { slot: slotName(placedSlot), tx, ty });
     this.net.sendPlaceStructure(slotName(placedSlot), tx, ty);
     this.audio.playCue(placedSlot === 0 ? "plant" : "upgrade");
     this.particles.addBurst(tx * 64 + 32, ty * 64 + 32, "leaves", 6, "#2ecc71");
@@ -209,6 +275,7 @@ class Game {
       const aim = this._aimAt(this.mouse);
       const dashSpeed = this._effectiveSpeed(true) * DASH_SPEED_MULTIPLIER;
       this.snapshots.applyDashImpulse?.(Math.cos(aim) * dashSpeed, Math.sin(aim) * dashSpeed, 0.24); }
+    T.recordAction("abilitySent", { x: Math.round(this.mouse.worldX), y: Math.round(this.mouse.worldY) });
     this.net.sendUseAbility(this.mouse.worldX, this.mouse.worldY); this.audio.playCue("ability");
     for (let i = 0; i < 12; i++) this.particles.addBurst(
       this.camera.x + Math.cos((i / 12) * Math.PI * 2) * 80,
@@ -216,6 +283,9 @@ class Game {
   }
   /** Evolve juice: petal burst, rising chime, kill-feed announcement. */
   _onEvolve(choice) {
+    T.counters.evolutionsChosen++;
+    T.recordAction("evolutionSent", { choice });
+    T.recordLog("evolution_chosen", { choice });
     this.net.sendSelectEvolution(choice);
     this.particles.addBurst(this.camera.x, this.camera.y, "petal", 24, "#ffb7c5", 220);
     this.audio.playCue("evolve");
@@ -226,6 +296,7 @@ class Game {
   /** Primary action at world (x, y): chop/aim effects. */
   _primaryAction(x, y) {
     if (this.isDead()) return;
+    T.recordAction("primaryActionSent", { x: Math.round(x), y: Math.round(y) });
     this.net.sendPrimaryAction(x, y);
     this.renderer.triggerSwing?.(this._aimAt({ worldX: x, worldY: y }));
     this.audio.playCue("chop");
