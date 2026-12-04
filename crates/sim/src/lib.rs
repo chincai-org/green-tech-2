@@ -376,6 +376,10 @@ impl World {
         // shrines and World NPCs so every prior RNG stream is byte-untouched
         // (zero impact on the legacy scatter order).
         w.towns = towns::TownDirector::new(seed);
+        // Loop 6 (`09` Part III relic_05..08): place the Yava-Tree, the
+        // Ferryman's Post and the defector Brute (entity allocations only;
+        // every RNG stream stays byte-untouched).
+        w.relic_quests_place_loop6_props();
         // The 18 ambient town NPCs + 8 Offering Bowls + 8 Whispering
         // Signposts (`09` §1.3–§1.4, Loop 3): placed from the already-placed
         // town centers (zero RNG draws, non-blocking neutral bodies).
@@ -769,6 +773,11 @@ impl World {
         // 3×3 scar ring accrues toward the 9-ring requirement.
         if let Some(pid) = owner {
             self.relic_quests_on_sapling_planted(pid, id, tx, ty);
+        }
+        // Loop 6 (`09` Part III relic_06): a human sapling planted on the
+        // Yava-Tree's tile during its Seed-moment catches the seed.
+        if let Some(pid) = owner {
+            self.relic_quests_on_sapling_planted_loop6(pid, tx, ty, id);
         }
         Some(id)
     }

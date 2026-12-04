@@ -13,16 +13,16 @@
         "relicSlotVisible": true
       },
       "screenshot": "/tmp/gt2-director-latest/03-relics.png",
-      "durationSecs": 0.2
+      "durationSecs": 0.3
     }
   ],
   "screenshots": [
     "/tmp/gt2-director-latest/03-relics.png"
   ],
   "issues": [],
-  "sessionSecs": 10.1,
-  "dbPath": "/tmp/gt2-director-146383-1796362276145.db",
-  "port": 39569,
-  "baseUrl": "http://127.0.0.1:39569",
+  "sessionSecs": 7.1,
+  "dbPath": "/tmp/gt2-director-159819-1796366003075.db",
+  "port": 33859,
+  "baseUrl": "http://127.0.0.1:33859",
   "serverLogs": ""
 }

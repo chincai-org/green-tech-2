@@ -408,9 +408,12 @@ impl World {
                 // (`09` §1.4, Loop 3 — NPC murmur / signpost riddle / bowl
                 // offering) handle the verb first; `WorldNpc(_)` → the World
                 // NPC director (Pilgrim dialogue/Tithe, Watchman duel
-                // challenge); anything else falls through to the Quest
-                // Shrine path (`06` §1.3).
-                if !ambient_npcs::handle_town_commune(self, player_id, shrine_id) {
+                // challenge); Loop-6 relic props (the toll stump, the Ash
+                // Kiln bottle feeding, the defector trade) next; anything
+                // else falls through to the Quest Shrine path (`06` §1.3).
+                if !ambient_npcs::handle_town_commune(self, player_id, shrine_id)
+                    && !self.relic_quests_loop6_commune(player_id)
+                {
                     let is_world_npc = self
                         .entity(shrine_id)
                         .map(|e| e.kind.world_npc_kind().is_some())
@@ -650,6 +653,17 @@ impl World {
         // the catch window catches the swallowed Duck (relic_01).
         self.relic_quests_swing_at_pit(player_id, px, py);
         self.relic_quests_catch_duck(player_id);
+        // Loop 6 (`09` Part III): a swing at the Yava-Tree accelerates its
+        // reverse aging (relic_06); a swing with the full second bottle
+        // over a burn scar smashes the cloud (relic_07 climax).
+        if self.relic_quests_chop_yava(player_id) {
+            return;
+        }
+        if self.relic_quests_smash_bottle(player_id, px, py) {
+            // The bottle breaks — the swing resolves on the quest surface
+            // only (no chop on the scar).
+            return;
+        }
 
         // Find the best melee target within extended reach (~2.75 tiles).
         let aoe = matches!(class, SproutClass::GaiaTitan);
@@ -1127,6 +1141,12 @@ impl World {
             economy::grant(p, wood / 2, biomass);
         }
         self.metrics.trees_harvested += 1;
+        // Loop 6 (relic_05 debt): half the fell yield is repaid into the
+        // Witch's Toll ledger (3 fells, up to 100 wood).
+        self.relic_quests_on_tree_felled(player.player_id, wood);
+        // Loop 6 (relic_06 climax): felling the Hourglass Sapling claims
+        // the Hourglass Bark.
+        self.relic_quests_on_hourglass_sapling_felled(player.player_id, tree_id);
         // strain_08 (Blood-Alder, 08 §2.2): +3 XP per tree harvest (flat).
         self.grant_xp_to(
             player.player_id,
@@ -3052,6 +3072,10 @@ impl World {
                         text: label.into(),
                         color: "#ffd700".into(),
                     });
+                    // Loop 6 (`09` Part III relic_05): a core collected by
+                    // a toll payer within 3 tiles of the Ferryman's Post
+                    // completes the delivery (the Witch's Toll awakening).
+                    self.relic_quests_deliver_power_core(owner);
                     picked_up = true;
                     break;
                 }
@@ -5430,6 +5454,12 @@ impl World {
             // (Q8: `WALK_SPEED`/`SPRINT_SPEED` untouched), via the 1 Hz
             // biome cache so the hot path stays branch-light.
             speed *= self.tidebinder_speed_mult(owner);
+            // Loop 6 (relic_07, `09` Part III): a full bottle of caught
+            // cloud is heavy — sprint speed is halved while carried
+            // (read from quest state, downstream of the constants: Q8).
+            if sprint && self.relic_quests_bottle_sprint_halved(owner) {
+                speed *= 0.5;
+            }
             if slowed {
                 speed *= 1.0 - e.statuses.slow_factor.min(0.9);
             }

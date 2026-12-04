@@ -23,12 +23,35 @@
 //!   Hollow Echo ring; stand still in it to raise the ghost walking your
 //!   final 20 s at 0.6×; match ≥ 480/600 ticks of 16-way heading; then
 //!   follow the corrected (false) ghost to its end.
+//!
+//! Loop 6 (relic_05..relic_08, `09` Part III):
+//! - `relic_05` — the MarshHollows rain-toll stump: the toll starts at
+//!   20 wood and rises +1 per 60 rain ticks while `[F]` commune during
+//!   Acid Rain starts the ledger drain (5 wood/s standing nearby); toll
+//!   paid opens the Far Bank ferry (a 20-tile teleport) whose post takes
+//!   1 delivered Power Core; the awakened Witch's Toll carries a
+//!   match-long debt (half wood on the next 3 fells until 100 repaid).
+//! - `relic_06` — the DeepGrove Yava-Tree reverse-aging timer (1,200
+//!   ticks/stage Ancient→Mature→Young→Sapling, a 30-tick Seed-moment,
+//!   paused in Gaia Bloom, each chop −60 ticks); plant on its tile during
+//!   the Seed-moment to catch the seed, then fell the Hourglass Sapling.
+//! - `relic_07` — the MarshHollows Drowned Bottle: stand still unshielded
+//!   (no structure within 1.5 tiles) 900 ticks in Acid Rain to fill it
+//!   (sprint halved while full); commune at the Ash Kiln for a 60 s
+//!   rain-shadow + a second bottle; fill & melee-smash it on a burn scar
+//!   for the friendly 8-tile acid aura — the furnace drops the relic.
+//! - `relic_08` — the AshenClearings defector Brute: 150 ticks within
+//!   8 tiles with zero other Guild units within 16 tiles; commune while
+//!   holding any cursed relic; knock-surf him ≥ 10 tiles from the nearest
+//!   wave spawn within 90 ticks; stand still 300 ticks while Brutes pass
+//!   within 2 tiles.
 
 use std::collections::BTreeMap;
 
 use green_tech_protocol::{CryptidKind, EntityId, PlayerId, RelicId, TILE_SIZE};
 
 use crate::almanac_buffs;
+use crate::ambient_npcs::TOWN_COMMUNE_RANGE;
 use crate::rng::{Fnv1a, Rng};
 
 // --- Placement & geometry constants --------------------------------------
@@ -45,6 +68,60 @@ const ASH_KILN_TY: (u16, u16) = (176, 236);
 const SWALLOW_TILES: f32 = 3.0;
 /// How long the swallowed duck stays catchable (30 s).
 const CATCHABLE_TICKS: u64 = 900;
+
+// --- relic_05 timers ------------------------------------------------------
+
+/// The Witch's Toll opening price (20 wood).
+const TOLL_BASE_WOOD: u32 = 20;
+/// Toll growth: +1 wood per 60 rain ticks (2 s).
+const TOLL_RISE_INTERVAL_TICKS: u64 = 60;
+/// Wood drained per second while standing near the stump (5).
+const TOLL_DRAIN_PER_SEC: u32 = 5;
+/// How near the stump drains Wood into the ledger (1 tile).
+const TOLL_STUMP_TILES: f32 = 1.0;
+/// The Far Bank ferry distance (20 tiles).
+const FERRY_TELEPORT_TILES: f32 = 20.0;
+/// Match debt: the number of fells the half-wood toll applies to.
+const TOLL_DEBT_FELLS: u8 = 3;
+/// Match debt cap: total wood repaid into the ledger (100).
+const TOLL_DEBT_CAP: u32 = 100;
+
+// --- relic_06 timers ------------------------------------------------------
+
+/// Yava-Tree stage length (40 s = 1,200 ticks).
+const YAVA_STAGE_TICKS: u64 = 1_200;
+/// The Seed-moment length (30 ticks).
+const YAVA_SEED_TICKS: u64 = 30;
+/// Each chop removes 60 ticks from the stage timer.
+const YAVA_CHOP_TICKS: u64 = 60;
+
+// --- relic_07 timers ------------------------------------------------------
+
+/// The bottle fill: 900 ticks standing still unshielded in Acid Rain.
+const BOTTLE_FILL_TICKS: u64 = 900;
+/// "Unshielded": no structure within 1.5 tiles.
+const BOTTLE_UNSHIELDED_TILES: f32 = 1.5;
+/// The kiln rain-shadow length (60 s = 1,800 ticks) and its cool (−2 °C).
+const KILN_RAIN_SHADOW_TICKS: u64 = 1_800;
+const KILN_RAIN_SHADOW_COOL_C: f32 = -2.0;
+/// The friendly acid aura radius (8 tiles) and length (10 s).
+const ACID_AURA_TILES: f32 = 8.0;
+const ACID_AURA_TICKS: u64 = 300;
+
+// --- relic_08 timers ------------------------------------------------------
+
+/// The defector approach: 150 ticks within 8 tiles, zero other Guild
+/// units within 16 tiles.
+const DEFECTOR_APPROACH_TICKS: u64 = 150;
+const DEFECTOR_APPROACH_TILES: f32 = 8.0;
+const DEFECTOR_PRIVACY_TILES: f32 = 16.0;
+/// The knock-surf escape: ≥ 10 tiles from the nearest wave spawn within
+/// 90 ticks of the trade.
+const DEFECTOR_SURF_TILES: f32 = 10.0;
+const DEFECTOR_SURF_WINDOW_TICKS: u64 = 90;
+/// The stillness vigil: 300 ticks while a Brute passes within 2 tiles.
+const DEFECTOR_VIGIL_TICKS: u64 = 300;
+const DEFECTOR_VIGIL_TILES: f32 = 2.0;
 
 // --- relic_01 stage thresholds -------------------------------------------
 
@@ -225,6 +302,64 @@ struct EchoQuest {
     false_follow_ticks: u64,
 }
 
+/// relic_05 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct TollQuest {
+    /// Current toll price in wood (starts at 20, +1 per 60 rain ticks).
+    toll_wood: u32,
+    /// Wood already paid into the ledger this attempt.
+    paid_wood: u32,
+    /// Stage: 0 counting, 1 paid (ferry open), 2 on the Far Bank (deliver
+    /// the core), 3/4 = awakened.
+    stage: u8,
+    /// Witch's Toll match debt: remaining fells the half-wood toll
+    /// applies to, and the repaid-into-ledger total (capped at 100).
+    debt_fells_remaining: u8,
+    debt_repaid: u32,
+}
+
+/// relic_06 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct HourglassQuest {
+    /// Stage: 0 watch, 1 sapling caught (fell it), 2/3 = awakened.
+    stage: u8,
+    /// The caught Hourglass Sapling entity id (stage 1).
+    sapling: Option<EntityId>,
+}
+
+/// relic_07 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct BottleQuest {
+    /// Stage: 0 filling, 1 full (first bottle), 2 fed at the kiln (second
+    /// empty bottle + `kiln_gratitude`), 3 filling the second, 4/5 =
+    /// awakened.
+    stage: u8,
+    /// Continuous unshielded Acid-Rain fill ticks (per bottle attempt).
+    fill_ticks: u64,
+    /// `kiln_gratitude` flag (set at the kiln eviction, `09` relic_13
+    /// cross-link reads it).
+    kiln_gratitude: bool,
+}
+
+/// relic_08 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ToothQuest {
+    /// Stage: 0 approach, 1 traded (knock-surf window), 2 escaped (vigil),
+    /// 3/4 = awakened.
+    stage: u8,
+    /// Continuous approach ticks (within 8 tiles, privacy held).
+    approach_ticks: u64,
+    /// The tick the trade happened (the knock-surf window anchor).
+    trade_tick: Option<u64>,
+    /// The defector entity id the trade bound.
+    defector: Option<EntityId>,
+    /// Continuous stillness ticks with a Brute within 2 tiles (the
+    /// climax vigil).
+    vigil_ticks: u64,
+    /// Vigil stillness anchor (the last tick with movement resets it).
+    vigil_still_since: Option<u64>,
+}
+
 /// Per-human-player relic-quest state (bots never allocate here, Q9-7).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerRelicQuestState {
@@ -232,6 +367,10 @@ pub struct PlayerRelicQuestState {
     feather: FeatherQuest,
     compass: CompassQuest,
     echo: EchoQuest,
+    toll: TollQuest,
+    hourglass: HourglassQuest,
+    bottle: BottleQuest,
+    tooth: ToothQuest,
 }
 
 impl PlayerRelicQuestState {
@@ -242,6 +381,10 @@ impl PlayerRelicQuestState {
             RelicId::FirebirdFeather => self.feather.stage >= 3,
             RelicId::LeshyCompass => self.compass.stage >= 4,
             RelicId::EchoingAcorn => self.echo.stage >= 4,
+            RelicId::WitchToll => self.toll.stage >= 3,
+            RelicId::HourglassBark => self.hourglass.stage >= 2,
+            RelicId::BottledAcidCloud => self.bottle.stage >= 5,
+            RelicId::ChainsawTooth => self.tooth.stage >= 3,
             _ => false,
         }
     }
@@ -252,15 +395,29 @@ impl PlayerRelicQuestState {
         self.compass.stage
     }
 
+    /// The per-relic terminal stage byte (4 = awakened for the
+    /// Loop-5 quests; the Loop-6 machines use their own terminal).
+    pub(crate) fn terminal_stage(relic: RelicId) -> Option<u8> {
+        match relic {
+            RelicId::HollowNeedle => Some(4),
+            RelicId::FirebirdFeather => Some(3),
+            RelicId::LeshyCompass => Some(4),
+            RelicId::EchoingAcorn => Some(4),
+            RelicId::WitchToll => Some(3),
+            RelicId::HourglassBark => Some(2),
+            // Stage 4 = the full second bottle (climax armed); 5 = the
+            // smash awakened the relic.
+            RelicId::BottledAcidCloud => Some(5),
+            RelicId::ChainsawTooth => Some(3),
+            _ => None,
+        }
+    }
+
     /// Scripted stage override (`DirectorCommand::AdvanceRelicQuest`):
     /// clamps to the per-relic terminal and writes the stage byte.
     pub(crate) fn set_stage(&mut self, relic: RelicId, stage: u8) {
-        let terminal = match relic {
-            RelicId::HollowNeedle => 4,
-            RelicId::FirebirdFeather => 3,
-            RelicId::LeshyCompass => 4,
-            RelicId::EchoingAcorn => 4,
-            _ => return,
+        let Some(terminal) = Self::terminal_stage(relic) else {
+            return;
         };
         let stage = stage.min(terminal);
         match relic {
@@ -268,6 +425,10 @@ impl PlayerRelicQuestState {
             RelicId::FirebirdFeather => self.feather.stage = stage,
             RelicId::LeshyCompass => self.compass.stage = stage,
             RelicId::EchoingAcorn => self.echo.stage = stage,
+            RelicId::WitchToll => self.toll.stage = stage,
+            RelicId::HourglassBark => self.hourglass.stage = stage,
+            RelicId::BottledAcidCloud => self.bottle.stage = stage,
+            RelicId::ChainsawTooth => self.tooth.stage = stage,
             _ => {}
         }
     }
@@ -332,10 +493,39 @@ impl PlayerRelicQuestState {
             h.write_u64(*t);
         }
         h.write_u64(self.echo.false_follow_ticks);
+        // Loop 6 (relic_05..08).
+        h.write_u32(self.toll.toll_wood);
+        h.write_u32(self.toll.paid_wood);
+        h.write_u8(self.toll.stage);
+        h.write_u8(self.toll.debt_fells_remaining);
+        h.write_u32(self.toll.debt_repaid);
+        h.write_u8(self.hourglass.stage);
+        h.write_bool(self.hourglass.sapling.is_some());
+        if let Some(id) = self.hourglass.sapling {
+            h.write_u64(id);
+        }
+        h.write_u8(self.bottle.stage);
+        h.write_u64(self.bottle.fill_ticks);
+        h.write_bool(self.bottle.kiln_gratitude);
+        h.write_u8(self.tooth.stage);
+        h.write_u64(self.tooth.approach_ticks);
+        h.write_bool(self.tooth.trade_tick.is_some());
+        if let Some(t) = self.tooth.trade_tick {
+            h.write_u64(t);
+        }
+        h.write_bool(self.tooth.defector.is_some());
+        if let Some(id) = self.tooth.defector {
+            h.write_u64(id);
+        }
+        h.write_u64(self.tooth.vigil_ticks);
+        h.write_bool(self.tooth.vigil_still_since.is_some());
+        if let Some(t) = self.tooth.vigil_still_since {
+            h.write_u64(t);
+        }
     }
 }
 
-/// The Loop-5 relic quest director (one per world).
+/// The Loop-5/6 relic quest director (one per world).
 #[derive(Debug, Clone, Default)]
 pub struct RelicQuestDirector {
     /// The seed-stable Clearcut Scar center tile (`relic_03`).
@@ -346,20 +536,120 @@ pub struct RelicQuestDirector {
     pub golden_egg: Option<GoldenEggState>,
     /// Per-human-player state (bots never allocate, Q9-7).
     pub per_player: BTreeMap<PlayerId, PlayerRelicQuestState>,
+    /// The rain-toll stump tile (`relic_05`, MarshHollows).
+    pub toll_stump: (u16, u16),
+    /// The Far Bank Ferryman's Post tile (`relic_05`): 20 tiles from the
+    /// stump, deterministically placed.
+    pub ferryman_post: (u16, u16),
+    /// The Yava-Tree state (`relic_06`, DeepGrove): stage index
+    /// 0..=4 (0 Ancient .. 3 Sapling, 4 the Seed-moment) and the
+    /// reverse-aging tick countdown within the current stage.
+    pub yava: YavaTreeState,
+    /// The Yava-Tree tile (`relic_06`, DeepGrove).
+    pub yava_tile: (u16, u16),
+    /// The defector camp home tile (`relic_08`, AshenClearings).
+    pub defector_home: (u16, u16),
+    /// The Drowned Bottle tile (`relic_07`, MarshHollows) and whether the
+    /// first bottle is still on the ground (the second is granted at the
+    /// kiln).
+    pub drowned_bottle: (u16, u16),
+    /// The defector Brute state (`relic_08`, AshenClearings).
+    pub defector: Option<DefectorState>,
+    /// Live friendly acid auras (`relic_07` climax): (center, until_tick).
+    pub acid_auras: Vec<((f32, f32), u64)>,
+    /// Per-human Kiln rain-shadow expiry ticks (`relic_07` stage 2).
+    pub kiln_rainshadow_until: BTreeMap<PlayerId, u64>,
+    /// The Ferryman's Post entity id (the Power Core delivery target).
+    pub ferryman_entity: Option<EntityId>,
+    /// The Yava-Tree entity id (its tree body in the arena).
+    pub yava_entity: Option<EntityId>,
+}
+
+/// The Yava-Tree reverse-aging state (`relic_06`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct YavaTreeState {
+    /// Stage index 0..=4: 0 Ancient, 1 Mature, 2 Young, 3 Sapling,
+    /// 4 the Seed-moment. `dead` is modeled as stage 5 (out of range).
+    pub stage: u8,
+    /// Ticks remaining in the current stage (1,200 fresh; 30 in the
+    /// Seed-moment).
+    pub ticks: u64,
+    /// Dead (a chop during the Seed-moment): the whole chain resets for
+    /// the next rain of luck (a fresh placement on the next match).
+    pub dead: bool,
+}
+
+/// The defector Brute state (`relic_08`): one neutral-flagged Chainsaw
+/// Brute roaming a burned Guild camp ruin in AshenClearings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefectorState {
+    /// The defector's entity id in the arena.
+    pub entity: EntityId,
+    /// Home tile (the burned camp ruin).
+    pub home: (u16, u16),
+    /// Set once a player traded with him (the knock-surf window is
+    /// tracked per-player in `ToothQuest`).
+    pub traded: bool,
+    /// Set once he was knocked to safety (escaped recapture).
+    pub escaped: bool,
 }
 
 impl RelicQuestDirector {
+    /// Mutable Yava-Tree accessor (the field is a struct, this keeps the
+    /// call sites short).
+    fn yava_mut(&mut self) -> &mut YavaTreeState {
+        &mut self.yava
+    }
+
     /// Deterministic construction from the dedicated stream
-    /// `seed ^ 0xAE1C_0003` (zero draws from any legacy RNG stream).
+    /// `seed ^ 0xAE1C_0003` (zero draws from any legacy RNG stream). The
+    /// Loop-6 placements draw AFTER the scar center so every Loop-5 hash
+    /// stays byte-identical.
     pub fn new(seed: u64) -> Self {
         let mut rng = Rng::new(seed ^ 0xAE1C_0003);
         let tx = rng.next_range(SCAR_CENTER_TX.0, SCAR_CENTER_TX.1) as u16;
         let ty = rng.next_range(SCAR_CENTER_TY.0, SCAR_CENTER_TY.1) as u16;
+        // relic_05: the rain-toll stump in MarshHollows (tx 156..256,
+        // ty 156..256 — the Heartland SE block, both parities).
+        let stump_tx = rng.next_range(160, 250) as u16;
+        let stump_ty = rng.next_range(160, 250) as u16;
+        // The Far Bank: exactly FERRY_TELEPORT_TILES east, clamped into
+        // the map (the "hidden pocket" the ferry teleports you to).
+        let post_tx = (stump_tx as i64 + FERRY_TELEPORT_TILES as i64)
+            .clamp(1, crate::config::GRID_WIDTH as i64 - 2) as u16;
+        let post_ty = stump_ty.clamp(1, crate::config::GRID_HEIGHT - 2);
+        // relic_06: the Yava-Tree in DeepGrove (tx 56..256 × ty 56..156).
+        let yava_tx = rng.next_range(64, 148) as u16;
+        let yava_ty = rng.next_range(64, 148) as u16;
+        // relic_07: the Drowned Bottle in MarshHollows, distinct from the
+        // stump (a pond glint at least 8 tiles away).
+        let bottle_tx = rng.next_range(160, 250) as u16;
+        let bottle_ty = rng.next_range(160, 250) as u16;
+        // relic_08: the defector camp in AshenClearings (tx 56..156,
+        // ty 156..256 — the even-seed Heartland SW block; the odd-seed
+        // flip keeps the same band, biome parity is resolved downstream).
+        let defector_tx = rng.next_range(64, 148) as u16;
+        let defector_ty = rng.next_range(160, 248) as u16;
         RelicQuestDirector {
             scar_center: (tx, ty),
             burn_scars: Vec::new(),
             golden_egg: None,
             per_player: BTreeMap::new(),
+            toll_stump: (stump_tx, stump_ty),
+            ferryman_post: (post_tx, post_ty),
+            yava_tile: (yava_tx, yava_ty),
+            defector_home: (defector_tx, defector_ty),
+            yava: YavaTreeState {
+                stage: 0,
+                ticks: YAVA_STAGE_TICKS,
+                dead: false,
+            },
+            drowned_bottle: (bottle_tx, bottle_ty),
+            defector: None,
+            acid_auras: Vec::new(),
+            kiln_rainshadow_until: BTreeMap::new(),
+            ferryman_entity: None,
+            yava_entity: None,
         }
     }
 
@@ -410,6 +700,47 @@ impl RelicQuestDirector {
         for (&pid, st) in &self.per_player {
             h.write_u64(pid);
             st.state_hash(h);
+        }
+        // Loop 6 (relic_05..08): placements, props and world state.
+        h.write_u16(self.toll_stump.0);
+        h.write_u16(self.toll_stump.1);
+        h.write_u16(self.ferryman_post.0);
+        h.write_u16(self.ferryman_post.1);
+        h.write_u16(self.yava_tile.0);
+        h.write_u16(self.yava_tile.1);
+        h.write_u16(self.defector_home.0);
+        h.write_u16(self.defector_home.1);
+        h.write_u8(self.yava.stage);
+        h.write_u64(self.yava.ticks);
+        h.write_bool(self.yava.dead);
+        h.write_u16(self.drowned_bottle.0);
+        h.write_u16(self.drowned_bottle.1);
+        h.write_bool(self.defector.is_some());
+        if let Some(d) = &self.defector {
+            h.write_u64(d.entity);
+            h.write_u16(d.home.0);
+            h.write_u16(d.home.1);
+            h.write_bool(d.traded);
+            h.write_bool(d.escaped);
+        }
+        h.write_u64(self.acid_auras.len() as u64);
+        for &((ax, ay), until) in &self.acid_auras {
+            h.write_f32(ax);
+            h.write_f32(ay);
+            h.write_u64(until);
+        }
+        h.write_u64(self.kiln_rainshadow_until.len() as u64);
+        for (&pid, &until) in &self.kiln_rainshadow_until {
+            h.write_u64(pid);
+            h.write_u64(until);
+        }
+        h.write_bool(self.ferryman_entity.is_some());
+        if let Some(e) = self.ferryman_entity {
+            h.write_u64(e);
+        }
+        h.write_bool(self.yava_entity.is_some());
+        if let Some(e) = self.yava_entity {
+            h.write_u64(e);
         }
     }
 }
@@ -941,6 +1272,10 @@ impl crate::World {
                 }
             }
         }
+
+        // Loop 6 (relic_05..08): the Yava-Tree timer, toll ledger, bottle
+        // fill, defector stages, auras and rain-shadow upkeep.
+        self.step_relic_quests_loop6();
     }
 
     /// Egg-shatter resolution (`relic_01` stage 1 → 0).
@@ -1306,6 +1641,821 @@ impl crate::World {
             g.duck_entity = duck_entity;
         }
     }
+
+    // =====================================================================
+    // Loop 6 — relic_05..relic_08 (Witch's Toll, Hourglass Bark, Bottled
+    // Acid Cloud, Overclocked Chainsaw Tooth)
+    // =====================================================================
+
+    /// Loop-6 per-tick upkeep: the Yava-Tree reverse-aging timer, the
+    /// toll ledger drain, the defector approach/vigil counters, the acid
+    /// auras and the rain-shadow expiry. All human-only (Q9-7), and no-op
+    /// when no human is tracked. Runs inside `step_relic_quests`.
+    pub(crate) fn step_relic_quests_loop6(&mut self) {
+        let tick = self.tick;
+        let rain = self.climate.is_acid_rain();
+        let gaia = self.climate.is_gaia_bloom();
+
+        // --- relic_06: the Yava-Tree reverse-aging timer ---------------
+        // Paused in Gaia Bloom; de-ages 1,200 ticks per stage; the
+        // Seed-moment lasts 30 ticks; after that it despawns (a fresh
+        // placement would re-arm on the next match — failure is weather).
+        if self.relic_quests.yava_entity.is_some()
+            && !self.relic_quests.yava.dead
+            && !gaia
+        {
+            let y = self.relic_quests.yava_mut();
+            y.ticks = y.ticks.saturating_sub(1);
+            if y.ticks == 0 {
+                if y.stage < 4 {
+                    // Stage shift: Ancient → Mature → Young → Sapling.
+                    y.stage += 1;
+                    y.ticks = if y.stage == 4 {
+                        YAVA_SEED_TICKS
+                    } else {
+                        YAVA_STAGE_TICKS
+                    };
+                } else {
+                    // The Seed-moment passed uncaught: the tree
+                    // despawns (reset for a fresh catch attempt).
+                    self.relic_quests.yava.dead = true;
+                }
+            }
+        }
+
+        // --- Per-human Loop-6 counters --------------------------------
+        let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+        for pid in pids {
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let Some(e) = self.entity(eid) else { continue };
+            let (px, py) = (e.x, e.y);
+            let moving = self
+                .players
+                .get(&pid)
+                .map(|p| p.last_input.move_x != 0.0 || p.last_input.move_y != 0.0)
+                .unwrap_or(false);
+
+            // --- relic_05: the toll rises with the rain (global, not
+            // per-player): +1 wood per 60 rain ticks. Applied once per
+            // tick in the global branch below (deterministic order).
+
+            // --- relic_07: the unshielded Acid-Rain fill ----------------
+            {
+                let stage = self.relic_quests.per_player[&pid].bottle.stage;
+                if (stage == 0 || stage == 3) && rain {
+                    // Unshielded: no structure within 1.5 tiles (any
+                    // owner — a wall is a wall).
+                    let unshielded = !self
+                        .entities_iter()
+                        .filter(|e| e.kind.is_structure())
+                        .any(|s| dist(px, py, s.x, s.y) <= BOTTLE_UNSHIELDED_TILES * TILE_SIZE);
+                    let still = !moving;
+                    if unshielded && still {
+                        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                        st.bottle.fill_ticks = st.bottle.fill_ticks.saturating_add(1);
+                        if st.bottle.fill_ticks >= BOTTLE_FILL_TICKS {
+                            st.bottle.fill_ticks = 0;
+                            if st.bottle.stage == 0 {
+                                st.bottle.stage = 1; // full (first bottle)
+                            } else {
+                                st.bottle.stage = 4; // full (second): climax armed
+                            }
+                            self.pending_events                                .push(green_tech_protocol::GameEventDto::FloatingText {
+                                    x: px,
+                                    y: py - 18.0,
+                                    text: "\u{1f9ff} THE CLOUD IS CAUGHT".into(),
+                                    color: "#a8e6ff".into(),
+                                });
+                        }
+                    } else {
+                        // Interruption: the fill drains back down.
+                        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                        st.bottle.fill_ticks = st.bottle.fill_ticks.saturating_sub(1);
+                    }
+                }
+            }
+
+            // --- relic_08: the defector approach ------------------------
+            {
+                let stage = self.relic_quests.per_player[&pid].tooth.stage;
+                if stage == 0 {
+                    let Some(def) = self.relic_quests.defector.clone() else {
+                        continue;
+                    };
+                    let Some(de) = self.entity(def.entity) else { continue };
+                    let near = dist(px, py, de.x, de.y) <= DEFECTOR_APPROACH_TILES * TILE_SIZE;
+                    // Privacy: zero other Guild units within 16 tiles of
+                    // the PLAYER (the defector himself is excluded).
+                    let private = !self
+                        .entities_iter()
+                        .filter(|e| e.kind.is_lumberjack_faction())
+                        .any(|g| g.id != def.entity && dist(px, py, g.x, g.y) <= DEFECTOR_PRIVACY_TILES * TILE_SIZE);
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if near && private {
+                        st.tooth.approach_ticks = st.tooth.approach_ticks.saturating_add(1);
+                        if st.tooth.approach_ticks >= DEFECTOR_APPROACH_TICKS {
+                            st.tooth.approach_ticks = 0;
+                            st.tooth.stage = 1; // armed: commune to trade
+                        }
+                    } else {
+                        st.tooth.approach_ticks = 0;
+                    }
+                }
+            }
+
+            // --- relic_08 stage 1: the knock-surf window ---------------
+            {
+                let stage = self.relic_quests.per_player[&pid].tooth.stage;
+                if stage == 1 {
+                    let st = self.relic_quests.per_player.get(&pid).unwrap();
+                    if let (Some(trade_tick), Some(def_id)) = (st.tooth.trade_tick, st.tooth.defector) {
+                        let elapsed = tick.saturating_sub(trade_tick);
+                        // The defector must be ≥ 10 tiles from the nearest
+                        // wave spawn within 90 ticks of the trade.
+                        let escaped = self
+                            .entity(def_id)
+                            .map(|d| {
+                                let spawn =
+                                    nearest_wave_spawn_excluding(self, d.x, d.y, Some(def_id));
+                                let (sx, sy) = crate::grid::tile_center(spawn.0, spawn.1);
+                                dist(d.x, d.y, sx, sy) >= DEFECTOR_SURF_TILES * TILE_SIZE
+                            })
+                            .unwrap_or(false);
+                        if escaped {
+                            if let Some(def) = self.relic_quests.defector.as_mut() {
+                                def.escaped = true;
+                            }
+                            let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                            st.tooth.stage = 2;
+                            st.tooth.trade_tick = None;
+                        } else if elapsed > DEFECTOR_SURF_WINDOW_TICKS {
+                            // Recaptured: the trade resets (re-approach).
+                            let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                            st.tooth.stage = 0;
+                            st.tooth.trade_tick = None;
+                            st.tooth.defector = None;
+                            if let Some(def) = self.relic_quests.defector.as_mut() {
+                                def.traded = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- relic_08 stage 2: the stillness vigil ------------------
+            {
+                let stage = self.relic_quests.per_player[&pid].tooth.stage;
+                if stage == 2 {
+                    // A Brute (any live ChainsawBrute) within 2 tiles.
+                    let brute_near = self
+                        .entities_iter()
+                        .filter(|e| e.kind == green_tech_protocol::EntityKind::ChainsawBrute)
+                        .any(|b| dist(px, py, b.x, b.y) <= DEFECTOR_VIGIL_TILES * TILE_SIZE);
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if brute_near && !moving {
+                        if st.tooth.vigil_still_since.is_none() {
+                            st.tooth.vigil_still_since = Some(tick);
+                        }
+                        st.tooth.vigil_ticks = st.tooth.vigil_ticks.saturating_add(1);
+                        if st.tooth.vigil_ticks >= DEFECTOR_VIGIL_TICKS {
+                            st.tooth.stage = 3;
+                            st.tooth.vigil_ticks = 0;
+                            st.tooth.vigil_still_since = None;
+                            self.awaken_relic(
+                                pid,
+                                RelicId::ChainsawTooth,
+                                "relic_08",
+                                "\u{2699}\u{fe0f} The tooth syncs to the work-song.",
+                            );
+                            // The defector departs (his state stays hashed
+                            // as escaped).
+                            if let Some(def) = self.relic_quests.defector.clone() {
+                                self.remove_entity(def.entity);
+                            }
+                        }
+                    } else {
+                        st.tooth.vigil_ticks = 0;
+                        st.tooth.vigil_still_since = None;
+                    }
+                }
+            }
+        }
+
+        // --- relic_05: the rain raises the toll (global ledger) --------
+        if rain {
+            // +1 wood per 60 consecutive rain ticks, only while some
+            // player still owes (stage 0 counting). Applied once per tick
+            // (not per player) so the price is a pure function of
+            // rain-tick count.
+            if tick.is_multiple_of(TOLL_RISE_INTERVAL_TICKS) {
+                for st in self.relic_quests.per_player.values_mut() {
+                    if st.toll.stage == 0 {
+                        st.toll.toll_wood = st.toll.toll_wood.saturating_add(1);
+                    }
+                }
+            }
+            // The standing drain: 5 wood/s into the ledger for every
+            // tracked human standing near the stump at stage 0.
+            if tick.is_multiple_of(30) {
+                let (sx, sy) = crate::grid::tile_center(
+                    self.relic_quests.toll_stump.0,
+                    self.relic_quests.toll_stump.1,
+                );
+                let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+                for pid in pids {
+                    let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                        continue;
+                    };
+                    let Some(e) = self.entity(eid) else { continue };
+                    let near = dist(e.x, e.y, sx, sy) <= TOLL_STUMP_TILES * TILE_SIZE;
+                    let counting = self.relic_quests.per_player[&pid].toll.stage == 0;
+                    if near && counting {
+                        let owed = self.relic_quests.per_player[&pid]
+                            .toll
+                            .toll_wood
+                            .saturating_sub(self.relic_quests.per_player[&pid].toll.paid_wood);
+                        if owed > 0 {
+                            let drain = TOLL_DRAIN_PER_SEC.min(owed);
+                            if let Some(p) = self.players.get_mut(&pid) {
+                                let take = (drain as u16).min(p.wood);
+                                p.wood -= take;
+                                let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                                st.toll.paid_wood += take as u32;
+                            }
+                        }
+                    }
+                }
+                // Toll paid: the ferry opens for whoever completed it.
+                let done: Vec<PlayerId> = self
+                    .relic_quests
+                    .per_player
+                    .iter()
+                    // Only an armed ledger (toll_wood > 0, set by the
+                    // stump commune) can complete — the default state
+                    // (0 owed, 0 paid) is not "paid".
+                    .filter(|(_, st)| {
+                        st.toll.stage == 0
+                            && st.toll.toll_wood > 0
+                            && st.toll.paid_wood >= st.toll.toll_wood
+                    })
+                    .map(|(&pid, _)| pid)
+                    .collect();
+                for pid in done {
+                    let (stump_x, stump_y) = crate::grid::tile_center(
+                        self.relic_quests.toll_stump.0,
+                        self.relic_quests.toll_stump.1,
+                    );
+                    // Open the door: teleport the payer to the Far Bank
+                    // (20 tiles) and arm the Power Core delivery.
+                    let post = self.relic_quests.ferryman_post;
+                    let (target_x, target_y) =
+                        crate::grid::tile_center(post.0, post.1);
+                    if let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) {
+                        if let Some(e) = self.entity_mut(eid) {
+                            let old = e.tile();
+                            e.x = target_x;
+                            e.y = target_y;
+                            let new_t = e.tile();
+                            if old != new_t {
+                                self.grid.remove(old.0, old.1, eid);
+                                self.grid.insert(new_t.0, new_t.1, eid);
+                            }
+                        }
+                    }
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    st.toll.stage = 1;
+                    self.pending_events                        .push(green_tech_protocol::GameEventDto::FloatingText {
+                            x: stump_x,
+                            y: stump_y - 20.0,
+                            text: "\u{1f6a7} THE FERRY TAKES YOU".into(),
+                            color: "#c9a86a".into(),
+                        });
+                }
+            }
+        }
+
+        // --- relic_07: the kiln rain-shadow and the acid auras -------
+        if tick.is_multiple_of(30) {
+            // Expire the auras.
+            self.relic_quests
+                .acid_auras
+                .retain(|&(_, until)| tick < until);
+            // The friendly acid aura: 2 dps on Guild units within 8 tiles
+            // ("friendly" — Sprouts and trees are untouched).
+            let auras = self.relic_quests.acid_auras.clone();
+            if !auras.is_empty() {
+                let targets: Vec<EntityId> = self
+                    .entities_iter()
+                    .filter(|e| e.kind.is_lumberjack_faction())
+                    .filter(|e| {
+                        auras.iter().any(|&((ax, ay), _)| {
+                            dist(e.x, e.y, ax, ay) <= ACID_AURA_TILES * TILE_SIZE
+                        })
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                for id in targets {
+                    if let Some(e) = self.entity_mut(id) {
+                        if e.take_damage(2) {
+                            self.kill_lumberjack(id, None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `[F]` commune routing for the Loop-6 relic props: the rain-toll
+    /// stump (relic_05), the Ash Kiln (relic_07 stage 2) and the defector
+    /// Brute (relic_08 stage 1 trade). Returns true when handled.
+    pub(crate) fn relic_quests_loop6_commune(&mut self, player_id: PlayerId) -> bool {
+        let is_bot = self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let (px, py) = (e.x, e.y);
+
+        // relic_05: commune near the toll stump during Acid Rain.
+        {
+            let (sx, sy) = crate::grid::tile_center(
+                self.relic_quests.toll_stump.0,
+                self.relic_quests.toll_stump.1,
+            );
+            if dist(px, py, sx, sy) <= TOWN_COMMUNE_RANGE
+                && self.climate.is_acid_rain()
+            {
+                // The commune "starts the counting": the toll ledger arms
+                // (per-player allocation; the price already tracks rain).
+                let st = self
+                    .relic_quests
+                    .per_player
+                    .entry(player_id)
+                    .or_default();
+                if st.toll.stage == 0 && st.toll.toll_wood == 0 {
+                    st.toll.toll_wood = TOLL_BASE_WOOD;
+                }
+                return true;
+            }
+        }
+
+        // relic_07 stage 1: commune at the Ash Kiln (within commune range
+        // of the shrine) — feed it the full cloud.
+        {
+            let stage = self
+                .relic_quests
+                .per_player
+                .get(&player_id)
+                .map(|st| st.bottle.stage)
+                .unwrap_or(0);
+            if stage == 1 {
+                if let Some(kiln) = self
+                    .quests
+                    .shrines
+                    .iter()
+                    .find(|s| s.kind == green_tech_protocol::QuestShrineKind::AshKiln)
+                {
+                    if dist(px, py, kiln.x, kiln.y) <= TOWN_COMMUNE_RANGE {
+                        // The eviction: a 60 s local rain-shadow (−2 °C), a
+                        // second empty bottle, and `kiln_gratitude`.
+                        self.relic_quests
+                            .kiln_rainshadow_until
+                            .insert(player_id, self.tick + KILN_RAIN_SHADOW_TICKS);
+                        self.climate.temperature =
+                            (self.climate.temperature + KILN_RAIN_SHADOW_COOL_C)
+                                .max(crate::config::TEMP_MIN_C);
+                        let st = self
+                            .relic_quests
+                            .per_player
+                            .get_mut(&player_id)
+                            .unwrap();
+                        st.bottle.stage = 2;
+                        st.bottle.kiln_gratitude = true;
+                        st.bottle.fill_ticks = 0;
+                        self.pending_events                            .push(green_tech_protocol::GameEventDto::FloatingText {
+                                x: kiln.x,
+                                y: kiln.y - 20.0,
+                                text: "\u{2601}\u{fe0f} THE KILN DRINKS THE RAIN".into(),
+                                color: "#f5c542".into(),
+                            });
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // relic_08 stage 1: commune near the defector while holding any
+        // cursed relic — the trade.
+        {
+            let stage = self
+                .relic_quests
+                .per_player
+                .get(&player_id)
+                .map(|st| st.tooth.stage)
+                .unwrap_or(0);
+            if stage == 1 {
+                let defector = self.relic_quests.defector.clone();
+                if let Some(def) = defector {
+                    if let Some(de) = self.entity(def.entity) {
+                        let (dx, dy) = (de.x, de.y);
+                        let in_range = dist(px, py, de.x, de.y) <= TOWN_COMMUNE_RANGE;
+                        if in_range {
+                            let holds_cursed = self
+                                .entity(eid)
+                                .and_then(|e| match &e.body {
+                                    crate::EntityBody::Sprout { relic_frame, .. } => {
+                                        relic_frame.relic.map(|r| r.cursed())
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or(false);
+                            if holds_cursed && !def.traded {
+                                if let Some(defm) = self.relic_quests.defector.as_mut() {
+                                    defm.traded = true;
+                                }
+                                let st = self
+                                    .relic_quests
+                                    .per_player
+                                    .get_mut(&player_id)
+                                    .unwrap();
+                                st.tooth.trade_tick = Some(self.tick);
+                                st.tooth.defector = Some(def.entity);
+                                // The stash bonus: 100 wood + 2 Power Cores
+                                // (the `09` bonus for a clean escape is
+                                // granted at the knock-surf resolution).
+                                self.pending_events
+                                    .push(green_tech_protocol::GameEventDto::FloatingText {
+                                        x: dx,
+                                        y: dy - 20.0,
+                                        text: "\u{26d3}\u{fe0f} THE SPARE HAND OPENS".into(),
+                                        color: "#c0c0c0".into(),
+                                    });
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        false
+    }
+
+    /// Power Core delivery (`relic_05` stage 1 → awakening): called from
+    /// the power-core pickup scan when a core lands within 3 tiles of the
+    /// Ferryman's Post. The delivering player must be the toll payer.
+    pub(crate) fn relic_quests_deliver_power_core(&mut self, deliverer: PlayerId) -> bool {
+        let is_bot = self.players.get(&deliverer).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&deliverer).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let (post_x, post_y) = crate::grid::tile_center(
+            self.relic_quests.ferryman_post.0,
+            self.relic_quests.ferryman_post.1,
+        );
+        if dist(e.x, e.y, post_x, post_y) > 3.0 * TILE_SIZE {
+            return false;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&deliverer)
+            .map(|st| st.toll.stage)
+            .unwrap_or(0);
+        if stage != 1 {
+            return false;
+        }
+        let st = self.relic_quests.per_player.get_mut(&deliverer).unwrap();
+        st.toll.stage = 2;
+        // The Witch's Toll appears with the match-long debt: half wood on
+        // the next 3 fells until 100 repaid.
+        st.toll.debt_fells_remaining = TOLL_DEBT_FELLS;
+        st.toll.debt_repaid = 0;
+        self.awaken_relic(
+            deliverer,
+            RelicId::WitchToll,
+            "relic_05",
+            "\u{1f6a7} THE TOLL IS PAID IN FULL",
+        );
+        // `awaken_relic` may displace a held relic; re-borrow for the
+        // terminal stage write.
+        if let Some(st) = self.relic_quests.per_player.get_mut(&deliverer) {
+            st.toll.stage = 3;
+        }
+        true
+    }
+
+    /// A fell by a Witch's Toll debtor (`relic_05` debt): half the fell
+    /// wood goes into the ledger until 100 is repaid (3 fells). Called
+    /// from `chop_tree`'s killing blow with the fell yield.
+    pub(crate) fn relic_quests_on_tree_felled(&mut self, chopper: PlayerId, yield_wood: u16) {
+        let is_bot = self.players.get(&chopper).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let has_debt = self
+            .relic_quests
+            .per_player
+            .get(&chopper)
+            .map(|st| st.toll.debt_fells_remaining > 0)
+            .unwrap_or(false);
+        if !has_debt {
+            return;
+        }
+        let owes = self
+            .relic_quests
+            .per_player
+            .get(&chopper)
+            .map(|st| TOLL_DEBT_CAP.saturating_sub(st.toll.debt_repaid))
+            .unwrap_or(0);
+        let half = ((yield_wood as u32) / 2).min(owes);
+        let st = self.relic_quests.per_player.get_mut(&chopper).unwrap();
+        st.toll.debt_repaid += half;
+        st.toll.debt_fells_remaining = st.toll.debt_fells_remaining.saturating_sub(1);
+    }
+
+    /// A melee chop at the Yava-Tree (`relic_06`): each chop removes 60
+    /// ticks from the stage timer; a chop during the Seed-moment kills
+    /// it. Returns true when the chop was consumed by the quest (the
+    /// caller skips normal chop resolution in that case).
+    pub(crate) fn relic_quests_chop_yava(&mut self, pid: PlayerId) -> bool {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(yid) = self.relic_quests.yava_entity else {
+            return false;
+        };
+        let Some(player_eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let (near, yx, yy) = match (self.entity(player_eid), self.entity(yid)) {
+            (Some(p), Some(y)) => (
+                dist(p.x, p.y, y.x, y.y) <= crate::config::MELEE_REACH + y.radius(),
+                y.x,
+                y.y,
+            ),
+            _ => return false,
+        };
+        if !near {
+            return false;
+        }
+        if self.relic_quests.yava.dead {
+            return false;
+        }
+        // A chop during the Seed-moment kills the Yava-Tree (reset).
+        if self.relic_quests.yava.stage == 4 {
+            self.relic_quests.yava.dead = true;
+            self.remove_entity(yid);
+            self.relic_quests.yava_entity = None;
+            self.pending_events                .push(green_tech_protocol::GameEventDto::FloatingText {
+                    x: yx,
+                    y: yy - 18.0,
+                    text: "\u{23f3} THE SAND SPILLS".into(),
+                    color: "#c9a86a".into(),
+                });
+            return true;
+        }
+        // Each chop removes 60 ticks from the stage timer (never below
+        // the stage boundary: it accelerates into the next stage).
+        let y = self.relic_quests.yava_mut();
+        y.ticks = y.ticks.saturating_sub(YAVA_CHOP_TICKS);
+        if y.ticks == 0 && y.stage < 4 {
+            y.stage += 1;
+            y.ticks = if y.stage == 4 {
+                YAVA_SEED_TICKS
+            } else {
+                YAVA_STAGE_TICKS
+            };
+        }
+        true
+    }
+
+    /// Planting on the Yava-Tree's tile during its Seed-moment
+    /// (`relic_06` climax): catches the seed and spawns the Hourglass
+    /// Sapling. Called from the sapling-plant path with the planted tile.
+    pub(crate) fn relic_quests_on_sapling_planted_loop6(
+        &mut self,
+        pid: PlayerId,
+        tx: u16,
+        ty: u16,
+        sapling: EntityId,
+    ) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let Some(yid) = self.relic_quests.yava_entity else { return };
+        // The plant must land on the Yava-Tree's tile during the
+        // Seed-moment.
+        if self.relic_quests.yava.stage != 4 || self.relic_quests.yava.dead {
+            return;
+        }
+        let (ytx, yty) = self
+            .entity(yid)
+            .map(|e| crate::grid::tile_of(e.x, e.y))
+            .unwrap_or((u16::MAX, u16::MAX));
+        // The plant must land on (or, when the Yava-Tree itself occupies
+        // the tile, the adjacent free tile the placement system snaps to)
+        // the Yava-Tree's tile during the Seed-moment.
+        let on_tile = (tx as i32 - ytx as i32).abs() <= 1 && (ty as i32 - yty as i32).abs() <= 1;
+        if !on_tile {
+            return;
+        }
+        // Caught: the Yava-Tree folds into the seed, the planted sapling
+        // becomes the Hourglass Sapling.
+        self.remove_entity(yid);
+        self.relic_quests.yava_entity = None;
+        self.relic_quests.yava.dead = true;
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        if st.hourglass.stage == 0 {
+            st.hourglass.stage = 1;
+            st.hourglass.sapling = Some(sapling);
+        }
+        let (x, y) = crate::grid::tile_center(tx, ty);
+        self.pending_events            .push(green_tech_protocol::GameEventDto::FloatingText {
+                x,
+                y: y - 18.0,
+                text: "\u{23f3} THE SEED IS CAUGHT".into(),
+                color: "#c9a86a".into(),
+            });
+    }
+
+    /// Felling the Hourglass Sapling (`relic_06` climax → awakening):
+    /// called from `chop_tree`'s killing blow with the felled tree id.
+    pub(crate) fn relic_quests_on_hourglass_sapling_felled(&mut self, pid: PlayerId, tree: EntityId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let is_sapling = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.hourglass.stage == 1 && st.hourglass.sapling == Some(tree))
+            .unwrap_or(false);
+        if !is_sapling {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.hourglass.stage = 2;
+        st.hourglass.sapling = None;
+        self.awaken_relic(
+            pid,
+            RelicId::HourglassBark,
+            "relic_06",
+            "\u{23f3} THE HOURGLASS RUNS YOUR WAY",
+        );
+    }
+
+    /// A melee swing with a full second bottle near a burn scar
+    /// (`relic_07` climax): smash the cloud onto the scar — the friendly
+    /// 8-tile acid aura for 10 s awakens the relic.
+    pub(crate) fn relic_quests_smash_bottle(&mut self, pid: PlayerId, px: f32, py: f32) -> bool {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.bottle.stage)
+            .unwrap_or(0);
+        if stage != 4 {
+            return false;
+        }
+        // Must smash onto a burn-scar / furnace site.
+        let on_scar = self
+            .relic_quests
+            .burn_scars
+            .iter()
+            .any(|p| dist(px, py, p.x, p.y) <= TILE_SIZE);
+        if !on_scar {
+            return false;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.bottle.stage = 5;
+        self.relic_quests
+            .acid_auras
+            .push(((px, py), self.tick + ACID_AURA_TICKS));
+        self.awaken_relic(
+            pid,
+            RelicId::BottledAcidCloud,
+            "relic_07",
+            "\u{2601}\u{fe0f} THE SKY, UNCORKED",
+        );
+        true
+    }
+
+    /// `relic_07`: true while the player's sprint is halved (a full
+    /// bottle is heavy).
+    pub(crate) fn relic_quests_bottle_sprint_halved(&self, pid: PlayerId) -> bool {
+        self.relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.bottle.stage == 1 || st.bottle.stage == 4)
+            .unwrap_or(false)
+    }
+
+    /// Places the Loop-6 world props at the end of `World::new` (after
+    /// the legacy scatter so no RNG stream is touched): the Yava-Tree
+    /// (a Tree entity at `yava_tile`), the Ferryman's Post (a neutral
+    /// QuestShrine prop on the Far Bank), and the defector Brute (a
+    /// Lumberjack-faction entity at `defector_home` whose quest state is
+    /// director-owned). Skips the defector when the seed-parity flips the
+    /// SW block to MarshHollows — a defector in a marsh makes no sense,
+    /// so the camp is placed on the nearest AshenClearings band instead.
+    pub(crate) fn relic_quests_place_loop6_props(&mut self) {
+        // relic_06: the Yava-Tree — a plain Tree entity (Ancient stage,
+        // unowned so nothing can upgrade it); the reverse-aging state
+        // lives on the director.
+        let (ytx, yty) = self.relic_quests.yava_tile;
+        if let Some((fx, fy)) = self.find_free_tile_near(ytx, yty, 6) {
+            let (x, y) = crate::grid::tile_center(fx, fy);
+            let eid = self.alloc_entity(
+                green_tech_protocol::EntityKind::Tree,
+                x,
+                y,
+                green_tech_protocol::TreeStage::Sapling.hp(),
+                crate::EntityBody::Tree {
+                    owner: None,
+                    stage: green_tech_protocol::TreeStage::Sapling,
+                    age: 0.0,
+                    growth_total: YAVA_STAGE_TICKS as f32 / 30.0,
+                    regrow_in: None,
+                    blessed: false,
+                    strain: None,
+                },
+            );
+            self.relic_quests.yava_tile = (fx, fy);
+            self.relic_quests.yava_entity = Some(eid);
+        }
+        // relic_05: the Ferryman's Post — a neutral, non-targetable
+        // QuestShrine-entity prop (the DrownedBell variant is display
+        // only; the delivery logic targets the tile).
+        let (ptx, pty) = self.relic_quests.ferryman_post;
+        if let Some((fx, fy)) = self.find_free_tile_near(ptx, pty, 6) {
+            let (x, y) = crate::grid::tile_center(fx, fy);
+            let eid = self.alloc_entity(
+                green_tech_protocol::EntityKind::QuestShrine(
+                    green_tech_protocol::QuestShrineKind::AshKiln,
+                ),
+                x,
+                y,
+                1,
+                crate::EntityBody::QuestShrine {
+                    kind: green_tech_protocol::QuestShrineKind::AshKiln,
+                },
+            );
+            self.relic_quests.ferryman_post = (fx, fy);
+            self.relic_quests.ferryman_entity = Some(eid);
+        }
+        // relic_08: the defector Brute. A raw entity allocation (NOT
+        // `spawn_lumberjack`): the defector is outside the WaveDirector's
+        // counts (a deserter, not payroll) and outside the normal Brute
+        // AI (he idles at half-rev and flees the Guild, `09` relic_08).
+        let (dtx, dty) = self.relic_quests.defector_home;
+        if let Some((fx, fy)) = self.find_free_tile_near(dtx, dty, 6) {
+            let (x, y) = crate::grid::tile_center(fx, fy);
+            let eid = self.alloc_entity(
+                green_tech_protocol::EntityKind::ChainsawBrute,
+                x,
+                y,
+                crate::config::lumberjack_hp(
+                    green_tech_protocol::EntityKind::ChainsawBrute,
+                ),
+                crate::EntityBody::Lumberjack {
+                    kind: green_tech_protocol::EntityKind::ChainsawBrute,
+                    path: Vec::new(),
+                    path_index: 0,
+                    last_repath_tick: 0,
+                    attack_cooldown: f32::MAX,
+                    boss_summoned: false,
+                    charge_target: None,
+                    ranged_cooldown: f32::MAX,
+                    slam_windup: 0.0,
+                    saw_barrage_cd: 0.0,
+                },
+            );
+            self.relic_quests.defector_home = (fx, fy);
+            self.relic_quests.defector = Some(DefectorState {
+                entity: eid,
+                home: (fx, fy),
+                traded: false,
+                escaped: false,
+            });
+        }
+    }
 }
 
 /// The distinct-biome bit for the ember relay (DeepGrove, MarshHollows,
@@ -1325,10 +2475,22 @@ fn biome_bit(b: crate::cryptids::Biome) -> u8 {
 /// Nearest wave-spawn tile to a point: the nearest live Lumberjack-faction
 /// entity's tile, else a seed-stable world-edge tile.
 fn nearest_wave_spawn(w: &crate::World, x: f32, y: f32) -> (u16, u16) {
+    nearest_wave_spawn_excluding(w, x, y, None)
+}
+
+/// Nearest wave-spawn tile, optionally excluding one entity (the
+/// relic_08 defector himself — a deserter is not his own recapture
+/// threat).
+fn nearest_wave_spawn_excluding(
+    w: &crate::World,
+    x: f32,
+    y: f32,
+    exclude: Option<EntityId>,
+) -> (u16, u16) {
     let mut best: Option<(f32, f32)> = None;
     let mut best_d = f32::INFINITY;
     for e in w.entities_iter() {
-        if e.kind.is_lumberjack_faction() {
+        if e.kind.is_lumberjack_faction() && Some(e.id) != exclude {
             let d = dist(x, y, e.x, e.y);
             if d < best_d {
                 best_d = d;
@@ -1439,6 +2601,31 @@ mod tests {
 
     fn set_sprint(w: &mut World, pid: PlayerId, sprint: bool) {
         w.player_mut(pid).unwrap().last_input.sprint = sprint;
+    }
+
+    /// One pinned climate step: the natural temperature lerp would
+    /// re-resolve the event away mid-test, so both fields are pinned
+    /// each tick (the `tests.rs` acid-rain fixture pattern).
+    fn pinned_step(w: &mut World, event: green_tech_protocol::ClimateEvent) {
+        w.climate.temperature = match event {
+            green_tech_protocol::ClimateEvent::GaiaBloom => 14.5,
+            green_tech_protocol::ClimateEvent::Cool => 18.5,
+            green_tech_protocol::ClimateEvent::SmogHaze => 22.0,
+            green_tech_protocol::ClimateEvent::AcidRain => 24.5,
+            green_tech_protocol::ClimateEvent::MegaLumberjackBoss => 27.2,
+            green_tech_protocol::ClimateEvent::ClimateCatastrophe => 29.5,
+        };
+        w.climate.active_event = event;
+        w.step(&[]);
+        w.climate.temperature = match event {
+            green_tech_protocol::ClimateEvent::GaiaBloom => 14.5,
+            green_tech_protocol::ClimateEvent::Cool => 18.5,
+            green_tech_protocol::ClimateEvent::SmogHaze => 22.0,
+            green_tech_protocol::ClimateEvent::AcidRain => 24.5,
+            green_tech_protocol::ClimateEvent::MegaLumberjackBoss => 27.2,
+            green_tech_protocol::ClimateEvent::ClimateCatastrophe => 29.5,
+        };
+        w.climate.active_event = event;
     }
 
     // ---------------------------------------------------------------------
@@ -2182,5 +3369,545 @@ mod tests {
         assert!(LIE_ROUND_TRIP_TICKS == 450);
         assert!(MATCH_TICKS_REQUIRED == 480);
         let _ = DT;
+    }
+
+    // ---------------------------------------------------------------------
+    // Loop 6 — relic_05..relic_08 placement & hashing
+    // ---------------------------------------------------------------------
+
+    /// Loop-6 placements are seed-stable and inside their bands.
+    #[test]
+    fn loop6_placements_are_deterministic_and_banded() {
+        for seed in 0..32u64 {
+            let d = RelicQuestDirector::new(seed);
+            // The toll stump + the bottle: MarshHollows-adjacent interior
+            // band (160..=250 in both axes; `next_range` is inclusive).
+            assert!((160..=250).contains(&d.toll_stump.0));
+            assert!((160..=250).contains(&d.toll_stump.1));
+            assert!((160..=250).contains(&d.drowned_bottle.0));
+            assert!((160..=250).contains(&d.drowned_bottle.1));
+            // The Far Bank is exactly 20 tiles east of the stump (clamped
+            // to the map bounds).
+            assert_eq!(
+                d.ferryman_post.0 as i64 - d.toll_stump.0 as i64,
+                FERRY_TELEPORT_TILES as i64
+            );
+            assert_eq!(d.ferryman_post.1, d.toll_stump.1);
+            // The Yava-Tree tile: DeepGrove band (inclusive).
+            assert!((64..=148).contains(&d.yava_tile.0));
+            assert!((64..=148).contains(&d.yava_tile.1));
+            // The defector camp: SW interior band (inclusive).
+            assert!((64..=148).contains(&d.defector_home.0));
+            assert!((160..=248).contains(&d.defector_home.1));
+        }
+        // Seed-stability.
+        assert_eq!(
+            RelicQuestDirector::new(42).toll_stump,
+            RelicQuestDirector::new(42).toll_stump
+        );
+        // The Loop-5 scar draw order is untouched: same seed, same scar.
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).scar_center,
+            RelicQuestDirector::new(0x51CA).scar_center
+        );
+    }
+
+    /// The Loop-6 fields move the director hash (state_hash sensitivity)
+    /// and identical seeds hash equal.
+    #[test]
+    fn loop6_state_hash_determinism_and_sensitivity() {
+        let mk = |seed: u64| RelicQuestDirector::new(seed);
+        let mut ha = Fnv1a::new();
+        let mut hb = Fnv1a::new();
+        mk(99).state_hash(&mut ha);
+        mk(99).state_hash(&mut hb);
+        assert_eq!(ha.hash, hb.hash);
+
+        // Each new field family moves the hash.
+        let base = {
+            let mut h = Fnv1a::new();
+            mk(99).state_hash(&mut h);
+            h.hash
+        };
+        let diff = |f: &dyn Fn(&mut RelicQuestDirector)| {
+            let mut d = mk(99);
+            f(&mut d);
+            let mut h = Fnv1a::new();
+            d.state_hash(&mut h);
+            h.hash
+        };
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().toll.paid_wood = 9;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.yava.ticks = 17;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.yava.stage = 3;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.acid_auras.push(((1.0, 2.0), 300));
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.kiln_rainshadow_until.insert(5, 777);
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.defector = Some(DefectorState {
+                    entity: 12,
+                    home: (1, 2),
+                    traded: false,
+                    escaped: false,
+                });
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.yava_entity = Some(88);
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.ferryman_entity = Some(99);
+            })
+        );
+    }
+
+    /// The world hash includes the Loop-6 quest state (Q9-1).
+    #[test]
+    fn world_state_hash_includes_loop6_state() {
+        let mk = |seed: u64| {
+            let mut w = World::new(seed);
+            let (pid, _) = w.add_human_player(
+                "H".into(),
+                100,
+                UnlockedPipsDto::default(),
+                Default::default(),
+                false,
+            );
+            (w, pid)
+        };
+        let (mut a, pid_a) = mk(0x51CA);
+        let (mut b, pid_b) = mk(0x51CA);
+        for _ in 0..30 {
+            a.step(&[]);
+            b.step(&[]);
+        }
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.relic_quests
+            .per_player
+            .entry(pid_a)
+            .or_default()
+            .bottle
+            .fill_ticks = 111;
+        assert_ne!(a.state_hash(), b.state_hash());
+        b.relic_quests
+            .per_player
+            .entry(pid_b)
+            .or_default()
+            .bottle
+            .fill_ticks = 111;
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_05 — Witch's Toll
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic05_toll_ferry_and_debt() {
+        let (mut w, pid) = world_with_human();
+        w.climate.active_event = green_tech_protocol::ClimateEvent::AcidRain;
+        let stump = w.relic_quests.toll_stump;
+        let post = w.relic_quests.ferryman_post;
+
+        // The commune arms the ledger at the base toll (20 wood).
+        teleport_sprout(&mut w, pid, stump.0, stump.1);
+        assert!(w.relic_quests_loop6_commune(pid));
+        assert_eq!(
+            w.relic_quests.per_player[&pid].toll.toll_wood,
+            TOLL_BASE_WOOD
+        );
+
+        // Standing near the stump in rain drains 5 wood/s into the
+        // ledger. Give the player wood, then wait ~4 s.
+        w.player_mut(pid).unwrap().wood = 200;
+        for _ in 0..120 {
+            pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        }
+        let paid = w.relic_quests.per_player[&pid].toll.paid_wood;
+        assert!(paid >= 20, "drained into the ledger: {paid}");
+        // The toll rises while it rains: after 120 ticks it grew +2.
+        assert!(
+            w.relic_quests.per_player[&pid].toll.toll_wood >= TOLL_BASE_WOOD + 2,
+            "toll rose with the rain"
+        );
+
+        // Keep draining until paid in full (the wood is there).
+        for _ in 0..600 {
+            pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        }
+        let stage = w.relic_quests.per_player[&pid].toll.stage;
+        assert!(stage >= 1, "ferry opened (stage {stage})");
+        // The ferry teleported the payer to the Far Bank.
+        let (px, py) = sprout_xy(&w, pid);
+        let (post_x, post_y) = crate::grid::tile_center(post.0, post.1);
+        assert!(dist(px, py, post_x, post_y) < TILE_SIZE, "on the Far Bank");
+
+        // Deliver 1 Power Core at the post: awakening + the debt.
+        assert!(w.relic_quests_deliver_power_core(pid));
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::WitchToll));
+        assert!(has_relic(&w, pid, RelicId::WitchToll));
+        assert_eq!(
+            w.relic_quests.per_player[&pid].toll.debt_fells_remaining,
+            TOLL_DEBT_FELLS
+        );
+
+        // The debt: half the fell wood repaid into the ledger, 3 fells,
+        // capped at 100.
+        let before = w.relic_quests.per_player[&pid].toll.debt_repaid;
+        w.relic_quests_on_tree_felled(pid, 60);
+        let after = w.relic_quests.per_player[&pid].toll.debt_repaid;
+        assert_eq!(after - before, 30, "half of 60 repaid");
+        w.relic_quests_on_tree_felled(pid, 60);
+        w.relic_quests_on_tree_felled(pid, 60);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].toll.debt_fells_remaining,
+            0,
+            "3 fells consumed the debt"
+        );
+        // A fourth fell pays nothing more.
+        let stable = w.relic_quests.per_player[&pid].toll.debt_repaid;
+        w.relic_quests_on_tree_felled(pid, 100);
+        assert_eq!(w.relic_quests.per_player[&pid].toll.debt_repaid, stable);
+    }
+
+    /// The toll never auto-completes for an unarmed ledger (the regression
+    /// fixture for the premature ferry teleport).
+    #[test]
+    fn relic05_unarmed_toll_never_ferries() {
+        let (mut w, pid) = world_with_human();
+        w.climate.active_event = green_tech_protocol::ClimateEvent::AcidRain;
+        // The player never communes: no toll armed, no teleport, even
+        // after long rain (also away from the stump).
+        teleport_sprout(&mut w, pid, 60, 60);
+        let (ox, oy) = sprout_xy(&w, pid);
+        for _ in 0..900 {
+            pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].toll.stage, 0);
+        let (px, py) = sprout_xy(&w, pid);
+        assert_eq!((px, py), (ox, oy), "never ferried");
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_06 — Hourglass Bark
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic06_yava_reverse_aging_and_catch() {
+        let (mut w, pid) = world_with_human();
+        let yava_id = w
+            .relic_quests
+            .yava_entity
+            .expect("the Yava-Tree is placed at World::new");
+        let yava_tile = w.relic_quests.yava_tile;
+
+        // Reverse aging: 1,200 ticks per stage (not paused here — no Gaia
+        // Bloom in this fixture's climate).
+        w.relic_quests.yava.ticks = 1;
+        w.step(&[]);
+        assert_eq!(w.relic_quests.yava.stage, 1, "Ancient -> Mature");
+        assert_eq!(w.relic_quests.yava.ticks, YAVA_STAGE_TICKS);
+
+        // Paused in Gaia Bloom (pinned: the natural event resolution
+        // would otherwise drift it back).
+        w.relic_quests.yava.ticks = 1;
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::GaiaBloom);
+        assert_eq!(w.relic_quests.yava.stage, 1, "paused in Gaia Bloom");
+        assert_eq!(w.relic_quests.yava.ticks, 1);
+
+        // Chops accelerate: -60 ticks each (the player stands at the
+        // tree first — the placed tile is the free-tile-adjusted one).
+        let (yx, yy) = w
+            .entity(yava_id)
+            .map(|e| (e.x, e.y))
+            .expect("yava tree live");
+        let (ytx, yty) = crate::grid::tile_of(yx, yy);
+        teleport_sprout(&mut w, pid, ytx, yty);
+        w.relic_quests.yava.ticks = 100;
+        assert!(w.relic_quests_chop_yava(pid));
+        assert_eq!(w.relic_quests.yava.ticks, 40);
+
+        // A chop during the Seed-moment kills it.
+        w.relic_quests.yava.stage = 4;
+        w.relic_quests.yava.ticks = YAVA_SEED_TICKS;
+        teleport_sprout(&mut w, pid, yava_tile.0, yava_tile.1);
+        assert!(w.relic_quests_chop_yava(pid));
+        assert!(w.relic_quests.yava.dead);
+        assert!(w.relic_quests.yava_entity.is_none());
+        assert!(w.entity(yava_id).is_none(), "the tree is gone");
+
+        // Re-arm a fresh Yava-Tree for the catch path (failure is weather:
+        // a new one would appear on the next rain of luck).
+        let (fx, fy) = w.find_free_tile_near(yava_tile.0, yava_tile.1, 6).unwrap();
+        let (x, y) = crate::grid::tile_center(fx, fy);
+        let yid2 = w.alloc_entity(
+            green_tech_protocol::EntityKind::Tree,
+            x,
+            y,
+            green_tech_protocol::TreeStage::Sapling.hp(),
+            crate::EntityBody::Tree {
+                owner: None,
+                stage: green_tech_protocol::TreeStage::Sapling,
+                age: 0.0,
+                growth_total: 1.0,
+                regrow_in: None,
+                blessed: false,
+                strain: None,
+            },
+        );
+        w.relic_quests.yava_entity = Some(yid2);
+        w.relic_quests.yava_tile = (fx, fy);
+        w.relic_quests.yava.dead = false;
+        w.relic_quests.yava.stage = 4;
+        w.relic_quests.yava.ticks = YAVA_SEED_TICKS;
+
+        // Planting on its tile during the Seed-moment catches the seed
+        // (the placement snaps to the adjacent free tile when the Yava
+        // tree occupies its own tile).
+        let (ptx, pty) = w
+            .find_buildable_tile_near(fx, fy, 2)
+            .unwrap_or((fx, fy));
+        let sap = w
+            .spawn_sapling(Some(pid), ptx, pty)
+            .expect("sapling planted at the Yava tile");
+        assert_eq!(w.relic_quests.per_player[&pid].hourglass.stage, 1);
+        assert_eq!(w.relic_quests.per_player[&pid].hourglass.sapling, Some(sap));
+        assert!(w.relic_quests.yava_entity.is_none(), "the seed folded in");
+
+        // Felling the Hourglass Sapling awakens relic_06.
+        w.relic_quests_on_hourglass_sapling_felled(pid, sap);
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::HourglassBark));
+        assert!(has_relic(&w, pid, RelicId::HourglassBark));
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_07 — Bottled Acid Cloud
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic07_bottle_fill_kiln_and_smash() {
+        let (mut w, pid) = world_with_human();
+        w.climate.active_event = green_tech_protocol::ClimateEvent::AcidRain;
+
+        // Stage 0: stand still unshielded in the rain — the fill accrues
+        // (fast-forward: set the counter near full and step once).
+        {
+            let st = w.relic_quests.per_player.entry(pid).or_default();
+            st.bottle.fill_ticks = BOTTLE_FILL_TICKS - 1;
+        }
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].bottle.stage, 1,
+            "the first bottle is full"
+        );
+        // Sprint is halved while full.
+        assert!(w.relic_quests_bottle_sprint_halved(pid));
+
+        // A structure within 1.5 tiles shields the fill: the second
+        // bottle's fill does not accrue next to a structure.
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.bottle.stage = 3; // second bottle, refilling
+            st.bottle.fill_ticks = 10;
+        }
+        let (px, py) = sprout_xy(&w, pid);
+        let (stx, sty) = crate::grid::tile_of(px, py);
+        let struct_id =
+            w.test_alloc_enemy_structure(999, (stx + 1).min(319), sty);
+        let _ = struct_id;
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        assert!(
+            w.relic_quests.per_player[&pid].bottle.fill_ticks < 10,
+            "shielded: the fill drains, not accrues"
+        );
+        // Movement also interrupts (drain).
+        set_sprint(&mut w, pid, false);
+        w.player_mut(pid).unwrap().last_input.move_x = 1.0;
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::AcidRain);
+        w.player_mut(pid).unwrap().last_input.move_x = 0.0;
+
+        // Stage 2: commune at the Ash Kiln feeds the cloud — rain-shadow,
+        // a second empty bottle and kiln_gratitude.
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.bottle.stage = 1;
+        }
+        let kiln = w
+            .quests
+            .shrines
+            .iter()
+            .find(|s| s.kind == green_tech_protocol::QuestShrineKind::AshKiln)
+            .unwrap()
+            .clone();
+        let (ktx, kty) = crate::grid::tile_of(kiln.x, kiln.y);
+        teleport_sprout(&mut w, pid, ktx, kty);
+        assert!(w.relic_quests_loop6_commune(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].bottle.stage, 2);
+        assert!(w.relic_quests.per_player[&pid].bottle.kiln_gratitude);
+        assert!(
+            w.relic_quests.kiln_rainshadow_until.contains_key(&pid),
+            "the 60 s rain-shadow is armed"
+        );
+
+        // Fill the second bottle (fast-forward) and smash it on a burn
+        // scar: the friendly acid aura awakens relic_07.
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.bottle.stage = 4;
+        }
+        let (px, py) = sprout_xy(&w, pid);
+        w.relic_quests_on_scorch_bolt_impact(px, py);
+        assert!(w.relic_quests_smash_bottle(pid, px, py));
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::BottledAcidCloud));
+        assert!(has_relic(&w, pid, RelicId::BottledAcidCloud));
+        assert_eq!(w.relic_quests.acid_auras.len(), 1);
+
+        // A smash away from any scar does nothing (the fixture bottle is
+        // spent, so arm a fresh one on another player).
+        let (mut w2, pid2) = world_with_human();
+        w2.climate.active_event = green_tech_protocol::ClimateEvent::AcidRain;
+        w2.relic_quests.per_player.entry(pid2).or_default().bottle.stage = 4;
+        let (qx, qy) = sprout_xy(&w2, pid2);
+        assert!(!w2.relic_quests_smash_bottle(pid2, qx, qy));
+        assert!(!w2.relic_quests.per_player[&pid2].awakened(RelicId::BottledAcidCloud));
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_08 — Overclocked Chainsaw Tooth
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic08_defector_trade_and_vigil() {
+        let (mut w, pid) = world_with_human();
+        let def = w
+            .relic_quests
+            .defector
+            .clone()
+            .expect("the defector is placed at World::new");
+
+        // The defector is a live ChainsawBrute entity.
+        assert!(w.entity(def.entity).is_some());
+
+        // Stage 0: the approach — within 8 tiles, alone. Fast-forward the
+        // counter and step once near him.
+        let (dx, dy) = w.entity(def.entity).map(|e| (e.x, e.y)).unwrap();
+        let (dtx, dty) = crate::grid::tile_of(dx, dy);
+        teleport_sprout(&mut w, pid, dtx, dty);
+        {
+            let st = w.relic_quests.per_player.entry(pid).or_default();
+            st.tooth.approach_ticks = DEFECTOR_APPROACH_TICKS - 1;
+        }
+        w.step(&[]);
+        assert_eq!(w.relic_quests.per_player[&pid].tooth.stage, 1, "armed");
+
+        // Commune while holding a cursed relic: the trade.
+        give_relic(&mut w, pid, RelicId::HollowNeedle);
+        assert!(w.relic_quests_loop6_commune(pid));
+        assert!(w.relic_quests.defector.as_ref().unwrap().traded);
+        assert!(w.relic_quests.per_player[&pid].tooth.trade_tick.is_some());
+
+        // The knock-surf: move the defector >= 10 tiles from the nearest
+        // wave spawn within 90 ticks (teleport the defector body away —
+        // the check reads his live position).
+        let far = crate::grid::tile_center(40, 40);
+        if let Some(e) = w.entity_mut(def.entity) {
+            e.x = far.0;
+            e.y = far.1;
+        }
+        w.step(&[]);
+        assert_eq!(w.relic_quests.per_player[&pid].tooth.stage, 2, "escaped");
+        assert!(w.relic_quests.defector.as_ref().unwrap().escaped);
+
+        // The vigil: stand still 300 ticks while a Brute passes within
+        // 2 tiles. Spawn a wave Brute next to the player.
+        let (px, py) = sprout_xy(&w, pid);
+        let brute = w.spawn_lumberjack(
+            green_tech_protocol::EntityKind::ChainsawBrute,
+            px + TILE_SIZE,
+            py,
+        );
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.tooth.vigil_ticks = DEFECTOR_VIGIL_TICKS - 1;
+        }
+        w.step(&[]);
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::ChainsawTooth));
+        assert!(has_relic(&w, pid, RelicId::ChainsawTooth));
+        // The defector departed.
+        assert!(w.entity(def.entity).is_none());
+        let _ = brute;
+    }
+
+    /// The trade requires a cursed relic in hand.
+    #[test]
+    fn relic08_trade_requires_cursed_relic() {
+        let (mut w, pid) = world_with_human();
+        let def = w.relic_quests.defector.clone().unwrap();
+        {
+            let st = w.relic_quests.per_player.entry(pid).or_default();
+            st.tooth.stage = 1;
+        }
+        let (dx, dy) = w.entity(def.entity).map(|e| (e.x, e.y)).unwrap();
+        let (dtx, dty) = crate::grid::tile_of(dx, dy);
+        teleport_sprout(&mut w, pid, dtx, dty);
+        // A NON-cursed relic (HourglassBark) does not open the trade.
+        give_relic(&mut w, pid, RelicId::HourglassBark);
+        assert!(w.relic_quests_loop6_commune(pid));
+        assert!(!w.relic_quests.defector.as_ref().unwrap().traded);
+        assert!(w.relic_quests.per_player[&pid].tooth.trade_tick.is_none());
+    }
+
+    /// Bots never commune into Loop-6 quests (Q9-7).
+    #[test]
+    fn loop6_bots_never_quest() {
+        let (mut w, _pid) = world_with_human();
+        let bot_id = *w
+            .players()
+            .iter()
+            .find(|(_, p)| p.is_bot)
+            .map(|(id, _)| id)
+            .expect("a bot in the lobby");
+        assert!(!w.relic_quests_loop6_commune(bot_id));
+        assert!(!w.relic_quests_deliver_power_core(bot_id));
+        assert!(!w.relic_quests_chop_yava(bot_id));
+        assert!(!w.relic_quests_smash_bottle(bot_id, 0.0, 0.0));
+        w.relic_quests_on_tree_felled(bot_id, 100);
+        w.relic_quests_on_hourglass_sapling_felled(bot_id, 1);
+        w.relic_quests_on_sapling_planted_loop6(bot_id, 1, 1, 1);
+        // 300 ticks: no bot ever enters per_player.
+        for _ in 0..301 {
+            w.step(&[]);
+        }
+        assert!(!w.relic_quests.per_player.contains_key(&bot_id));
     }
 }

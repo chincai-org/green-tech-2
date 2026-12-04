@@ -127,8 +127,8 @@ pub enum DirectorCommand {
     /// 0..=6 capstone band) for scripted audits of the six interlocking
     /// threads (`09` Part II, Loop 4).
     RaiseThread { thread: u8, level: u8 },
-    /// Advances a player's Loop-5 relic quest (`09` Part III,
-    /// relic_01..04) to a target stage (the final advance performs the
+    /// Advances a player's Loop-5/6 relic quest (`09` Part III,
+    /// relic_01..08) to a target stage (the final advance performs the
     /// full awakening: relic equip + `AlmanacDiscovery` + `RelicProc`).
     AdvanceRelicQuest {
         player_id: PlayerId,
@@ -588,8 +588,13 @@ impl World {
                 let (eid, x, y) = self.director_sprout(player_id)?;
                 let _ = eid;
                 let entry_id = relic.entry_id().to_string();
-                // Stage 4 = the awakening terminal: equip + events.
-                if stage >= 4 {
+                // The awakening terminal (per-relic; 4 for the Loop-5
+                // quests, the Loop-6 machines carry their own): equip +
+                // events. Stage 4+ always means "awakened" on the wire
+                // (the loop-5 contract); the terminal write uses the
+                // per-relic terminal byte.
+                let terminal = crate::relic_quests::PlayerRelicQuestState::terminal_stage(relic);
+                if stage >= 4 || terminal.is_some_and(|t| stage >= t && t < 4) {
                     // Awaken through the canonical helper (1-slot swap,
                     // Almanac bit, discovery + proc events).
                     let text = format!("{} awakens.", relic.name());
@@ -599,7 +604,7 @@ impl World {
                         .per_player
                         .entry(player_id)
                         .or_default();
-                    st.set_stage(relic, 4);
+                    st.set_stage(relic, terminal.unwrap_or(4));
                     return Ok(DirectorOutcome {
                         summary: format!("awakened {entry_id} for player {player_id}"),
                         x: Some(x),
