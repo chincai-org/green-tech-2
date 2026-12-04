@@ -51,6 +51,17 @@ const BOSS_BARKS = [
 const HITSTOP_CAP_MS = 300, HITSTOP_MAX_FRAMES = 4; // 04 §4.5.2 budget
 // CryptidKind wire name -> roster index (cryptid_01..cryptid_12 order).
 const CRYPTID_INDEX = { ZharPtitsa: 0, BabaYagaHut: 1, Rusalka: 2, KoscheiDuck: 3, Domovoi: 4, AlbinoStag: 5, BeetleSwarm: 6, MeteorCrater: 7, GhostSapling: 8, LeshyShadow: 9, Sirin: 10, Vodyanoy: 11 };
+// Loop 4 (09 Part II): the six interlocking threads — atmospheric toast
+// copy when a thread's match-wide resonance crosses 3 (deepening) or 6
+// (capstone armed).
+const THREAD_TOASTS = {
+  0: { glyph: "🔥", name: "The Debt of Warmth", deep3: "Somewhere, a hearth is counting hours…", cap: "Warmth has a lender now." },
+  1: { glyph: "🔔", name: "The Salt & Bell", deep3: "A drowned bell turns over in its sleep…", cap: "The sea remembers every promise." },
+  2: { glyph: "⚡", name: "The Stolen Lightning", deep3: "The smoke grounds what the sky is owed…", cap: "Perun's bolts find their marks again." },
+  3: { glyph: "🌱", name: "The Turncoat Seed", deep3: "Warm murmurs stir in every town…", cap: "The scar forgives what was planted in bad faith." },
+  4: { glyph: "🎶", name: "The Silent Choir", deep3: "The marsh hums a single hidden key…", cap: "The drowned voices sing in unison." },
+  5: { glyph: "📒", name: "Koschei's Accounting", deep3: "A payroll ledger opens somewhere…", cap: "The Deathless cannot be killed — only bankrupted." },
+};
 // Cursed relics (03 §1.3): G hold = Break the Bargain channel.
 const RELIC_CURSED = new Set(["HollowNeedle", "FirebirdFeather", "WitchToll", "ChainsawTooth", "VodyanoyMirror", "HearthDebt", "SilkRibbon", "MidnightFern"]);
 // Quest shrine commune range: TILE_SIZE (64) * 2.5 (06 §1.3).
@@ -277,6 +288,9 @@ class Game {
         break;
       case "boss_alert":
         T.recordLog("boss_alert", { kind: ev.kind, x: ev.x, y: ev.y });
+        // Thread V (09 Part II): the war-horn falls silent inside the marsh
+        // (AudioEngine.setMarshQuiet gates the cue; the banner + shake stay
+        // so the alert still reads visually).
         this.audio.playCue("boss_alert");
         this.hud.pushEvent({ type: "boss", kind: ev.kind, x: ev.x, y: ev.y });
         // Boss theatre stays imposing even far away, but ramps up close.
@@ -433,6 +447,10 @@ class Game {
         break;
       case "offering_accepted":
         if (ev.player_id === this.selfState?.player_id) this._onOfferingAccepted(ev);
+        break;
+      // -- Loop 4 of 09: six interlocking threads (09 Part II) -------------
+      case "thread_resonance_raised":
+        this._onThreadResonanceRaised(ev);
         break;
       default: break;
     }
@@ -716,6 +734,20 @@ class Game {
     this.particles.addBurst(this.camera.x, this.camera.y, "spark", 8, "#ffdf78", 180);
   }
 
+  /** ThreadResonanceRaised (09 Part II, Loop 4): a thread's match-wide
+   *  resonance crossed a tier — atmospheric toast (no coordinates, no
+   *  quest-name spoon-feeding) at level 3 (deepening) and 6 (capstone
+   *  armed). "The world is the quest log": only the world's reply shows. */
+  _onThreadResonanceRaised(ev) {
+    const meta = THREAD_TOASTS[ev.thread];
+    if (!meta) return;
+    const level = ev.new_level ?? 0;
+    if (level !== 3 && level !== 6) return;
+    const quip = level === 6 ? meta.cap : meta.deep3;
+    this.toast.push({ glyph: meta.glyph, name: meta.name, quip });
+    this.particles.addBurst(this.camera.x, this.camera.y, "spark", level === 6 ? 10 : 5, "#ffd700", 180);
+  }
+
   /** Boss bark (04 §3.2 B-series): feed line, 1.5 s rate cap, boss_bark cue. */
   _bossBark(id) {
     const now = performance.now();
@@ -984,6 +1016,9 @@ class Game {
     T.recordFrame(dt * 1000);
     // Keep the spatial audio listener pinned to the camera every frame.
     this.audio?.setListener?.(this.camera.x, this.camera.y);
+    // Thread V (09 Part II, resonance ≥ 3): boss war-horns fall silent
+    // while the listener stands inside MarshHollows — peaceful quiet.
+    this.audio?.setMarshQuiet?.((this.climate?.thread_resonance?.[4] ?? 0) >= 3);
     // Hit-stop (04 §4.5): freeze VISUAL time only. Snapshots keep buffering;
     // prediction and input sending continue on real dt (rubber-band gate safe).
     let juiceDt = dt;

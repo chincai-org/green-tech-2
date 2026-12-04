@@ -470,7 +470,7 @@ pub const SQRT_2: f32 = std::f32::consts::SQRT_2;
 pub const INITIAL_ROCK_COUNT: u32 = 564;
 /// Initial neutral tree clusters seed the carbon economy (same 200×200
 /// density on the 320×320 grid, `09` §1.1).
-pub const INITIAL_WILD_TREE_COUNT: u32 = 850;
+pub const INITIAL_WILD_TREE_COUNT: u32 = 650;
 /// Overgrowth patches that grant biomass to the first harvester (same
 /// 200×200 density on the 320×320 grid, `09` §1.1).
 pub const INITIAL_OVERGROWTH_COUNT: u32 = 512;

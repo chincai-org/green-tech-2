@@ -420,6 +420,7 @@ export async function runPlaytest(options = {}) {
       const snaps = window.__GT2.snapshots;
       const selfId = snaps.selfEntityId;
       const me = snaps.latestSelfPos();
+      window.__gt2SpawnOrigin = { x: me.x, y: me.y };
       const ents = snaps.latestSnapshot()?.entities || [];
       const LJ = ["RegularLumberjack", "ChainsawBrute", "BulldozerMech", "CeoPolluterBoss", "MegaLumberjack"];
       const dist = (e) => Math.hypot(e.x - me.x, e.y - me.y);
@@ -717,6 +718,7 @@ export async function runPlaytest(options = {}) {
       // 3. Chop nearest Tree and verify Wood + XP increase on hit
       g.selectSlot(null);
       const pNow = snaps.latestSelfPos();
+      const homeOrigin = window.__gt2SpawnOrigin || { x: pNow.x - 216, y: pNow.y };
       let trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
       let chopTested = false;
       let xpDeltaOnChop = 0;
@@ -728,10 +730,27 @@ export async function runPlaytest(options = {}) {
         let nearest = trees[0];
         const distToTree = Math.hypot(nearest.x - pNow.x, nearest.y - pNow.y);
         if (distToTree > 74) {
+          let lastRem = distToTree;
+          let stuckTicks = 0;
           for (let i = 0; i < 220; i++) {
             const liveTrees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
-            if (liveTrees.length === 0) break;
             const cur = snaps.latestSelfPos();
+            if (liveTrees.length === 0) {
+              // No tree in viewport; head toward the nearest Tree on the live minimap radar!
+              const radarTrees = (window.__GT2.lastRadar?.minimap_points || []).filter((pt) => pt.kind === "Tree");
+              let target = homeOrigin;
+              if (radarTrees.length > 0) {
+                radarTrees.sort((a, b) => Math.hypot(a.tile_x * 64 + 32 - cur.x, a.tile_y * 64 + 32 - cur.y) - Math.hypot(b.tile_x * 64 + 32 - cur.x, b.tile_y * 64 + 32 - cur.y));
+                target = { x: radarTrees[0].tile_x * 64 + 32, y: radarTrees[0].tile_y * 64 + 32 };
+              }
+              const cx = target.x - cur.x, cy = target.y - cur.y;
+              g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
+              if (cx > 16) g.keys.add("KeyD"); else if (cx < -16) g.keys.add("KeyA");
+              if (cy > 16) g.keys.add("KeyS"); else if (cy < -16) g.keys.add("KeyW");
+              g.keys.add("ShiftLeft");
+              await new Promise((r) => setTimeout(r, 33));
+              continue;
+            }
             liveTrees.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y));
             nearest = liveTrees[0];
             const dx = nearest.x - cur.x;
@@ -739,8 +758,16 @@ export async function runPlaytest(options = {}) {
             const rem = Math.hypot(dx, dy);
             g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
             if (rem <= 70) break;
-            if (dx > 16) g.keys.add("KeyD"); else if (dx < -16) g.keys.add("KeyA");
-            if (dy > 16) g.keys.add("KeyS"); else if (dy < -16) g.keys.add("KeyW");
+            if (rem >= lastRem - 2) stuckTicks++; else { stuckTicks = 0; lastRem = rem; }
+            if (stuckTicks > 15 && stuckTicks <= 30) {
+              // Strafe perpendicular to slide around a Rock or PoliceStation
+              if (Math.abs(dx) >= Math.abs(dy)) g.keys.add(dy >= 0 ? "KeyS" : "KeyW");
+              else g.keys.add(dx >= 0 ? "KeyD" : "KeyA");
+            } else {
+              if (stuckTicks > 30) { stuckTicks = 0; lastRem = rem; }
+              if (dx > 16) g.keys.add("KeyD"); else if (dx < -16) g.keys.add("KeyA");
+              if (dy > 16) g.keys.add("KeyS"); else if (dy < -16) g.keys.add("KeyW");
+            }
             g.keys.add("ShiftLeft");
             await new Promise((r) => setTimeout(r, 33));
           }

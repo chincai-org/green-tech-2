@@ -58,7 +58,7 @@
         "relicSlotVisible": true
       },
       "screenshot": "/tmp/gt2-director-latest/03-relics.png",
-      "durationSecs": 0.3
+      "durationSecs": 0.2
     },
     {
       "name": "hybrids",
@@ -122,8 +122,8 @@
   ],
   "issues": [],
   "sessionSecs": 16.9,
-  "dbPath": "/tmp/gt2-director-112159-1796354833080.db",
-  "port": 40817,
-  "baseUrl": "http://127.0.0.1:40817",
+  "dbPath": "/tmp/gt2-director-127485-1796357754898.db",
+  "port": 43497,
+  "baseUrl": "http://127.0.0.1:43497",
   "serverLogs": ""
 }

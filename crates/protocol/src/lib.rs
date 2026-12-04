@@ -1930,6 +1930,9 @@ pub struct ClimateStateDto {
     /// Dynamic regional mood of each of the 8 towns (`09` §1.3), evaluated at 1 Hz.
     #[serde(default)]
     pub town_moods: [TownMood; 8],
+    /// Live match-wide resonance (`0..=6`) for each of the 6 interlocking threads (`09` Part II).
+    #[serde(default)]
+    pub thread_resonance: [u8; 6],
 }
 
 /// One viewport-culled entity in a 30 TPS `Snapshot`.
@@ -2292,6 +2295,14 @@ pub enum GameEventDto {
         player_id: PlayerId,
         town: TownId,
         reward_kind: u8,
+    },
+
+    // --- Loop 4 of 09: six interlocking threads ----------------------------
+    /// A conspiracy thread's match-wide `QuestEcho` resonance crossed a tier
+    /// (`>= 3` deepening murmurs, `6` capstone armed).
+    ThreadResonanceRaised {
+        thread: u8,
+        new_level: u8,
     },
 }
 
@@ -2923,6 +2934,7 @@ mod tests {
             catastrophe_timer: None,
             net_carbon_rate: -1.25,
             town_moods: [TownMood::Bloom; 8],
+            thread_resonance: [0; 6],
         }
     }
 

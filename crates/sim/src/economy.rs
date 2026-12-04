@@ -247,6 +247,8 @@ mod tests {
             almanac_mask: 0,
             idle_secs: 0.0,
             rite_records: Vec::new(),
+            tier2_bowls_claimed: 0,
+            capstone_claimed: 0,
         }
     }
 

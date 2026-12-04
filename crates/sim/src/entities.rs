@@ -144,6 +144,16 @@ pub struct Player {
     /// deterministic strain/hybrid/relic rite stage state. Default empty;
     /// bots never progress a rite (Q9-7). Hashed in `state_hash()`.
     pub rite_records: Vec<RiteRecord>,
+    /// Loop 4 (`09` Part II): Tier-2 Offering Bowl payout mask (bit i =
+    /// town i; +15 credits once per player per town while thread VI
+    /// holds capstone resonance). Hashed in `state_hash()`; bots never
+    /// claim (Q9-7).
+    pub tier2_bowls_claimed: u8,
+    /// Loop 4 (`09` Part II): capstone signpost payout mask (bit i =
+    /// thread i; +25 XP / +10 credits once per player per thread once
+    /// the thread arms). Hashed in `state_hash()`; bots never claim
+    /// (Q9-7).
+    pub capstone_claimed: u8,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).

@@ -145,6 +145,14 @@ const TOWN_MOOD_STYLE = {
   Grieving: { wash: "rgba(123,47,191,0.12)",  alpha: 0.75 },
   Silent:   { wash: "rgba(120,120,120,0.12)", alpha: 0.6 },
 };
+// Loop 4 (09 Part II): each town's primary interlocking thread (mirrors
+// crates/sim ambient_npcs.rs town_thread_idx) — used to gate the Whispering
+// Signpost capstone golden halo on that thread's resonance reaching 6.
+const TOWN_THREAD_IDX = {
+  KorenRootMarket: 3, MokrayaZvonnitsa: 1, RzhavayaVetka: 5,
+  GromovoyOutpost: 2, BanyaBeloyBerezy: 0, KuryachyaKhromushka: 4,
+  SolyanoyDvor: 5, UgolnoyePrilogie: 0,
+};
 
 function now0() { return performance.now(); }
 
@@ -259,7 +267,7 @@ export class Renderer {
     if (opts.ghost) this._ghost(ctx, opts.ghost, state);
     // TELEGRAPH LAYER (top visual priority): boss decals, domino falls,
     // parry flash — painted above every `lighter` aura.
-    this._telegraphDecals(ctx, shake, now);
+    this._telegraphDecals(ctx, shake, now, state);
     this._dominoFalls(ctx, shake, now);
     this._parryFx(ctx, shake, now);
     if (particles) { ctx.save(); ctx.translate(-this.camera.x + this.w / 2 + shake.x, -this.camera.y + this.h / 2 + shake.y); particles.draw(ctx); ctx.restore(); }
@@ -1589,11 +1597,23 @@ export class Renderer {
   _offeringBowl(ctx, e, s, town, now, state) {
     const t = now * 0.001;
     const acc = TOWN_ACCENT[town] ?? "#d9c48a";
+    // Loop 4 (09 Part II): Thread VI resonance ≥ 6 unlocks tier-2 bowls —
+    // a warm golden rim glow around the basin.
+    const tier2 = (state?.climate?.thread_resonance?.[5] ?? 0) >= 6;
     // Ground shadow
     ctx.fillStyle = "rgba(0,0,0,0.25)";
     ctx.beginPath(); ctx.ellipse(s.x, s.y + 14, 20, 7, 0, 0, 6.284); ctx.fill();
     // Warm bowl aura
     this._queueAura(s.x, s.y - 6, 24, this._hexA(acc, 0.14));
+    if (tier2) {
+      // Tier-2 bowl: warm golden rim glow (additive breathing ellipse).
+      const glow = 0.45 + 0.25 * Math.abs(Math.sin(t * 3.14)); // 1 Hz breath
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(255,215,0,${glow.toFixed(2)})`; ctx.lineWidth = 2.5;
+      ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 12 * glow;
+      ctx.beginPath(); ctx.ellipse(s.x, s.y - 2, 19, 10, 0, 0, 6.284); ctx.stroke();
+      ctx.restore();
+    }
     ctx.save();
     // Low stone plinth
     ctx.fillStyle = "#5a5a52"; ctx.strokeStyle = "#3a3a34"; ctx.lineWidth = 1.6;
@@ -1648,11 +1668,27 @@ export class Renderer {
   _whisperingSignpost(ctx, e, s, town, now, state) {
     const t = now * 0.001;
     const acc = TOWN_ACCENT[town] ?? "#d9c48a";
+    // Loop 4 capstone signposts (09 Part II): when the town's primary
+    // thread's match-wide resonance reaches 6, the thread's capstone
+    // signpost carries a golden halo.
+    const capstone = (state?.climate?.thread_resonance?.[TOWN_THREAD_IDX[town] ?? -1] ?? 0) >= 6;
     // Ground shadow
     ctx.fillStyle = "rgba(0,0,0,0.25)";
     ctx.beginPath(); ctx.ellipse(s.x, s.y + 16, 16, 6, 0, 0, 6.284); ctx.fill();
     // Faint whisper aura
     this._queueAura(s.x, s.y - 16, 26, this._hexA(acc, 0.10));
+    if (capstone) {
+      // Golden capstone halo: 0.5 Hz breathing ring + a soft additive crown
+      // around the post head.
+      const glow = 0.55 + 0.35 * Math.abs(Math.sin(t * 3.14));
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `rgba(255,215,0,${(0.75 * glow).toFixed(2)})`; ctx.lineWidth = 2;
+      ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 10 * glow;
+      ctx.beginPath(); ctx.arc(s.x, s.y - 22, 26, 0, 6.284); ctx.stroke();
+      ctx.strokeStyle = `rgba(255,249,196,${(0.4 * glow).toFixed(2)})`; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(s.x, s.y - 22, 31, 0, 6.284); ctx.stroke();
+      ctx.restore();
+    }
     ctx.save();
     // Weathered post: leaning split grain silhouette
     ctx.strokeStyle = "#5a4a2a"; ctx.lineWidth = 5; ctx.lineCap = "round";
@@ -1774,8 +1810,11 @@ export class Renderer {
   // -- Living-world procedural renderers (03 §6.4–6.5 / 04 Part 2) --------
 
   /** TELEGRAPH LAYER (top priority, Erratum #5): cone / ring / diamond /
-   *  charge decals fill over `fill` seconds then flash. */
-  _telegraphDecals(ctx, shake, now) {
+   *  charge decals fill over `fill` seconds then flash. Thread III of the
+   *  six interlocking threads (09 Part II, resonance ≥ 3) adds one crisp
+   *  cyan-gold outer parry-clarity ring — the defrauded lightning frame. */
+  _telegraphDecals(ctx, shake, now, state) {
+    const clarity = (state?.climate?.thread_resonance?.[2] ?? 0) >= 3;
     for (const d of this.decals) {
       const s = this.worldToScreen(d.x, d.y, shake);
       if (s.x < -200 || s.x > this.w + 200 || s.y < -200 || s.y > this.h + 200) continue;
@@ -1799,6 +1838,14 @@ export class Renderer {
       // fill sweep arc (the timing read)
       if (!flash) { ctx.beginPath(); ctx.arc(s.x, s.y, r * 0.9, -1.5708, -1.5708 + prog * 6.284);
         ctx.strokeStyle = `rgba(255,215,0,${(0.35 + 0.4 * prog).toFixed(2)})`; ctx.lineWidth = 2; ctx.stroke(); }
+      // Thread III (≥ 3): crisp cyan-gold outer parry-clarity pulse ring —
+      // the extra visual frame that makes the timing window readable.
+      if (clarity) {
+        const pulse = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.02));
+        ctx.strokeStyle = `rgba(64,224,208,${(0.65 * pulse).toFixed(2)})`; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(s.x, s.y, r + 7, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,215,0,${(0.35 * pulse).toFixed(2)})`; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(s.x, s.y, r + 10, 0, 6.284); ctx.stroke(); }
       ctx.restore(); } }
 
   /** Domino Timber telegraph shadows (tilting ellipse under the fall line). */

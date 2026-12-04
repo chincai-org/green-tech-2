@@ -27,7 +27,23 @@ const TOWN_MOOD_TINTS = {
   Bracing: "rgba(160,216,234,0.6)",
   Grieving: "rgba(123,47,191,0.5)",
   Silent: "rgba(150,150,150,0.5)",
-};;
+};
+// Loop 4 (09 Part II, Thread VI ≥ 3): Koschei's Rail-Scar band (SW/S/SE
+// claw) — the rust tint appears across the dead Fiery River Line territory
+// once the Deathless' accounting thread resonates. Tile bands mirror
+// `09` §1.2 region 7 exactly.
+const RAIL_SCAR_RUST = "rgba(194,133,74,0.20)";
+function railScarRects(gridWidth) {
+  const px = (t) => (t / gridWidth) * MINIMAP_SIZE;
+  // (12≤tx<56 ∧ 160≤ty<308) — SW claw
+  // (256≤ty<308 ∧ 12≤tx<308) — S band
+  // (256≤tx<308 ∧ 160≤ty<256) — SE claw
+  return [
+    { x: px(12), y: px(160), w: px(56) - px(12), h: px(308) - px(160) },
+    { x: px(12), y: px(256), w: px(308) - px(12), h: px(308) - px(256) },
+    { x: px(256), y: px(160), w: px(308) - px(256), h: px(256) - px(160) },
+  ];
+};
 
 export class Minimap {
   constructor(canvasId = "minimap-canvas") {
@@ -187,6 +203,16 @@ export class Minimap {
     if (carbon > 600) {
       ctx.fillStyle = `hsla(8, 85%, 45%, ${Math.min(0.5, (carbon - 600) / 800)})`;
       ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+    }
+
+    // Thread VI (09 Part II, Loop 4): resonance ≥ 3 paints a subtle warm
+    // rust tint across Koschei's Rail-Scar band (the SW/S/SE claw) before
+    // any town or radar marker, so pins still read on top.
+    if ((climateState?.thread_resonance?.[5] ?? 0) >= 3) {
+      ctx.save();
+      ctx.fillStyle = RAIL_SCAR_RUST;
+      for (const r of railScarRects(this.gridWidth)) ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.restore();
     }
 
     // Subtle quadrant grid (tactical reference lines) mapped onto the canvas.

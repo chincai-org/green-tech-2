@@ -90,6 +90,19 @@ export class AudioEngine {
     this.listenerY = y;
   }
 
+  /** Loop 4 (09 Part II, Thread V ≥ 3): the Silent Choir's hidden key —
+   *  while the listener stands inside MarshHollows (tx 156..256, ty 156..256
+   *  of the 64-unit tile grid), war-banner audio is muted into peaceful
+   *  quiet. Marsh bounds mirror the spec band; main.js calls this every
+   *  frame right after setListener. */
+  setMarshQuiet(quiet) {
+    this.marshQuiet = !!quiet;
+  }
+  _inMarsh(x, y) {
+    const tx = x / 64, ty = y / 64;
+    return tx >= 156 && tx < 256 && ty >= 156 && ty < 256;
+  }
+
   _osc(type, freq, start, dur, gain, freqEnd = null) {
     if (!this.ctx || !this.enabled) return;
     const o = this.ctx.createOscillator();
@@ -162,6 +175,14 @@ export class AudioEngine {
    *  evolve, boss, turret, class abilities. Optional world-space (x, y) enables
    *  distance attenuation + stereo panning relative to the listener. */
   playCue(cue, x = null, y = null) {
+    // Thread V (09 Part II): boss war-horn cues fall silent inside the marsh
+    // (the drowned choir sings in one hidden key). Telemetry still records
+    // the drop so playtest traces stay honest.
+    if (cue === "boss_alert" && this.marshQuiet && this._inMarsh(this.listenerX, this.listenerY)) {
+      T.recordAudioCue(cue);
+      T.recordAudioDropped();
+      return;
+    }
     T.recordAudioCue(cue);
     if (this.muted) { T.recordAudioDropped(); return; }
     if (!this.ctx || !this.enabled || this.ctx.state !== "running") { T.recordAudioDropped(); return; }

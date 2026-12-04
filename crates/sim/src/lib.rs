@@ -40,6 +40,7 @@ pub mod quest_shrines;
 pub mod relics;
 pub mod rng;
 pub mod strains;
+pub mod threads;
 pub mod towns;
 pub mod world_memory;
 pub mod world_npcs;
@@ -454,6 +455,8 @@ impl World {
                 almanac_mask: 0,
                 idle_secs: 0.0,
                 rite_records: Vec::new(),
+                tier2_bowls_claimed: 0,
+                capstone_claimed: 0,
             },
         );
         player_id
@@ -740,6 +743,23 @@ impl World {
             },
         );
         self.displace_overlapping_bodies(x, y, TILE_SIZE * 0.5, id);
+        // Loop 4 (`09` Part II): planting in the frontier claws feeds the
+        // threads — a sapling in the Sunken Salt-Flats rings the Salt &
+        // Bell (II); a sapling in Koschei's Rail-Scar or the Ashen
+        // Clearings seeds the Turncoat Seed (IV). Human-only (Q9-7; the
+        // raiser checks).
+        if let Some(pid) = owner {
+            let thread = match cryptids::biome_at(self.seed, tx, ty) {
+                cryptids::Biome::SunkenSaltFlats => Some(threads::THREAD_SALT_BELL),
+                cryptids::Biome::RailScar | cryptids::Biome::AshenClearings => {
+                    Some(threads::THREAD_TURNCOAT_SEED)
+                }
+                _ => None,
+            };
+            if let Some(t) = thread {
+                threads::raise_thread_for_human(self, pid, t);
+            }
+        }
         Some(id)
     }
 
@@ -1737,6 +1757,10 @@ impl World {
             for r in &p.rite_records {
                 r.state_hash(&mut h);
             }
+            // Loop 4 claim masks (`09` Part II): tier-2 bowl and capstone
+            // signpost payouts.
+            h.write_u8(p.tier2_bowls_claimed);
+            h.write_u8(p.capstone_claimed);
         }
         for e in self.entities_iter() {
             h.write_u64(e.id);

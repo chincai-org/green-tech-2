@@ -212,10 +212,34 @@ const SIGNPOST_TIERS = {
     "“THE CAPSTONE IS ARMED: BRING THE SIXTH ECHO TO THE HEARTLAND, AND THE GROVE WILL ANSWER IN KIND.”",
   ],
 };
+// Loop 4 (09 Part II): six interlocking threads unlock extra murmur depth
+// via match-wide resonance (ClimateStateDto.thread_resonance[6], stored on
+// the hud by update()). Thread I (>= 3) adds a fire & debt line to every
+// town pool; Thread II (>= 3) deepens Thunder-Ridge (Gromovoy Outpost)
+// lines with the sea & storm correspondence.
+const FIRE_DEBT_DEPTH = [
+  "“Every fire here is a loan, little seed — warmth billed by the hour, and the Guild holds the meter.”",
+  "“Mind the kiln tonight. The heat is counted, and the counting never stops.”",
+];
+const SEA_STORM_DEPTH = [
+  "“Salt rides the thunder now. The sea keeps every bell the ridge has lost — and it wants them back.”",
+];
+// Thread IV (>= 3): warm murmur pools unlock EARLY across all towns (before
+// the town's own echo_level reaches 3).
+const WARM_MURMURS = [
+  "“Come in, come in — the kettle's still warm. Plant something before you go, won't you?”",
+  "“You've the look of a seed-carrier. The scar forgives, given time and patience.”",
+  "“It's a soft evening — even the turnips are smiling. Sit a while.”",
+  "“Good earth under your boots tonight. Spend it on something that grows.”",
+];
+// Thunder-Ridge town (crates/sim ambient_npcs.rs town_thread_idx neighbors:
+// the ridge lines the salt bells answer).
+const THUNDER_RIDGE_TOWN = "GromovoyOutpost";
 
 /** Compose the dialogue line for a TownDialogue event (client-side text
- *  only — the server sends indexes, never strings). */
-function townDialogueLine(ev) {
+ *  only — the server sends indexes, never strings). `res` is the live
+ *  match-wide thread resonance ([u8; 6], 09 Part II) or null. */
+function townDialogueLine(ev, res) {
   const echo = ev.echo_level ?? 0;
   const idx = ev.pool_idx ?? 0;
   if (ev.is_signpost) {
@@ -228,7 +252,24 @@ function townDialogueLine(ev) {
   const pool = MURMUR_POOLS[ev.mood] ?? MURMUR_POOLS.Weary;
   // Echo ≥ 3 deepens the murmur into the town's conspiracy thread (09 §1.4).
   if (echo >= 3 && ev.mood !== "Silent") return DEEP_MURMURS[idx % DEEP_MURMURS.length];
+  // Thread IV (>= 3): warm murmur pool unlocked earlier across all towns
+  // (09 Part II) — the warmth arrives before the town's own echo deepens.
+  if ((res?.[3] ?? 0) >= 3 && ev.mood !== "Silent") return WARM_MURMURS[idx % WARM_MURMURS.length];
   return pool[idx % pool.length];
+}
+
+/** Loop 4 (09 Part II) extra depth lines under the murmur: Thread I
+ *  (resonance ≥ 3) appends a fire & debt line to every town pool; Thread II
+ *  (≥ 3) appends the sea & storm correspondence to Thunder-Ridge lines.
+ * Signposts and Silent towns never carry the depth voice. */
+function threadDepthLines(ev, res) {
+  if (ev.is_signpost || ev.mood === "Silent") return [];
+  const idx = ev.pool_idx ?? 0;
+  const lines = [];
+  if ((res?.[0] ?? 0) >= 3) lines.push(FIRE_DEBT_DEPTH[idx % FIRE_DEBT_DEPTH.length]);
+  if ((res?.[1] ?? 0) >= 3 && ev.town === THUNDER_RIDGE_TOWN)
+    lines.push(SEA_STORM_DEPTH[idx % SEA_STORM_DEPTH.length]);
+  return lines;
 }
 
 /** 24×24 procedural portrait for the town dialogue card (folkloric
@@ -342,6 +383,10 @@ export class HudController {
 
   update(selfState, climateState, selectedSlot, entities) {
     if (!selfState) return;
+    // Loop 4 (09 Part II): live match-wide thread resonance [0..=6] x 6,
+    // read by showTownDialogue when a TownDialogue arrives.
+    this._threadResonance = Array.isArray(climateState?.thread_resonance)
+      ? climateState.thread_resonance : null;
     this._updateDeathBanner(selfState);
     this._setBar("resources", `${selfState.wood} 🪵`, `| ${selfState.biomass} 🌿 | ${selfState.carbon_credits ?? 0} ⚗`, Math.min(100, (selfState.wood / 500) * 100));
     this._setBar("carbon-emmision", `${Math.round(climateState?.carbon ?? 500)}/1000`,
@@ -790,13 +835,25 @@ export class HudController {
     if (!box) return;
     const town = TOWN_DISPLAY[ev.town] ?? String(ev.town ?? "");
     const speaker = TOWN_SPEAKER_NAMES[ev.speaker] ?? TOWN_SPEAKER_NAMES.prettify?.(ev.speaker) ?? String(ev.speaker ?? "");
-    const line = townDialogueLine(ev);
+    // Loop 4 (09 Part II): the live resonance table, carried on the event or
+    // stored on the hud by update() (last ClimateStateDto.thread_resonance).
+    const res = Array.isArray(ev.thread_resonance) ? ev.thread_resonance : this._threadResonance;
+    const line = townDialogueLine(ev, res);
     box.classList.remove("hidden", "blessed");
     document.getElementById("quest-dialogue-portrait").innerHTML = townPortraitSvg(ev);
     document.getElementById("quest-dialogue-title").textContent =
       ev.is_signpost ? `${town} — Whispering Signpost` : `${speaker} · ${town}`;
     const riddle = document.getElementById("quest-riddle");
     riddle.textContent = line;
+    // Loop 4 thread depth (09 Part II): Thread I (>= 3) fire & debt line on
+    // every town pool, Thread II (>= 3) the sea & storm correspondence on
+    // Thunder-Ridge lines — rendered as inherited-style sub-lines under the
+    // murmur (signposts and Silent towns never carry the depth voice).
+    for (const extra of threadDepthLines(ev, res)) {
+      const sub = document.createElement("div");
+      sub.textContent = extra;
+      riddle.appendChild(sub);
+    }
     // Torn signpost riddles read weather-chewed: sp letterspacing + fade
     // (restored tiers read crisp and full-weight).
     riddle.style.letterSpacing = ev.is_signpost && (ev.echo_level ?? 0) < 3 ? "0.12em" : "";

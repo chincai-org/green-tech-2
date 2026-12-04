@@ -27,6 +27,7 @@ use green_tech_protocol::{
 
 use crate::entities::EntityBody;
 use crate::grid;
+use crate::threads;
 use crate::world_memory::{QuestEcho, WorldMemory};
 use crate::World;
 
@@ -244,6 +245,33 @@ pub fn handle_town_commune(w: &mut World, player_id: PlayerId, target_id: Entity
                 echo_level,
                 is_signpost: true,
             });
+            // Capstone Signpost (`09` Part II): at resonance >= 6 the
+            // thread's capstone signpost arms — communing with it pays
+            // +25 XP and +10 Carbon Credits, once per player per thread
+            // (the `capstone_claimed` bitmask on `Player`).
+            if echo_level >= 6
+                && w.players.get(&player_id).map(|p| !p.is_bot).unwrap_or(false)
+            {
+                let bit = 1u8 << thread;
+                let claimed = w
+                    .players
+                    .get(&player_id)
+                    .map(|p| p.capstone_claimed)
+                    .unwrap_or(0);
+                if claimed & bit == 0 {
+                    if let Some(p) = w.players.get_mut(&player_id) {
+                        p.capstone_claimed |= bit;
+                        p.credits += 10.0;
+                    }
+                    w.grant_xp_to(player_id, 25);
+                    w.pending_events.push(GameEventDto::FloatingText {
+                        x: nx,
+                        y: ny - 20.0,
+                        text: "+25 XP +10 \u{2697} CAPSTONE".into(),
+                        color: "#ffd700".into(),
+                    });
+                }
+            }
             true
         }
         EntityKind::OfferingBowl(town) => {
@@ -280,15 +308,40 @@ pub fn handle_town_commune(w: &mut World, player_id: PlayerId, target_id: Entity
             };
             if let Some(reward_kind) = reward_kind {
                 // Pulse the town's primary thread echo (its own 90 s
-                // anti-farm cooldown applies, `09` §1.4).
+                // anti-farm cooldown applies, `09` §1.4). Loop 4: the
+                // canonical raiser also announces tier crossings (3 / 6).
                 let thread = town_thread_idx(town);
-                let tick = w.tick;
-                w.quest_echo.raise(thread, tick);
+                threads::raise_thread_for_human(w, player_id, thread);
                 w.pending_events.push(GameEventDto::OfferingAccepted {
                     player_id,
                     town,
                     reward_kind,
                 });
+                // Tier-2 Offering Bowls (`09` Part II, thread VI at
+                // capstone): the offering also pays +15 Carbon Credits,
+                // once per player per town (`tier2_bowls_claimed`).
+                if w.quest_echo.resonance[threads::THREAD_ACCOUNTING] >= 6
+                    && w.players.get(&player_id).map(|p| !p.is_bot).unwrap_or(false)
+                {
+                    let bit = 1u8 << town.index() as u8;
+                    let claimed = w
+                        .players
+                        .get(&player_id)
+                        .map(|p| p.tier2_bowls_claimed)
+                        .unwrap_or(0);
+                    if claimed & bit == 0 {
+                        if let Some(p) = w.players.get_mut(&player_id) {
+                            p.tier2_bowls_claimed |= bit;
+                            p.credits += 15.0;
+                        }
+                        w.pending_events.push(GameEventDto::FloatingText {
+                            x: nx,
+                            y: ny - 20.0,
+                            text: "+15 \u{2697} TIER-II BOWL".into(),
+                            color: "#ffd700".into(),
+                        });
+                    }
+                }
             }
             true
         }
@@ -316,6 +369,7 @@ fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::World;
+    use crate::world_memory::ECHO_COOLDOWN_TICKS;
     use green_tech_protocol::{
         AmbientNpcKind, ClientMsg, EntityKind, GameEventDto, TownId, UnlockedPipsDto,
     };
@@ -822,5 +876,106 @@ mod tests {
             c.step(&[]);
         }
         assert_ne!(a.state_hash(), c.state_hash());
+    }
+
+    /// Tier-2 Offering Bowls + capstone signposts (`09` Part II, Loop 4):
+    /// with thread VI at capstone an offering pays +15 credits once per
+    /// player per town; with a town's thread armed, its signpost pays
+    /// +25 XP / +10 credits once per player per thread.
+    #[test]
+    fn tier2_bowl_and_capstone_signpost_grants() {
+        let mut w = World::new(0x7CAF);
+        let (pid, eid) = w.add_human_player(
+            "Capstoneer".into(),
+            100,
+            UnlockedPipsDto::default(),
+            Default::default(),
+            false,
+        );
+
+        // Tier-2 bowl: arm thread VI (Koschei's Accounting) at capstone.
+        w.quest_echo.resonance[threads::THREAD_ACCOUNTING] = 6;
+        let bowl_eid = w
+            .entities_iter()
+            .find(|e| matches!(e.kind, EntityKind::OfferingBowl(_)))
+            .map(|e| e.id)
+            .unwrap();
+        let town = match w.entity(bowl_eid).unwrap().kind {
+            EntityKind::OfferingBowl(t) => t,
+            _ => unreachable!(),
+        };
+        let (bx, by) = w.entity(bowl_eid).map(|e| (e.x, e.y)).unwrap();
+        {
+            let e = w.entity_mut(eid).unwrap();
+            e.x = bx;
+            e.y = by + TILE_SIZE;
+        }
+        {
+            let p = w.player_mut(pid).unwrap();
+            p.wood = 50;
+            p.credits = 100.0;
+        }
+        w.tick = 40_000; // off any raise cooldown bookkeeping
+        assert!(handle_town_commune(&mut w, pid, bowl_eid));
+        let credits_after_first = w.player(pid).unwrap().credits;
+        assert!((credits_after_first - 115.0).abs() < 1e-6, "+15 tier-2 credits");
+        // Claiming is once per player per town: a second offering pays
+        // only the standard offering path (no second +15).
+        w.tick += ECHO_COOLDOWN_TICKS + 1;
+        assert!(handle_town_commune(&mut w, pid, bowl_eid));
+        assert!(
+            (w.player(pid).unwrap().credits - credits_after_first).abs() < 1e-6,
+            "tier-2 payout is once per town"
+        );
+        assert_ne!(w.player(pid).unwrap().tier2_bowls_claimed, 0);
+
+        // Capstone signpost: arm the bowl town's thread and commune with
+        // its Whispering Signpost (+25 XP, +10 credits, once per thread).
+        let thread = town_thread_idx(town);
+        w.quest_echo.resonance[thread] = 6;
+        let post_eid = w
+            .entities_iter()
+            .find(|e| e.kind == EntityKind::WhisperingSignpost(town))
+            .map(|e| e.id)
+            .unwrap();
+        let (sx, sy) = w.entity(post_eid).map(|e| (e.x, e.y)).unwrap();
+        {
+            let e = w.entity_mut(eid).unwrap();
+            e.x = sx;
+            e.y = sy + TILE_SIZE;
+        }
+        let xp_before = w.player(pid).unwrap().xp;
+        let credits_before = w.player(pid).unwrap().credits;
+        assert!(handle_town_commune(&mut w, pid, post_eid));
+        assert_eq!(w.player(pid).unwrap().xp, xp_before + 25, "+25 XP");
+        assert!((w.player(pid).unwrap().credits - credits_before - 10.0).abs() < 1e-6);
+        assert_ne!(w.player(pid).unwrap().capstone_claimed, 0);
+        // Once per player per thread: a second commune pays nothing.
+        assert!(handle_town_commune(&mut w, pid, post_eid));
+        assert_eq!(w.player(pid).unwrap().xp, xp_before + 25);
+        assert!((w.player(pid).unwrap().credits - credits_before - 10.0).abs() < 1e-6);
+
+        // Below capstone (< 6) the signpost pays nothing extra.
+        w.quest_echo.resonance[(thread + 1) % 6] = 5;
+        let other = TownId::ALL
+            .iter()
+            .copied()
+            .find(|t| town_thread_idx(*t) == (thread + 1) % 6 && *t != town)
+            .unwrap();
+        let other_post = w
+            .entities_iter()
+            .find(|e| e.kind == EntityKind::WhisperingSignpost(other))
+            .map(|e| e.id)
+            .unwrap();
+        let (ox, oy) = w.entity(other_post).map(|e| (e.x, e.y)).unwrap();
+        {
+            let e = w.entity_mut(eid).unwrap();
+            e.x = ox;
+            e.y = oy + TILE_SIZE;
+        }
+        let (xp2, credits2) = (w.player(pid).unwrap().xp, w.player(pid).unwrap().credits);
+        assert!(handle_town_commune(&mut w, pid, other_post));
+        assert_eq!(w.player(pid).unwrap().xp, xp2, "resonance 5: no capstone");
+        assert!((w.player(pid).unwrap().credits - credits2).abs() < 1e-6);
     }
 }

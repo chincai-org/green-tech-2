@@ -123,6 +123,10 @@ pub enum DirectorCommand {
         player_id: PlayerId,
         shrine: QuestShrineKind,
     },
+    /// Sets a thread's match-wide resonance directly (clamped to the
+    /// 0..=6 capstone band) for scripted audits of the six interlocking
+    /// threads (`09` Part II, Loop 4).
+    RaiseThread { thread: u8, level: u8 },
 }
 
 /// Result of applying one [`DirectorCommand`].
@@ -554,6 +558,19 @@ impl World {
                     return Err("quest_already_completed".to_string());
                 }
                 self.director_complete_quest(player_id, shrine)
+            }
+            DirectorCommand::RaiseThread { thread, level } => {
+                let idx = thread as usize;
+                if idx >= 6 {
+                    return Err("no_thread".to_string());
+                }
+                let level = level.min(6);
+                self.quest_echo.resonance[idx] = level;
+                Ok(DirectorOutcome {
+                    summary: format!("set thread {idx} resonance to {level}"),
+                    x: None,
+                    y: None,
+                })
             }
         }
     }
@@ -1078,6 +1095,32 @@ mod tests {
             .apply_director(DirectorCommand::CompleteQuest {
                 player_id: pid,
                 shrine: QuestShrineKind::DrownedBell,
+            })
+            .is_err());
+    }
+    #[test]
+    fn director_raise_thread() {
+        let (mut w, _pid) = world_with_human();
+        w.apply_director(DirectorCommand::RaiseThread {
+            thread: 2,
+            level: 9,
+        })
+        .unwrap();
+        assert_eq!(
+            w.quest_echo.resonance[2], 6,
+            "levels clamp to the capstone band"
+        );
+        w.apply_director(DirectorCommand::RaiseThread {
+            thread: 0,
+            level: 3,
+        })
+        .unwrap();
+        assert_eq!(w.quest_echo.resonance[0], 3);
+        // Out-of-range thread index is rejected.
+        assert!(w
+            .apply_director(DirectorCommand::RaiseThread {
+                thread: 6,
+                level: 3,
             })
             .is_err());
     }

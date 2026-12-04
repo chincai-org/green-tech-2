@@ -20,7 +20,7 @@ use crate::grid::{self, tile_center};
 use crate::World;
 use crate::TargetEntry;
 use crate::{ai_bots, ai_lumberjacks, almanac_buffs, ambient_npcs, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
-    pathfind, strains};
+    pathfind, strains, threads};
 
 /// The 12 cryptid kinds in canonical order (deterministic spawn evaluation).
 fn cryptid_kinds() -> [green_tech_protocol::CryptidKind; 12] {
@@ -917,6 +917,10 @@ impl World {
                     x: px,
                     y: py,
                 });
+                // Loop 4 (`09` Part II, thread III): every human parry
+                // feeds the Stolen Lightning's echo (bot-inert, Q9-7; the
+                // raiser checks).
+                threads::raise_thread_for_human(self, player_id, threads::THREAD_LIGHTNING);
                 // Q-4 Storm Stone hook (`06` §4.2): parries within 6 tiles
                 // of the stone count toward stage II.
                 let mut quests = std::mem::take(&mut self.quests);
@@ -2139,6 +2143,20 @@ impl World {
             }
             self.grant_xp_to(pid, lumberjack_kill_xp(kind));
             self.record_kill_streak(pid);
+        }
+        // Loop 4 (`09` Part II): boss-faction kills feed the threads — a
+        // slain Pyro-Sawyer bills the Debt of Warmth (I); Bulldozer Mechs,
+        // the CEO Polluter and the Mega-Lumberjack feed Koschei's
+        // Accounting (VI). Human-only (Q9-7; the raiser checks).
+        let thread = match kind {
+            EntityKind::PyroSawyer => Some(threads::THREAD_WARMTH),
+            EntityKind::BulldozerMech
+            | EntityKind::CeoPolluterBoss
+            | EntityKind::MegaLumberjack => Some(threads::THREAD_ACCOUNTING),
+            _ => None,
+        };
+        if let (Some(t), Some(pid)) = (thread, credited) {
+            threads::raise_thread_for_human(self, pid, t);
         }
         // Juicy kill feedback: golden loot floating text + leaf burst.
         self.pending_events.push(GameEventDto::FloatingText {
@@ -3555,6 +3573,34 @@ impl World {
         self.step_chains_and_style();
         self.step_deaths_and_heat();
         self.step_fever_objectives();
+
+        // Loop 4 (`09` Part II): shrine stage clears feed their thread's
+        // echo — DrownedBell -> Salt & Bell (II), StormStone -> Stolen
+        // Lightning (III), AntlerGate -> Turncoat Seed (IV), WeepingFont
+        // -> Silent Choir (V). Event-driven so the commune path and the
+        // Director's quest commands converge in one deterministic hook.
+        let stage_clears: Vec<(PlayerId, QuestShrineKind)> = self
+            .pending_events
+            .iter()
+            .filter_map(|ev| match ev {
+                GameEventDto::QuestStageCleared { player_id, quest, .. } => {
+                    Some((*player_id, *quest))
+                }
+                _ => None,
+            })
+            .collect();
+        for (pid, quest) in stage_clears {
+            let thread = match quest {
+                QuestShrineKind::DrownedBell => Some(threads::THREAD_SALT_BELL),
+                QuestShrineKind::StormStone => Some(threads::THREAD_LIGHTNING),
+                QuestShrineKind::AntlerGate => Some(threads::THREAD_TURNCOAT_SEED),
+                QuestShrineKind::WeepingFont => Some(threads::THREAD_SILENT_CHOIR),
+                _ => None,
+            };
+            if let Some(t) = thread {
+                threads::raise_thread_for_human(self, pid, t);
+            }
+        }
 
         StepEvents {
             events: std::mem::take(&mut self.pending_events),
@@ -7433,6 +7479,9 @@ impl World {
             // pure function of the active climate event + world memory.
             self.towns
                 .evaluate_moods(self.climate.active_event, &self.world_memory);
+            // Loop 4 (`09` Part II): 1 Hz thread upkeep — idle resonance
+            // decays 1 bit / 2 min (`QuestEcho`).
+            threads::step_threads_1hz(self);
             // Catastrophe justice ledger (Erratum #3): accumulate each
             // player's standing structure emission share (Mortars count
             // double; walls/stations count their base share).
@@ -7848,6 +7897,9 @@ impl World {
         // Loop 2 (`09` §1.3): live per-town moods from the TownDirector
         // (evaluated at 1 Hz in `step`).
         climate.town_moods = self.towns.moods_array();
+        // Loop 4 (`09` Part II): live per-thread resonance from
+        // `QuestEcho` (the six interlocking threads' meters).
+        climate.thread_resonance = self.quest_echo.resonance;
 
         Some(ServerMsg::Snapshot {
             tick: self.tick,

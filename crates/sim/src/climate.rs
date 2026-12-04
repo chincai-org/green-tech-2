@@ -166,6 +166,10 @@ impl Climate {
             // default covers direct `to_dto` calls (tests, non-snapshot
             // telemetry).
             town_moods: [TownMood::Bloom; 8],
+            // Loop 4 (`09` Part II): `World::snapshot_for` overwrites this
+            // with the live per-thread resonance from `QuestEcho`; the
+            // neutral default covers direct `to_dto` calls.
+            thread_resonance: [0; 6],
         }
     }
 }
