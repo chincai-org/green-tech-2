@@ -224,43 +224,66 @@ pub fn charm_duration(charm: CharmId) -> Option<u64> {
     }
 }
 
-/// Lightweight deterministic biome gate (`03` §3.1): a pure function of
-/// the world seed and position — Coastal Fringe (outer 8-tile ring),
-/// Deep Grove (center-north), Marsh Hollows (center-south/east), Ashen
-/// Clearings (center-west).
+/// Lightweight deterministic biome gate (`03` §3.1 / `09` §1.1–1.2): a pure
+/// function of the world seed and position. The legacy 200×200 biome map
+/// is the Heartland, embedded at tile offset `(+56, +56)` inside the
+/// 320×320 grid; the three "claw" bands around it are the frontier
+/// regions (Thunder Ridge, Sunken Salt-Flats, Rail-Scar) and the 12-tile
+/// outer ring is the Coastal Fringe (the Sea Ring).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Biome {
     CoastalFringe,
     DeepGrove,
     MarshHollows,
     AshenClearings,
+    /// Perun's Thunder Ridge (NW/N claw, `09` §1.2 #5).
+    ThunderRidge,
+    /// The Sunken Salt-Flats (NE/E claw, `09` §1.2 #6).
+    SunkenSaltFlats,
+    /// Koschei's Rail-Scar (SW/S/SE claw, `09` §1.2 #7).
+    RailScar,
 }
 
+/// `biome_at_v2` (`09` §1.1–1.2): the 320×320 seven-region map.
 pub fn biome_at(seed: u64, tx: u16, ty: u16) -> Biome {
-    const W: u16 = crate::config::GRID_WIDTH;
-    const H: u16 = crate::config::GRID_HEIGHT;
-    // Outer ring: Coastal Fringe.
-    if tx < 8 || ty < 8 || tx >= W - 8 || ty >= H - 8 {
+    // 1. The Sea Ring (outer 12-tile coastal fringe).
+    if tx < 12 || ty < 12 || tx >= 308 || ty >= 308 {
         return Biome::CoastalFringe;
     }
-    // Interior quadrants (the seed only decorates boundaries; the split is
-    // fixed so replays are stable without extra state).
-    let mx = tx >= W / 2;
-    let my = ty >= H / 2;
-    match (mx, my) {
-        (false, false) => Biome::DeepGrove,
-        (true, true) => Biome::MarshHollows,
-        (true, false) => Biome::DeepGrove,
-        (false, true) => {
-            // South-west block: Ashen vs Marsh split by the seed's parity.
-            if seed.is_multiple_of(2) {
-                Biome::AshenClearings
-            } else {
-                Biome::MarshHollows
+    // 2. The Heartland: the legacy 200×200 biome map at offset (+56, +56)
+    //    (local coordinates lx = tx - 56, ly = ty - 56 in 0..200).
+    if (56..256).contains(&tx) && (56..256).contains(&ty) {
+        let lx = tx - 56;
+        let ly = ty - 56;
+        let mx = lx >= 100;
+        let my = ly >= 100;
+        return match (mx, my) {
+            (false, false) | (true, false) => Biome::DeepGrove,
+            (true, true) => Biome::MarshHollows,
+            (false, true) => {
+                // South-west block: Ashen vs Marsh split by the seed's parity.
+                if seed.is_multiple_of(2) {
+                    Biome::AshenClearings
+                } else {
+                    Biome::MarshHollows
+                }
             }
-        }
+        };
     }
-    // (seed perturbs nothing else — one spelling, one authority.)
+    // 5. Perun's Thunder Ridge (NW/N claw).
+    if ((12..56).contains(&tx) && (12..160).contains(&ty))
+        || ((12..56).contains(&ty) && (56..176).contains(&tx))
+    {
+        return Biome::ThunderRidge;
+    }
+    // 6. The Sunken Salt-Flats (NE/E claw).
+    if ((256..308).contains(&tx) && (12..176).contains(&ty))
+        || ((12..56).contains(&ty) && (176..256).contains(&tx))
+    {
+        return Biome::SunkenSaltFlats;
+    }
+    // 7. Koschei's Rail-Scar (SW/S/SE claw: everything else).
+    Biome::RailScar
 }
 
 /// Snapshot label for a cryptid entity (rendered as `"???"` until first
@@ -364,17 +387,37 @@ mod tests {
         ALL[i]
     }
 
-    /// The biome gate is a pure function of (seed, position).
+    /// The biome gate is a pure function of (seed, position) and covers all
+    /// seven 320×320 regions (`09` §1.1–1.2).
     #[test]
     fn biome_gate_is_pure() {
+        // The Sea Ring.
         assert_eq!(biome_at(7, 0, 0), Biome::CoastalFringe);
-        assert_eq!(biome_at(7, 195, 195), Biome::CoastalFringe);
-        assert_eq!(biome_at(7, 50, 50), Biome::DeepGrove);
-        assert_eq!(biome_at(7, 150, 150), Biome::MarshHollows);
-        assert_eq!(biome_at(7, 50, 50), biome_at(8, 50, 50));
+        assert_eq!(biome_at(7, 310, 310), Biome::CoastalFringe);
+        assert_eq!(biome_at(7, 160, 5), Biome::CoastalFringe);
+        // Perun's Thunder Ridge (NW/N claw).
+        assert_eq!(biome_at(7, 50, 50), Biome::ThunderRidge);
+        assert_eq!(biome_at(7, 30, 100), Biome::ThunderRidge);
+        assert_eq!(biome_at(7, 100, 30), Biome::ThunderRidge);
+        // The Sunken Salt-Flats (NE/E claw).
+        assert_eq!(biome_at(7, 300, 100), Biome::SunkenSaltFlats);
+        assert_eq!(biome_at(7, 200, 30), Biome::SunkenSaltFlats);
+        // Koschei's Rail-Scar (SW/S/SE claw).
+        assert_eq!(biome_at(7, 30, 300), Biome::RailScar);
+        assert_eq!(biome_at(7, 300, 300), Biome::RailScar);
+        assert_eq!(biome_at(7, 30, 250), Biome::RailScar);
+        // Heartland (legacy 200×200 at +56, +56).
+        assert_eq!(biome_at(7, 100, 100), Biome::DeepGrove);
+        assert_eq!(biome_at(7, 250, 100), Biome::DeepGrove);
+        assert_eq!(biome_at(7, 200, 200), biome_at(8, 200, 200));
+        assert_eq!(biome_at(8, 200, 200), Biome::MarshHollows);
+        assert_eq!(biome_at(7, 200, 200), Biome::MarshHollows);
+        // SW block flips on seed parity (same position).
+        assert_eq!(biome_at(8, 100, 200), Biome::AshenClearings);
+        assert_eq!(biome_at(7, 100, 200), Biome::MarshHollows);
         // Same seed ⇒ same biome everywhere (determinism).
-        for tx in (0..200).step_by(17) {
-            for ty in (0..200).step_by(23) {
+        for tx in (0..320).step_by(17) {
+            for ty in (0..320).step_by(23) {
                 assert_eq!(biome_at(42, tx, ty), biome_at(42, tx, ty));
             }
         }

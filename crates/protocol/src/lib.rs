@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 pub type EntityId = u64;
 pub type PlayerId = u64;
 
-/// Grid dimensions from `SPEC.md` §4.1 (200×200 tiles, 64 units/tile, 30 TPS).
-pub const GRID_WIDTH: u16 = 200;
-pub const GRID_HEIGHT: u16 = 200;
+/// Grid dimensions from `SPEC.md` §4.1 / `09` §1.1 (320×320 tiles, 64 units/tile,
+/// 30 TPS): the legacy 200×200 Heartland embedded at tile offset `(+56, +56)`.
+pub const GRID_WIDTH: u16 = 320;
+pub const GRID_HEIGHT: u16 = 320;
 pub const TILE_SIZE: f32 = 64.0;
 pub const TICK_RATE: u16 = 30;
 
@@ -4776,8 +4777,8 @@ mod tests {
 
     #[test]
     fn test_world_constants() {
-        assert_eq!(GRID_WIDTH, 200);
-        assert_eq!(GRID_HEIGHT, 200);
+        assert_eq!(GRID_WIDTH, 320);
+        assert_eq!(GRID_HEIGHT, 320);
         assert_eq!(TILE_SIZE, 64.0);
         assert_eq!(TICK_RATE, 30);
         assert_eq!(MAX_LEVEL, 30);

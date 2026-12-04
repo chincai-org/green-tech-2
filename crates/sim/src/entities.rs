@@ -8,7 +8,8 @@ use green_tech_protocol::{
 };
 use crate::config::*;
 use crate::{boss_theatre::BossPhase, chains::ComboChainState, chains::PlayerHeat,
-    momentum::MomentumChannel, relics::NeedleState, relics::RelicFrame};
+    momentum::MomentumChannel, relics::NeedleState, relics::RelicFrame,
+    world_memory::RiteRecord};
 
 /// Status effect timers (seconds remaining); `0.0` = inactive.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,6 +140,10 @@ pub struct Player {
     /// 08 §2.6). Derived from the input stream, not hashed (like the
     /// Blessing totals — derived state, 08 §1.3).
     pub idle_secs: f32,
+    /// Per-player rite tracking (`09` §1.4 `RiteRecord`, Loop 1): the
+    /// deterministic strain/hybrid/relic rite stage state. Default empty;
+    /// bots never progress a rite (Q9-7). Hashed in `state_hash()`.
+    pub rite_records: Vec<RiteRecord>,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).

@@ -595,9 +595,32 @@ export async function runPlaytest(options = {}) {
       const posAfterStop = { ...snaps.localPos };
 
       // --- Sprint phase (1.2s @ ~320 px/s) for client/server speed parity ---
+      // Pick the cardinal direction with the longest clear line-of-sight so
+      // a Rock or starter tree in +X doesn't wall-block the speed probe.
+      const BLOCKERS = new Set(["Rock", "Tree", "PoliceStation", "SwatBarracks", "EcoRangerOutpost", "SolarPanel", "VineWall", "PoisonThornWall", "EcoTurret", "SeedMortar"]);
+      const entsNow = (snaps.latestSnapshot()?.entities || []).filter((e) => e.id !== selfId && BLOCKERS.has(e.kind));
+      const dirs = [
+        { code: "KeyD", dx: 1, dy: 0 },
+        { code: "KeyA", dx: -1, dy: 0 },
+        { code: "KeyS", dx: 0, dy: 1 },
+        { code: "KeyW", dx: 0, dy: -1 },
+      ];
+      let bestDir = dirs[0];
+      let bestClear = -1;
+      for (const d of dirs) {
+        let minBlock = 9999;
+        for (const e of entsNow) {
+          const rx = e.x - snaps.localPos.x;
+          const ry = e.y - snaps.localPos.y;
+          const along = rx * d.dx + ry * d.dy;
+          const perp = Math.abs(rx * -d.dy + ry * d.dx);
+          if (along > 0 && perp < 64) minBlock = Math.min(minBlock, along);
+        }
+        if (minBlock > bestClear) { bestClear = minBlock; bestDir = d; }
+      }
       const sprintStartLocal = { ...snaps.localPos };
       const sprintStartServer = { ...latestRawServerSelf };
-      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: bestDir.code, bubbles: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "ShiftLeft", bubbles: true }));
       const sprintStartMs = performance.now();
       await new Promise((resolve) => {
@@ -609,7 +632,7 @@ export async function runPlaytest(options = {}) {
       const sprintEndServer = { ...latestRawServerSelf };
       const sprintEndLocal = { ...snaps.localPos };
       const sprintElapsedSec = (performance.now() - sprintStartMs) / 1000;
-      window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyD", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: bestDir.code, bubbles: true }));
       window.dispatchEvent(new KeyboardEvent("keyup", { code: "ShiftLeft", bubbles: true }));
 
       snaps.pushSnapshot = origPush;
@@ -622,6 +645,8 @@ export async function runPlaytest(options = {}) {
       const reverseFramesWhileWalking = frameDeltas.filter((dx) => dx < -0.05).length;
 
       const walkElapsedSec = 1.2;
+      const sprintClientDist = Math.hypot(sprintEndLocal.x - sprintStartLocal.x, sprintEndLocal.y - sprintStartLocal.y);
+      const sprintServerDist = Math.hypot(sprintEndServer.x - sprintStartServer.x, sprintEndServer.y - sprintStartServer.y);
       return {
         clientMovedPx: Number(clientMovedPx.toFixed(2)),
         serverMovedPx: Number(serverMovedPx.toFixed(2)),
@@ -632,8 +657,8 @@ export async function runPlaytest(options = {}) {
         reverseFramesWhileWalking,
         domMutationsPerSec: Number((domMutations / 1.85).toFixed(1)),
         hostileNearSpawn,
-        sprintClientPxPerSec: Number(((sprintEndLocal.x - sprintStartLocal.x) / sprintElapsedSec).toFixed(1)),
-        sprintServerPxPerSec: Number(((sprintEndServer.x - sprintStartServer.x) / sprintElapsedSec).toFixed(1)),
+        sprintClientPxPerSec: Number((sprintClientDist / sprintElapsedSec).toFixed(1)),
+        sprintServerPxPerSec: Number((sprintServerDist / sprintElapsedSec).toFixed(1)),
       };
     });
 
@@ -692,7 +717,7 @@ export async function runPlaytest(options = {}) {
       // 3. Chop nearest Tree and verify Wood + XP increase on hit
       g.selectSlot(null);
       const pNow = snaps.latestSelfPos();
-      const trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree");
+      const trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
       let chopTested = false;
       let xpDeltaOnChop = 0;
       let woodDeltaOnChop = 0;
@@ -701,10 +726,13 @@ export async function runPlaytest(options = {}) {
         trees.sort((a, b) => Math.hypot(a.x - pNow.x, a.y - pNow.y) - Math.hypot(b.x - pNow.x, b.y - pNow.y));
         const nearest = trees[0];
         const distToTree = Math.hypot(nearest.x - pNow.x, nearest.y - pNow.y);
-        if (distToTree > 170) {
-          const dx = (nearest.x - pNow.x) / distToTree;
-          const dy = (nearest.y - pNow.y) / distToTree;
-          for (let i = 0; i < 15; i++) {
+        if (distToTree > 75) {
+          for (let i = 0; i < 45; i++) {
+            const cur = snaps.latestSelfPos();
+            const rem = Math.hypot(nearest.x - cur.x, nearest.y - cur.y);
+            if (rem <= 72) break;
+            const dx = (nearest.x - cur.x) / rem;
+            const dy = (nearest.y - cur.y) / rem;
             g.net.sendInput(++g.inputSeq, dx, dy, true, 0);
             snaps.stepLocalPrediction(dx, dy, 320, 1 / 30);
             await new Promise((r) => setTimeout(r, 33));
@@ -738,6 +766,30 @@ export async function runPlaytest(options = {}) {
       const creditsAfterPip = g.selfState?.carbon_credits ?? 0;
 
       // 6. Resource feedback: floating "+wood" text on a hold-to-chop window
+      // (Step 4 dashed away via Space, so walk back within chop range of a tree first.)
+      const holdTrees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
+      if (holdTrees.length > 0) {
+        const cur0 = snaps.latestSelfPos();
+        holdTrees.sort((a, b) => Math.hypot(a.x - cur0.x, a.y - cur0.y) - Math.hypot(b.x - cur0.x, b.y - cur0.y));
+        const ht = holdTrees[0];
+        for (let i = 0; i < 60; i++) {
+          const cur = snaps.latestSelfPos();
+          const dx = ht.x - cur.x;
+          const dy = ht.y - cur.y;
+          const rem = Math.hypot(dx, dy);
+          g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
+          if (rem <= 68) break;
+          if (dx > 20) g.keys.add("KeyD"); else if (dx < -20) g.keys.add("KeyA");
+          if (dy > 20) g.keys.add("KeyS"); else if (dy < -20) g.keys.add("KeyW");
+          g.keys.add("ShiftLeft");
+          await new Promise((r) => setTimeout(r, 33));
+        }
+        g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD"); g.keys.delete("ShiftLeft");
+        const sPt = g.renderer.worldToScreen(ht.x, ht.y);
+        g.mouse.x = sPt.x;
+        g.mouse.y = sPt.y;
+        await new Promise((r) => setTimeout(r, 120));
+      }
       const textsBeforeHold = T.floatingTextsSpawned;
       const woodBeforeHold = g.selfState?.wood ?? 0;
       const holdStart = performance.now();

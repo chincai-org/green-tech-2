@@ -1,29 +1,129 @@
 {
   "ok": true,
-  "scenariosRun": 1,
-  "passed": 1,
+  "scenariosRun": 8,
+  "passed": 8,
   "failed": 0,
   "results": [
+    {
+      "name": "shrines",
+      "pass": true,
+      "checks": {
+        "teleportOk": true,
+        "nearestShrine": true,
+        "communeSent": true,
+        "questDialogueVisible": true,
+        "completeQuestOk": true,
+        "questCompleted": true,
+        "blessingBitAntlerGate": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/01-shrines.png",
+      "durationSecs": 0.7
+    },
+    {
+      "name": "npcs",
+      "pass": true,
+      "checks": {
+        "pilgrimTeleportOk": true,
+        "pilgrimEntityInSnapshot": true,
+        "pilgrimDialogueEvent": true,
+        "watchmanTeleportOk": true,
+        "watchmanEntityInSnapshot": true,
+        "watchmanChallengeEvent": true,
+        "completeQuestOk": true,
+        "groveResonanceActive": true,
+        "blessingBitDrownedBell": true,
+        "resonancePillVisible": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/01b-npcs.png",
+      "durationSecs": 1.9
+    },
+    {
+      "name": "cryptids",
+      "pass": true,
+      "checks": {
+        "spawnOk": true,
+        "cryptidEntityInSnapshot": true,
+        "canvasNonBlank": true,
+        "cryptidOrAlmanacEvent": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/02-cryptids.png",
+      "durationSecs": 0.2
+    },
+    {
+      "name": "relics",
+      "pass": true,
+      "checks": {
+        "dropOk": true,
+        "relicEquipped": true,
+        "relicSlotVisible": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/03-relics.png",
+      "durationSecs": 0.3
+    },
+    {
+      "name": "hybrids",
+      "pass": true,
+      "checks": {
+        "setLevelOk": true,
+        "level15": true,
+        "offerOk": true,
+        "hybridOfferActive": true,
+        "hybridTransformedEvent": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/04-hybrids.png",
+      "durationSecs": 0.5
+    },
+    {
+      "name": "climate",
+      "pass": true,
+      "checks": {
+        "forceOk": true,
+        "activeEventAcidRain": true,
+        "tempHudUpdated": true,
+        "particlesIncreased": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/05-climate.png",
+      "durationSecs": 1.8
+    },
+    {
+      "name": "combo",
+      "pass": true,
+      "checks": {
+        "setComboOk": true,
+        "comboBadgeVisible": true,
+        "hudNoOverlap1280x720": true,
+        "hudNoOverlap1024x768": true
+      },
+      "screenshot": "/tmp/gt2-director-latest/06-combo.png",
+      "durationSecs": 1.4
+    },
     {
       "name": "almanac",
       "pass": true,
       "checks": {
         "seedOk": true,
-        "discoveredEntries": 3,
+        "discoveredEntries": 7,
         "earnedTrophies": 2,
-        "earnedSecretTrophies": 1
+        "earnedSecretTrophies": 2
       },
       "screenshot": "/tmp/gt2-director-latest/07-almanac.png",
       "durationSecs": 1.3
     }
   ],
   "screenshots": [
+    "/tmp/gt2-director-latest/01-shrines.png",
+    "/tmp/gt2-director-latest/01b-npcs.png",
+    "/tmp/gt2-director-latest/02-cryptids.png",
+    "/tmp/gt2-director-latest/03-relics.png",
+    "/tmp/gt2-director-latest/04-hybrids.png",
+    "/tmp/gt2-director-latest/05-climate.png",
+    "/tmp/gt2-director-latest/06-combo.png",
     "/tmp/gt2-director-latest/07-almanac.png"
   ],
   "issues": [],
-  "sessionSecs": 2.9,
-  "dbPath": "/tmp/gt2-director-40299-1796344987240.db",
-  "port": 46059,
-  "baseUrl": "http://127.0.0.1:46059",
+  "sessionSecs": 16.4,
+  "dbPath": "/tmp/gt2-director-64065-1796348731917.db",
+  "port": 44037,
+  "baseUrl": "http://127.0.0.1:44037",
   "serverLogs": ""
 }

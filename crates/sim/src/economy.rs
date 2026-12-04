@@ -246,6 +246,7 @@ mod tests {
             earned_talismans: 0,
             almanac_mask: 0,
             idle_secs: 0.0,
+            rite_records: Vec::new(),
         }
     }
 

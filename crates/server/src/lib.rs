@@ -425,8 +425,8 @@ mod tests {
                 player_id,
                 ..
             } => {
-                assert_eq!(*grid_width, 200);
-                assert_eq!(*grid_height, 200);
+                assert_eq!(*grid_width, green_tech_protocol::GRID_WIDTH);
+                assert_eq!(*grid_height, green_tech_protocol::GRID_HEIGHT);
                 assert_eq!(*tick_rate, 30);
                 *player_id
             }

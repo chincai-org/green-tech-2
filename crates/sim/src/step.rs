@@ -3526,6 +3526,7 @@ impl World {
 
         if self.tick.is_multiple_of(30) {
             self.refresh_solar_bonus_cache();
+            self.refresh_bot_structure_counts();
         }
         // 16-stage deterministic tick order (05 §2.3). Climate now runs
         // BEFORE the cryptid director (03 §3.1 "after climate, before
@@ -3712,13 +3713,15 @@ impl World {
                 p.current_biome = biome;
                 p.biomes_visited |= 1 << biome;
             }
-            // combo_09 (Secret — Biome Reader): all 4 biome bits set.
+            // combo_09 (Secret — Biome Reader): the 4 core Heartland biome
+            // bits (0..3) set — the 3 frontier-region bits (4..6) stay
+            // future `09` territory and do not gate the discovery.
             let visited = self
                 .players
                 .get(&pid)
                 .map(|p| p.biomes_visited)
                 .unwrap_or(0);
-            if visited == 0x0F {
+            if (visited & 0b0000_1111) == 0b0000_1111 {
                 if let Some(p) = self.players.get_mut(&pid) {
                     if p.combo_seen & (1 << 8) == 0 {
                         p.combo_seen |= 1 << 8;
@@ -4995,23 +4998,17 @@ impl World {
             })
             .unwrap_or(0.0);
         if build_cd <= 0.0 {
-            let mut stations = 0u8;
-            let mut turrets = 0u8;
-            let mut solar = 0u8;
-            let mut walls = 0u8;
-            for e in self.entities_iter() {
-                if matches!(&e.body, EntityBody::Structure { owner, .. } if *owner == pid) {
-                    match e.kind {
-                        EntityKind::PoliceStation
-                        | EntityKind::SwatBarracks
-                        | EntityKind::EcoRangerOutpost => stations += 1,
-                        EntityKind::EcoTurret | EntityKind::SeedMortar => turrets += 1,
-                        EntityKind::SolarPanel => solar += 1,
-                        EntityKind::VineWall | EntityKind::PoisonThornWall => walls += 1,
-                        _ => {}
-                    }
-                }
-            }
+            // 1 Hz owned-structure count cache (`refresh_bot_structure_counts`):
+            // the old per-decision full-arena scan does not scale to the
+            // 320×320 entity load. The cache is at most 1 s stale, bots
+            // build on a 2 s cooldown, and `spawn_structure` re-checks the
+            // per-class cap authoritatively — so a stale count can only
+            // cause a rejected build attempt, never an over-build.
+            let (stations, turrets, solar, walls) = self
+                .bot_structure_counts
+                .get(&pid)
+                .copied()
+                .unwrap_or((0, 0, 0, 0));
             let personality = p.personality.unwrap_or(BotPersonality::Farmer);
             let p = self.players.get(&pid).cloned().unwrap();
             if let Some(slot) = ai_bots::choose_structure(
@@ -5732,17 +5729,55 @@ impl World {
         }
     }
 
+    /// One arena pass per second collecting each player's owned-structure
+    /// counts by category (station / turret / solar / wall). The bot build
+    /// planner reads this cache instead of scanning the whole arena per bot
+    /// per decision; bots build on a 2 s cooldown and `spawn_structure`
+    /// re-checks the per-class cap, so the ≤1 s staleness is inert.
+    fn refresh_bot_structure_counts(&mut self) {
+        let mut counts: std::collections::BTreeMap<PlayerId, (u8, u8, u8, u8)> =
+            std::collections::BTreeMap::new();
+        for e in self.entities_iter() {
+            if !e.kind.is_structure() {
+                continue;
+            }
+            let Some(owner) = e.body.owner() else { continue };
+            let entry = counts.entry(owner).or_insert((0, 0, 0, 0));
+            match e.kind {
+                EntityKind::PoliceStation
+                | EntityKind::SwatBarracks
+                | EntityKind::EcoRangerOutpost => entry.0 = entry.0.saturating_add(1),
+                EntityKind::EcoTurret | EntityKind::SeedMortar => entry.1 = entry.1.saturating_add(1),
+                EntityKind::SolarPanel => entry.2 = entry.2.saturating_add(1),
+                EntityKind::VineWall | EntityKind::PoisonThornWall => entry.3 = entry.3.saturating_add(1),
+                _ => {}
+            }
+        }
+        self.bot_structure_counts = counts;
+    }
+
     // =====================================================================
     // Trees & structures
     // =====================================================================
 
+    /// Tree growth, regrowth, sequestration, and shrine auras advance at a
+    /// 1 Hz cadence with per-second semantics (age `+= 1.0`, per-second
+    /// sequestration/credit rates). Per-tick stepping does not scale to the
+    /// 320×320 world's ~1,900 trees; second-granularity growth is
+    /// imperceptible (the client snapshot shows whole-second sapling
+    /// countdowns) and both deterministic worlds run the identical cadence.
     fn step_trees(&mut self) {
+        if !self.tick.is_multiple_of(30) {
+            return;
+        }
         let tree_ids: Vec<EntityId> = self
             .entities_iter()
             .filter(|e| e.kind == EntityKind::Tree)
             .map(|e| e.id)
             .collect();
         let gaia = self.climate.is_gaia_bloom();
+        // One second of accumulated per-tick DT (30 × 1/30 s).
+        const SEC: f32 = 1.0;
 
         for id in tree_ids {
             let tree_owner = self.entity(id).and_then(|e| e.body.owner());
@@ -5770,7 +5805,7 @@ impl World {
 
                 // Ancient World Tree regrowth countdown.
                 if let Some(t) = regrow_in.as_mut() {
-                    *t -= DT;
+                    *t -= SEC;
                     if *t <= 0.0 {
                         *stage = TreeStage::AncientWorldTree;
                         *age = TREE_MATURE_AGE_SECS;
@@ -5783,7 +5818,7 @@ impl World {
 
                 let owner_val = *owner;
                 let stage_before = *stage;
-                *age += DT;
+                *age += SEC;
 
                 // Growth transitions. Blessed Golden Saplings (LORE.md §3.4)
                 // grow through each stage in half the time.
@@ -5837,7 +5872,7 @@ impl World {
                 } else {
                     1.0
                 };
-                self.climate.add_rate(rate * planting_mult * DT);
+                self.climate.add_rate(rate * planting_mult);
                 if stage_before != TreeStage::GoldenEcoShrine {
                     if let Some(owner) = owner {
                         // Almanac economy family (08 §2, cap +6.0%) on
@@ -5852,7 +5887,7 @@ impl World {
                                 * planting_mult
                                 * CREDITS_PER_SEQUESTRATION_PER_SEC
                                 * econ
-                                * DT;
+                                * SEC;
                         }
                     }
                 }
@@ -5879,21 +5914,18 @@ impl World {
                         let credits = SHRINE_CREDITS_PER_SEC
                             * if blessed_shrine { 2.0 } else { 1.0 }
                             * econ;
-                        p.credits += credits * DT;
+                        p.credits += credits * SEC;
                     }
-                    let shrine_heal_tick = self.tick.is_multiple_of(4);
                     let near = self.grid.query_radius(x, y, TILE_SIZE * SHRINE_AURA_TILES);
+                    // Heal SHRINE_HEAL_PER_SEC once per second (the legacy
+                    // cadence healed +1 HP every 4th tick = 7.5 HP/s).
+                    let heal_step = SHRINE_HEAL_PER_SEC.round() as u16;
                     for tid in near {
                         if let Some(t) = self.entity_mut(tid) {
                             if t.kind == EntityKind::Sprout
                                 && t.body.owner() == Some(owner)
                             {
-                                // Heal exactly +1 HP on every 4th tick,
-                                // matching SHRINE_HEAL_PER_SEC
-                                // (`TICK_RATE / 4.0` = 7.5 HP/s at 30 TPS).
-                                if shrine_heal_tick {
-                                    t.hp = t.hp.saturating_add(1).min(t.max_hp);
-                                }
+                                t.hp = t.hp.saturating_add(heal_step).min(t.max_hp);
                             }
                         }
                     }
@@ -6743,16 +6775,16 @@ impl World {
                         }
                         Some(EntityKind::Sprout) => {
                             // Spawn Grace (`07` §5.5): Lumberjack melee is
-                            // blocked while the fresh Sprout is graced.
-                            if self.sprout_in_spawn_grace(tid) {
-                                continue;
-                            }
-                            let killed = self.grove_warden_armored_damage(tid, attack_dmg);
-                            if let Some(e) = self.entity_mut(tid) {
-                                combat::apply_knockback(e, x, y);
-                            }
-                            if killed {
-                                self.kill_sprout(tid, None, "lumberjack");
+                            // blocked while the fresh Sprout is graced (only
+                            // skip the hit itself, not the rest of the tick).
+                            if !self.sprout_in_spawn_grace(tid) {
+                                let killed = self.grove_warden_armored_damage(tid, attack_dmg);
+                                if let Some(e) = self.entity_mut(tid) {
+                                    combat::apply_knockback(e, x, y);
+                                }
+                                if killed {
+                                    self.kill_sprout(tid, None, "lumberjack");
+                                }
                             }
                         }
                         Some(EntityKind::PoliceOfficer) => {

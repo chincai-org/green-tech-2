@@ -465,12 +465,15 @@ pub const SQRT_2: f32 = std::f32::consts::SQRT_2;
 // ---------------------------------------------------------------------------
 
 /// Initial neutral Rocks scattered across the map (scaled from legacy 20 on a
-/// 100×100 grid to 200×200).
-pub const INITIAL_ROCK_COUNT: u32 = 220;
-/// Initial neutral tree clusters seed the carbon economy.
-pub const INITIAL_WILD_TREE_COUNT: u32 = 750;
-/// Overgrowth patches that grant biomass to the first harvester.
-pub const INITIAL_OVERGROWTH_COUNT: u32 = 200;
+/// 100×100 grid to 200×200, then to the 320×320 grid at the same density,
+/// `09` §1.1).
+pub const INITIAL_ROCK_COUNT: u32 = 564;
+/// Initial neutral tree clusters seed the carbon economy (same 200×200
+/// density on the 320×320 grid, `09` §1.1).
+pub const INITIAL_WILD_TREE_COUNT: u32 = 650;
+/// Overgrowth patches that grant biomass to the first harvester (same
+/// 200×200 density on the 320×320 grid, `09` §1.1).
+pub const INITIAL_OVERGROWTH_COUNT: u32 = 512;
 /// Overgrowth biomass yield.
 pub const OVERGROWTH_BIOMASS_YIELD: u16 = 15;
 /// Overgrowth XP.

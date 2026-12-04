@@ -1,6 +1,10 @@
-// 200×200 tile minimap: trees, player faction, lumberjack faction, self marker.
+// 200×200 canvas minimap: trees, player faction, lumberjack faction, self marker.
+// World points arrive in 0..gridWidth tile coordinates and are scaled onto the
+// 200px canvas ((tile / gridWidth) * MINIMAP_SIZE); gridWidth re-binds from the
+// Welcome handshake and defaults to 320 (Loop 1 world size).
 
-const MINIMAP_SIZE = 200; // canvas pixels == 200 tiles (1 px per tile)
+const MINIMAP_SIZE = 200; // canvas pixels; world scales onto it via gridWidth
+const DEFAULT_GRID_WIDTH = 320; // Loop 1 world (320×320 tiles); re-bound on Welcome
 const TILE_WORLD = 64; // world units per tile (must match crates/sim TILE_SIZE)
 const LUMBERJACK_KINDS = new Set([
   "RegularLumberjack", "ChainsawBrute", "BulldozerMech",
@@ -38,8 +42,20 @@ export class Minimap {
     // from EntityDto.tree_stage when they enter the viewport and remembered
     // (pruned when their tile no longer has a Tree radar point).
     this.haloTiles = new Map();
+    this.gridWidth = DEFAULT_GRID_WIDTH;
     if (this.canvas) this.canvas.title = MINIMAP_TITLE;
     if (this.ctx && this.cacheCtx) this._raf = requestAnimationFrame(this._loop.bind(this));
+  }
+
+  /** Re-bind the tile-domain extent from the Welcome handshake (grid_width). */
+  setGridWidth(gridWidth) {
+    const n = Number(gridWidth);
+    if (Number.isFinite(n) && n > 1) this.gridWidth = n;
+  }
+
+  /** Scale a 0..gridWidth tile coordinate onto the 200px minimap canvas. */
+  _mapPx(tile) {
+    return Math.max(0, Math.min(MINIMAP_SIZE - 1, Math.floor((tile / this.gridWidth) * MINIMAP_SIZE)));
   }
 
   /** 60 FPS composite: cached static layer + animated overlays. */
@@ -142,22 +158,24 @@ export class Minimap {
       ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
     }
 
-    // Subtle 50×50 tile quadrant grid (tactical reference lines).
+    // Subtle quadrant grid (tactical reference lines) mapped onto the canvas.
     ctx.save();
     ctx.strokeStyle = "rgba(110, 231, 183, 0.12)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let g = 50; g < MINIMAP_SIZE; g += 50) {
-      ctx.moveTo(g + 0.5, 0); ctx.lineTo(g + 0.5, MINIMAP_SIZE);
-      ctx.moveTo(0, g + 0.5); ctx.lineTo(MINIMAP_SIZE, g + 0.5);
+    const quadrants = Math.max(1, Math.round(this.gridWidth / 50));
+    for (let g = 1; g < quadrants; g++) {
+      const line = Math.round((g / quadrants) * MINIMAP_SIZE) + 0.5;
+      ctx.moveTo(line, 0); ctx.lineTo(line, MINIMAP_SIZE);
+      ctx.moveTo(0, line); ctx.lineTo(MINIMAP_SIZE, line);
     }
     ctx.stroke();
     ctx.restore();
 
     // Local player marker: gold/white 3×3 dot (pulse ring animates in _loop).
     if (selfPos) {
-      const sx = Math.max(0, Math.min(199, Math.floor(selfPos.x / TILE_WORLD)));
-      const sy = Math.max(0, Math.min(199, Math.floor(selfPos.y / TILE_WORLD)));
+      const sx = this._mapPx(selfPos.x / TILE_WORLD);
+      const sy = this._mapPx(selfPos.y / TILE_WORLD);
       this.self = { x: sx, y: sy };
       ctx.fillStyle = "#ffd700";
       ctx.fillRect(sx - 1, sy - 1, 3, 3);
@@ -170,9 +188,12 @@ export class Minimap {
     const treeTiles = new Set(); // live Tree tiles, for grove pruning
     const shrineTiles = new Set(); // live discovered-shrine pins, for halo pruning
     for (const p of minimapPoints ?? []) {
-      const x = p.tile_x ?? 0;
-      const y = p.tile_y ?? 0;
-      if (x < 0 || x >= 200 || y < 0 || y >= 200) continue;
+      const tx = p.tile_x ?? 0;
+      const ty = p.tile_y ?? 0;
+      if (tx < 0 || tx >= this.gridWidth || ty < 0 || ty >= this.gridWidth) continue;
+      // Scale the 0..gridWidth tile domain onto the 200px canvas.
+      const x = this._mapPx(tx);
+      const y = this._mapPx(ty);
       const kind = p.kind;
       // Bare variant stems: data-carrying EntityKind variants arrive as the
       // tagged wire form { QuestShrine: "DrownedBell" } / { WorldNpc: k },
@@ -281,8 +302,8 @@ export class Minimap {
     if (!snap?.entities) return;
     for (const e of snap.entities) {
       if (e.kind !== "Tree" || !HALO_STAGES.has(e.tree_stage)) continue;
-      const x = Math.max(0, Math.min(199, Math.floor(e.x / TILE_WORLD)));
-      const y = Math.max(0, Math.min(199, Math.floor(e.y / TILE_WORLD)));
+      const x = this._mapPx(e.x / TILE_WORLD);
+      const y = this._mapPx(e.y / TILE_WORLD);
       this.haloTiles.set(`${x},${y}`, e.tree_stage);
     }
   }

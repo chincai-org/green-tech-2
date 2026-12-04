@@ -39,6 +39,7 @@ pub mod quest_shrines;
 pub mod relics;
 pub mod rng;
 pub mod strains;
+pub mod world_memory;
 pub mod world_npcs;
 
 mod step;
@@ -131,6 +132,10 @@ pub struct World {
     /// `step`) so structure/officer/bot targeting is O(live_lumberjacks),
     /// not a full entity-arena scan per caller.
     lumberjack_cache: Vec<(f32, f32)>,
+    /// 1 Hz per-player owned-structure count cache (stations / turrets /
+    /// solar / walls) for the bot build planner: one arena pass per second
+    /// instead of a full-arena scan per bot decision on the 320×320 map.
+    bot_structure_counts: BTreeMap<PlayerId, (u8, u8, u8, u8)>,
     /// Per-tick caches of Lumberjack targeting categories (rebuilt once at
     /// the top of `step`): Trees, structures, Sprouts, and Police Officers.
     /// `step_lumberjacks` and the turret/officer targeting searches scan
@@ -187,6 +192,10 @@ pub struct World {
     pub toll_rent_last: std::collections::BTreeMap<PlayerId, u64>,
     /// Whether the Mega's guaranteed first-death relic already dropped.
     pub mega_relic_dropped: bool,
+    /// Match-scoped coarse event bits & counts (`09` §1.4, Loop 1).
+    pub world_memory: world_memory::WorldMemory,
+    /// Per-thread match-wide resonance meters (`09` §1.4, Loop 1).
+    pub quest_echo: world_memory::QuestEcho,
 }
 
 impl pathfind::PathEnv for World {
@@ -246,6 +255,7 @@ impl World {
             respawn_timers: BTreeMap::new(),
             last_death_pos: BTreeMap::new(),
             lumberjack_cache: Vec::new(),
+            bot_structure_counts: BTreeMap::new(),
             tree_cache: Vec::new(),
             structure_cache: Vec::new(),
             sprout_cache: Vec::new(),
@@ -269,6 +279,8 @@ impl World {
             tollgates: Vec::new(),
             toll_rent_last: std::collections::BTreeMap::new(),
             mega_relic_dropped: false,
+            world_memory: world_memory::WorldMemory::default(),
+            quest_echo: world_memory::QuestEcho::default(),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -426,6 +438,7 @@ impl World {
                 pilgrim_boon_until: None,
                 almanac_mask: 0,
                 idle_secs: 0.0,
+                rite_records: Vec::new(),
             },
         );
         player_id
@@ -1704,6 +1717,11 @@ impl World {
             if let Some(u) = p.pilgrim_boon_until {
                 h.write_u64(u);
             }
+            // Loop 1 rite records (`09` §1.4): per-player rite stage state.
+            h.write_u64(p.rite_records.len() as u64);
+            for r in &p.rite_records {
+                r.state_hash(&mut h);
+            }
         }
         for e in self.entities_iter() {
             h.write_u64(e.id);
@@ -2029,6 +2047,10 @@ impl World {
             h.write_u64(t);
         }
         h.write_bool(self.mega_relic_dropped);
+        // Loop 1 world-memory primitives (`09` §1.4): coarse event memory
+        // and per-thread resonance, hashed as part of the input state.
+        self.world_memory.state_hash(&mut h);
+        self.quest_echo.state_hash(&mut h);
         // RNG stream position + id allocators: two worlds that diverged only
         // through RNG consumption or entity/projectile id allocation must
         // hash differently (covers late-tick divergence).

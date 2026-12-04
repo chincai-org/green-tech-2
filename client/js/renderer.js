@@ -5,6 +5,8 @@
 // rooted (vine ring), stunned (spinning stars). Projectile art per ProjectileKind.
 
 const TILE = 64;
+// World tile extent (Loop 1: 320×320). Flora loop culls to this bound.
+const WORLD_TILES = 320;
 const IMG_PATHS = { tree: "assets/img/tree.png", lumberjack: "assets/img/lumberjack.png", sproutFront: "assets/img/sproutFront.png", sproutBack: "assets/img/sproutBack.png", sproutLeft: "assets/img/sproutLeft.png", sproutRight: "assets/img/sproutRight.png" };
 const SPROUT_IMGS = { Front: "sproutFront", Back: "sproutBack", Left: "sproutLeft", Right: "sproutRight" };
 const CLIMATE_TINTS = { GaiaBloom: "rgba(160,255,170,0.10)", Cool: null, SmogHaze: "rgba(90,90,80,0.16)", AcidRain: "rgba(140,200,60,0.14)", MegaLumberjackBoss: "rgba(120,60,0,0.12)", ClimateCatastrophe: "rgba(200,60,20,0.22)" };
@@ -88,7 +90,7 @@ function now0() { return performance.now(); }
 export class Renderer {
   constructor(canvasId = "game-canvas") {
     this.canvas = typeof canvasId === "string" ? document.getElementById(canvasId) : canvasId;
-    this.ctx = this.canvas.getContext("2d"); this.images = {}; this.camera = { x: 6400, y: 6400 };
+    this.ctx = this.canvas.getContext("2d"); this.images = {}; this.camera = { x: 10240, y: 10240 }; // world center (320 * 64 / 2)
     this.aimAngle = 0; this.swingTimer = 0; this.swingAngle = 0;
     this.lastHpById = new Map(); this.hitFlashById = new Map(); this.emotes = new Map(); this._lastDraw = performance.now();
     // Living-world render state: telegraph decals (TelegraphPainted),
@@ -245,8 +247,8 @@ export class Renderer {
     ctx.stroke(); }
   _groundFlora(ctx, shake, state) { // Deterministic world-anchored moss patches, grass tufts & blossoms.
     const camLeft = this.camera.x - this.w / 2 + shake.x, camTop = this.camera.y - this.h / 2 + shake.y;
-    const tx0 = Math.max(0, Math.floor(camLeft / TILE)), tx1 = Math.min(199, Math.ceil((camLeft + this.w) / TILE));
-    const ty0 = Math.max(0, Math.floor(camTop / TILE)), ty1 = Math.min(199, Math.ceil((camTop + this.h) / TILE));
+    const tx0 = Math.max(0, Math.floor(camLeft / TILE)), tx1 = Math.min(WORLD_TILES - 1, Math.ceil((camLeft + this.w) / TILE));
+    const ty0 = Math.max(0, Math.floor(camTop / TILE)), ty1 = Math.min(WORLD_TILES - 1, Math.ceil((camTop + this.h) / TILE));
     const bloom = state?.climate?.active_event === "GaiaBloom";
     ctx.save();
     for (let ty = ty0; ty <= ty1; ty++) {

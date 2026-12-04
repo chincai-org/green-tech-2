@@ -2,7 +2,7 @@
 // AudioEngine, HudController, Minimap, and ModalController into the 60 FPS loop.
 
 import { NetClient, slotName } from "./net.js?v=5";
-import { SnapshotBuffer } from "./interpolation.js?v=5";
+import { SnapshotBuffer, setWorldTiles as setWorldTilesClamp } from "./interpolation.js?v=5";
 import { Renderer } from "./renderer.js?v=5";
 import { ParticleSystem } from "./particles.js?v=5";
 import { AudioEngine } from "./audio.js?v=5";
@@ -95,7 +95,7 @@ class Game {
     this.mouseDown = false; this.lastPlacedTile = null; // { tx, ty, time } for continuous drag-to-build
     this.lastActionFire = 0; this.inputSeq = 0; this.lastInputSent = 0; this.lastPing = 0;
     this.lastFrame = performance.now(); this.selfState = null; this.climate = null;
-    this.camera = { x: 6400, y: 6400 }; this.lastSelfHp = null; this.joined = false;
+    this.camera = { x: 10240, y: 10240 }; this.lastSelfHp = null; this.joined = false; // world center (320 * 64 / 2)
     // Round-progression tracking (main.js owns the edge detection; telemetry
     // only stores the samples): last-seen level/pips/climate, progression
     // sampling cadence, own kill count, and WebSocket reconnect detection.
@@ -118,6 +118,11 @@ class Game {
     switch (msg.type) {
       case "welcome":
         this.joined = true; this.snapshots.setSelfEntity(msg.entity_id); this.intro?.show();
+        // Live world geometry: re-bind prediction/minimap world clamps to the
+        // server grid (320×320 tiles × 64 units in Loop 1, dynamic on Welcome).
+        setWorldTilesClamp(msg.grid_width);
+        this.minimap.setGridWidth(msg.grid_width);
+        window.__GT2.worldTiles = msg.grid_width;
         // A welcome after an observed close means the auto-reconnect succeeded.
         if (this._wsClosed) { this._wsClosed = false; T.counters.reconnects++; T.recordLog("reconnect", { entity_id: msg.entity_id, player_id: msg.player_id }); }
         T.counters.welcomes++; T.recordLog("welcome", { entity_id: msg.entity_id, player_id: msg.player_id });

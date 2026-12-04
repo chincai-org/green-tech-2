@@ -22,7 +22,17 @@ const BLOCKING_KINDS = new Set([
 ]);
 const PREDICT_RADIUS = 28.8; // local prediction collision radius (SPROUT_RADIUS = TILE_SIZE * 0.45)
 const PREDICT_MIN = 28.8;    // world clamp low (SPROUT_RADIUS)
-const PREDICT_MAX = 12771.2; // world clamp high (WORLD_SIZE 12800 - SPROUT_RADIUS)
+// World clamp high (WORLD_SIZE - SPROUT_RADIUS). The Welcome handshake
+// (window.__GT2.worldTiles) re-binds this to the live grid size, so the
+// constant is just the pre-handshake default (320 * 64 - 28.8).
+let PREDICT_MAX = 20451.2;
+
+/** Re-bind the world clamp to the live grid (Welcome.grid_width * TILE_SIZE). */
+export function setWorldTiles(worldTiles) {
+  const n = Number(worldTiles);
+  if (!Number.isFinite(n) || n <= 1) return;
+  PREDICT_MAX = n * 64 - PREDICT_MIN; // 64 == TILE_SIZE
+}
 const BLOCKER_RADIUS = 32; // TILE_SIZE / 2 default body radius
 
 export class SnapshotBuffer {
@@ -54,6 +64,11 @@ export class SnapshotBuffer {
 
   setSelfEntity(entityId) {
     this.selfEntityId = entityId;
+  }
+
+  /** Re-bind the prediction world clamp to the server's live grid size. */
+  setWorldTiles(worldTiles) {
+    setWorldTiles(worldTiles);
   }
 
   pushSnapshot(snap) {
@@ -275,7 +290,7 @@ export class SnapshotBuffer {
       ? { ...this.localPos }
       : this.serverSelfPos
         ? { ...this.serverSelfPos }
-        : { x: 6400, y: 6400 };
+        : { x: 10240, y: 10240 }; // world center fallback (320 * 64 / 2)
   }
 
   latestSnapshot() {
