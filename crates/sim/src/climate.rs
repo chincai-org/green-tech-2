@@ -13,6 +13,9 @@ pub struct Climate {
     pub carbon: f32,
     pub temperature: f32,
     pub active_event: ClimateEvent,
+    /// The event active before the last transition (the Loop-8 crossroads
+    /// hook reads the named AcidRain→GaiaBloom / SmogHaze→Cool edges).
+    pub prev_event: ClimateEvent,
     /// Net carbon rate over the last evaluation window (for telemetry).
     pub net_rate: f32,
     /// Seconds remaining on the Catastrophe emergency timer.
@@ -29,6 +32,7 @@ impl Climate {
             carbon: CARBON_INITIAL,
             temperature: TEMP_INITIAL_C,
             active_event: ClimateEvent::for_temperature(TEMP_INITIAL_C),
+            prev_event: ClimateEvent::for_temperature(TEMP_INITIAL_C),
             net_rate: 0.0,
             catastrophe_timer: None,
             tree_deaths_this_sec: 0,
@@ -85,6 +89,7 @@ impl Climate {
     pub fn update_event(&mut self) -> Option<ClimateEvent> {
         let new_event = ClimateEvent::for_temperature(self.temperature);
         let changed = new_event != self.active_event;
+        self.prev_event = self.active_event;
         self.active_event = new_event;
 
         // Catastrophe emergency countdown (`DESIGN.md` §2.5).
@@ -147,6 +152,7 @@ impl Climate {
         h.write_f32(self.carbon);
         h.write_f32(self.temperature);
         h.write_u64(self.active_event as u64);
+        h.write_u64(self.prev_event as u64);
         h.write_f32(self.net_rate);
         h.write_bool(self.catastrophe_timer.is_some());
         if let Some(t) = self.catastrophe_timer {

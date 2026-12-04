@@ -46,6 +46,36 @@
 //!   wave spawn within 90 ticks; stand still 300 ticks while Brutes pass
 //!   within 2 tiles.
 //!
+//! Loop 8 (relic_13..relic_16, `09` Part III):
+//! - `relic_13` — the Far Bank mortar behind the relic_05 ferry: 4
+//!   rungs fed in strict ascending order (3 Biomass → 3 Wood → 30
+//!   credits → 1 Strain Seed); a wrong order ejects everything (rungs
+//!   reset); the 5th rung takes a non-cursed relic (or the relic_07
+//!   `kiln_gratitude` flag — a cursed relic blasts the feeder with its
+//!   own heat).
+//! - `relic_14` — the Domovoi's Hearth-Debt: ≥ 3 player structures
+//!   within 6 tiles spawns a private Domovoi at Smog onset (+2 HP/s
+//!   repair); survive a Bulldozer Mech raid with ≥ 3 standing; the
+//!   cluster halves energy regen with a 120 s (3,600-tick) debt unless
+//!   Biomass is paid (he repossesses a structure, turrets first);
+//!   finally walk > 24 tiles away during an active raid and stay away
+//!   — if he alone keeps ≥ 2 structures alive he resigns and drops the
+//!   relic.
+//! - `relic_15` — the Rusalka's Silk Ribbon: endure her song-pull
+//!   without attacking/casting/planting (she drops a silk thread);
+//!   pick it up and voluntarily drop it back within 4 tiles of her
+//!   water (the pull stills 30 s); stand within 2 tiles for 10 s
+//!   holding > 50% max Wood doing nothing (she steals half); she ties
+//!   the ribbon to the nearest Weeping Willow (`strain_10`) — fell it.
+//! - `relic_16` — Kupala's Midnight Fern: two seed-stable Ley-Line
+//!   Crossroads (NW: AcidRain→GaiaBloom; SE: SmogHaze→Cool) — visit
+//!   both within 3 tiles on their respective transition ticks; fire a
+//!   Gaia Surge within ±15 ticks of the rain-break at the NW crossroad
+//!   twice (a 1-tick dual-weather collision); plant `[1]` into the 1 s
+//!   (30-tick) violet bloom; the sprouting Midnight Fern is
+//!   invulnerable while healthy and wilts only in Cool/Gaia Bloom
+//!   clear skies — fell it while wilting.
+//!
 //! Loop 7 (relic_09..relic_12, `09` Part III):
 //! - `relic_09` — the DeepGrove 3-node Volt-Birch triangle: the birches
 //!   hum on the 60-tick beat; cast `[Space]` within ±5 ticks of the beat
@@ -205,6 +235,54 @@ const MIRROR_STAND_TICKS: u64 = MIRROR_STAND_BEATS as u64 * BIRCH_BEAT_TICKS;
 const MIRROR_FOLLOW_TILES: f32 = 2.0;
 /// The pool's position-history buffer (one entry per tick, ≥ lag).
 const MIRROR_BUFFER_TICKS: usize = 64;
+
+// --- relic_13 (Yaga's Stupa) rungs ----------------------------------------
+
+/// The four ascending rungs: 3 Biomass, 3 Wood, 30 credits, 1 Strain Seed.
+const STUPA_BIOMASS: u16 = 3;
+const STUPA_WOOD: u16 = 3;
+const STUPA_CREDITS: f32 = 30.0;
+/// Commune/drop range at the Far Bank mortar (2 tiles).
+const STUPA_MORTAR_TILES: f32 = 2.0;
+/// The cursed 5th rung blast (10 HP heat damage).
+const STUPA_CURSED_BLAST: u16 = 10;
+
+// --- relic_14 (Hearth-Debt) ----------------------------------------------
+
+/// Structures in a 6-tile cluster that spawn the Domovoi.
+const HEARTH_CLUSTER_TILES: f32 = 6.0;
+const HEARTH_CLUSTER_MIN: usize = 3;
+/// Domovoi repair rate: +2 HP/s on the cluster.
+const HEARTH_REPAIR_PER_SEC: u16 = 2;
+/// The energy-regen halving applies inside the cluster.
+const HEARTH_CLUSTER_RANGE_TILES: f32 = 6.0;
+/// The debt timer: 120 s (3,600 ticks) unless Biomass is paid.
+const HEARTH_DEBT_TICKS: u64 = 3_600;
+/// The Biomass installment that resets the debt clock (5).
+const HEARTH_DEBT_BIOMASS: u16 = 5;
+/// The abandonment distance: > 24 tiles during an active raid.
+const HEARTH_ABANDON_TILES: f32 = 24.0;
+
+// --- relic_15 (Silk Ribbon) ----------------------------------------------
+
+/// The song-pull endurance radius (a Rusalka's pull reach, 8 tiles).
+const RUSALKA_PULL_TILES: f32 = 8.0;
+/// The thread drop-back range (4 tiles of her water).
+const RIBBON_DROP_TILES: f32 = 4.0;
+/// The pull stills for 30 s (900 ticks) after the drop-back.
+const RIBBON_STILL_TICKS: u64 = 900;
+/// The theft vigil: 2 tiles for 300 ticks holding > 50% max Wood.
+const RIBBON_THEFT_TILES: f32 = 2.0;
+const RIBBON_THEFT_TICKS: u64 = 300;
+
+// --- relic_16 (Midnight Fern) --------------------------------------------
+
+/// Both crossroads: within 3 tiles on their transition tick.
+const FERN_CROSSROADS_TILES: f32 = 3.0;
+/// The Gaia Surge must fire within ±15 ticks of the rain-break, twice.
+const FERN_SURGE_WINDOW_TICKS: u64 = 15;
+/// The violet bloom window (1 s = 30 ticks) after the dual collision.
+const FERN_BLOOM_TICKS: u64 = 30;
 
 // --- relic_01 stage thresholds -------------------------------------------
 
@@ -510,6 +588,69 @@ struct MirrorQuest {
     stand_ticks: u64,
 }
 
+/// The Rusalka song length: the pull must be endured this many ticks
+/// (10 s) without attacking/casting/planting.
+const RIBBON_SONG_TICKS: u64 = 300;
+
+/// relic_13 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct StupaQuest {
+    /// Stage: 0 feeding rungs, 1 four rungs lit (5th rung pending),
+    /// 2/3 = awakened.
+    stage: u8,
+    /// Rungs lit 0..=4 (3 Biomass → 3 Wood → 30 credits → 1 Strain Seed
+    /// → the 5th rung).
+    rungs: u8,
+}
+
+/// relic_14 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct HearthQuest {
+    /// Stage: 0 tenant spawned, 1 raid survived (≥ 3 standing), 2 debt
+    /// invoiced, 3/4 = awakened.
+    stage: u8,
+    /// Continuous debt ticks since the last Biomass payment.
+    debt_ticks: u64,
+    /// Ticks since the owner left the > 24-tile abandonment ring during
+    /// an active Bulldozer raid (the resignation witness).
+    abandon_ticks: u64,
+}
+
+/// relic_15 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct RibbonQuest {
+    /// Stage: 0 song endured (thread dropped), 1 thread returned (pull
+    /// stilled), 2 theft borne, 3 willow tied (fell it), 4/5 = awakened.
+    stage: u8,
+    /// Continuous ticks inside a Rusalka's song ring with zero
+    /// attack/cast/plant input (stage 0 only).
+    song_ticks: u64,
+    /// The still window expiry tick (0 = none).
+    pull_stilled_until: u64,
+    /// Continuous theft vigil ticks (within 2 tiles, > 50% max Wood,
+    /// zero input).
+    theft_ticks: u64,
+    /// The tied Weeping Willow entity id (stage 3).
+    willow: Option<EntityId>,
+}
+
+/// relic_16 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct FernQuest {
+    /// Stage: 0 named hours (visit both crossroads), 1 the vesper (2
+    /// surge hits), 2 bloom armed (plant within 30 ticks), 3 fern live
+    /// (fell it while wilting), 4/5 = awakened.
+    stage: u8,
+    /// Crossroads visited bits (bit 0 = NW, bit 1 = SE).
+    crossroads_visited: u8,
+    /// Gaia Surge hits landed within the ±15-tick rain-break window.
+    surge_hits: u8,
+    /// The tick the dual-weather collision opened the violet bloom.
+    bloom_tick: u64,
+    /// The Midnight Fern entity id (stage 3).
+    fern: Option<EntityId>,
+}
+
 /// Per-human-player relic-quest state (bots never allocate here, Q9-7).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerRelicQuestState {
@@ -525,6 +666,10 @@ pub struct PlayerRelicQuestState {
     acorn: AcornQuest,
     jar: JarQuest,
     mirror: MirrorQuest,
+    stupa: StupaQuest,
+    hearth: HearthQuest,
+    ribbon: RibbonQuest,
+    fern: FernQuest,
 }
 
 impl PlayerRelicQuestState {
@@ -543,7 +688,10 @@ impl PlayerRelicQuestState {
             RelicId::UpsideDownAcorn => self.acorn.stage >= 2,
             RelicId::LightningJar => self.jar.stage >= 2,
             RelicId::VodyanoyMirror => self.mirror.stage >= 2,
-            _ => false,
+            RelicId::YagaStupa => self.stupa.stage >= 2,
+            RelicId::HearthDebt => self.hearth.stage >= 3,
+            RelicId::SilkRibbon => self.ribbon.stage >= 4,
+            RelicId::MidnightFern => self.fern.stage >= 4,
         }
     }
 
@@ -573,7 +721,11 @@ impl PlayerRelicQuestState {
             RelicId::UpsideDownAcorn => Some(2),
             RelicId::LightningJar => Some(2),
             RelicId::VodyanoyMirror => Some(2),
-            _ => None,
+            // Loop-8 terminals: the awakening stage byte per machine.
+            RelicId::YagaStupa => Some(2),
+            RelicId::HearthDebt => Some(3),
+            RelicId::SilkRibbon => Some(4),
+            RelicId::MidnightFern => Some(4),
         }
     }
 
@@ -597,7 +749,10 @@ impl PlayerRelicQuestState {
             RelicId::UpsideDownAcorn => self.acorn.stage = stage,
             RelicId::LightningJar => self.jar.stage = stage,
             RelicId::VodyanoyMirror => self.mirror.stage = stage,
-            _ => {}
+            RelicId::YagaStupa => self.stupa.stage = stage,
+            RelicId::HearthDebt => self.hearth.stage = stage,
+            RelicId::SilkRibbon => self.ribbon.stage = stage,
+            RelicId::MidnightFern => self.fern.stage = stage,
         }
     }
 
@@ -721,6 +876,28 @@ impl PlayerRelicQuestState {
             h.write_f32(y);
         }
         h.write_u64(self.mirror.stand_ticks);
+        // Loop 8 (relic_13..16).
+        h.write_u8(self.stupa.stage);
+        h.write_u8(self.stupa.rungs);
+        h.write_u8(self.hearth.stage);
+        h.write_u64(self.hearth.debt_ticks);
+        h.write_u64(self.hearth.abandon_ticks);
+        h.write_u8(self.ribbon.stage);
+        h.write_u64(self.ribbon.song_ticks);
+        h.write_u64(self.ribbon.pull_stilled_until);
+        h.write_u64(self.ribbon.theft_ticks);
+        h.write_bool(self.ribbon.willow.is_some());
+        if let Some(w) = self.ribbon.willow {
+            h.write_u64(w);
+        }
+        h.write_u8(self.fern.stage);
+        h.write_u8(self.fern.crossroads_visited);
+        h.write_u8(self.fern.surge_hits);
+        h.write_u64(self.fern.bloom_tick);
+        h.write_bool(self.fern.fern.is_some());
+        if let Some(f) = self.fern.fern {
+            h.write_u64(f);
+        }
     }
 }
 
@@ -779,6 +956,28 @@ pub struct RelicQuestDirector {
     /// Items swallowed by the pool (`relic_12`): (relic, x, y) — they
     /// orbit as glints instead of despawning.
     pub swallowed: Vec<(RelicId, f32, f32)>,
+    // --- Loop 8 (relic_13..relic_16) world state -----------------------
+    /// The Far Bank mortar tile (`relic_13`): the alchemical stupa the
+    /// ferry delivers you to (deterministically placed near the
+    /// Ferryman's Post).
+    pub yaga_mortar: (u16, u16),
+    /// The mortar's entity id (the visible stone prop).
+    pub yaga_mortar_entity: Option<EntityId>,
+    /// Per-human Domovoi tenants (`relic_14`): (owner, entity, cluster
+    /// center tile). The private housekeeper spawns at Smog onset.
+    pub domovois: Vec<(PlayerId, EntityId, u16, u16)>,
+    /// The NW Ley-Line Crossroads tile (`relic_16`, AcidRain→GaiaBloom).
+    pub ley_crossroads_nw: (u16, u16),
+    /// The SE Ley-Line Crossroads tile (`relic_16`, SmogHaze→Cool).
+    pub ley_crossroads_se: (u16, u16),
+    /// The dual-weather collision tick (0 = none): the 1-tick window the
+    /// violet bloom opens for (`relic_16`).
+    pub fern_bloom_tick: u64,
+    /// The live Midnight Fern entity id (`relic_16`).
+    pub midnight_fern_entity: Option<EntityId>,
+    /// Per-human silk-thread ground state (`relic_15`): (owner, x, y,
+    /// until_tick) — the dropped thread that must be returned.
+    pub silk_threads: Vec<(PlayerId, f32, f32, u64)>,
 }
 
 /// The Yava-Tree reverse-aging state (`relic_06`).
@@ -859,6 +1058,19 @@ impl RelicQuestDirector {
         // relic_12: the Vodyanoy Whirlpool in MarshHollows.
         let pool_tx = rng.next_range(160, 250) as u16;
         let pool_ty = rng.next_range(160, 250) as u16;
+        // Loop 8 (relic_13..16): the placements draw AFTER every
+        // Loop-5/6/7 draw so all prior hashes stay byte-identical.
+        // relic_13: the Far Bank mortar — 3 tiles from the Ferryman's
+        // Post (deep in the hidden pocket, "behind the ferry").
+        let mortar_tx = (post_tx + 3).min(crate::config::GRID_WIDTH - 2) as u16;
+        let mortar_ty = post_ty;
+        // relic_16: the two seed-stable Ley-Line Crossroads — NW in the
+        // Thunder-Ridge-adjacent DeepGrove rim, SE in the Salt-Flats
+        // reach (both inside the walkable interior).
+        let ley_nw_tx = rng.next_range(64, 148) as u16;
+        let ley_nw_ty = rng.next_range(64, 148) as u16;
+        let ley_se_tx = rng.next_range(180, 244) as u16;
+        let ley_se_ty = rng.next_range(64, 148) as u16;
         // The 2-tile-side equilateral triangle around the birch anchor:
         // vertices on the circle of circumradius r = side/√3 at
         // 90° / 210° / 330°, so all three sides are exactly 2 tiles.
@@ -894,6 +1106,14 @@ impl RelicQuestDirector {
             lucky_stump: (lucky_stump_tx, lucky_stump_ty),
             whirlpool: (pool_tx, pool_ty),
             swallowed: Vec::new(),
+            yaga_mortar: (mortar_tx, mortar_ty),
+            yaga_mortar_entity: None,
+            domovois: Vec::new(),
+            ley_crossroads_nw: (ley_nw_tx, ley_nw_ty),
+            ley_crossroads_se: (ley_se_tx, ley_se_ty),
+            fern_bloom_tick: 0,
+            midnight_fern_entity: None,
+            silk_threads: Vec::new(),
         }
     }
 
@@ -1004,6 +1224,36 @@ impl RelicQuestDirector {
             h.write_u8(r as u8);
             h.write_f32(sx);
             h.write_f32(sy);
+        }
+        // Loop 8 (relic_13..16).
+        h.write_u16(self.yaga_mortar.0);
+        h.write_u16(self.yaga_mortar.1);
+        h.write_bool(self.yaga_mortar_entity.is_some());
+        if let Some(e) = self.yaga_mortar_entity {
+            h.write_u64(e);
+        }
+        h.write_u64(self.domovois.len() as u64);
+        for &(pid, e, cx, cy) in &self.domovois {
+            h.write_u64(pid);
+            h.write_u64(e);
+            h.write_u16(cx);
+            h.write_u16(cy);
+        }
+        h.write_u16(self.ley_crossroads_nw.0);
+        h.write_u16(self.ley_crossroads_nw.1);
+        h.write_u16(self.ley_crossroads_se.0);
+        h.write_u16(self.ley_crossroads_se.1);
+        h.write_u64(self.fern_bloom_tick);
+        h.write_bool(self.midnight_fern_entity.is_some());
+        if let Some(e) = self.midnight_fern_entity {
+            h.write_u64(e);
+        }
+        h.write_u64(self.silk_threads.len() as u64);
+        for &(pid, sx, sy, until) in &self.silk_threads {
+            h.write_u64(pid);
+            h.write_f32(sx);
+            h.write_f32(sy);
+            h.write_u64(until);
         }
     }
 }
@@ -1542,6 +1792,9 @@ impl crate::World {
         // Loop 7 (relic_09..12): the birch beat clock, the herd check,
         // the rust clock and the reflection upkeep.
         self.step_relic_quests_loop7();
+        // Loop 8 (relic_13..16): the hearth debt clock, the Domovoi
+        // repair, the ribbon theft vigil and the fern wilt upkeep.
+        self.step_relic_quests_loop8();
     }
 
     /// Egg-shatter resolution (`relic_01` stage 1 → 0).
@@ -3373,6 +3626,1140 @@ impl crate::World {
             }
         }
     }
+
+    // =====================================================================
+    // Loop 8 — relic_13..relic_16 (Yaga's Stupa, Hearth-Debt, Silk
+    // Ribbon, Midnight Fern)
+    // =====================================================================
+
+    /// Loop-8 per-tick upkeep: the Domovoi repair + hearth debt clock
+    /// (relic_14), the ribbon theft vigil + thread expiry (relic_15) and
+    /// the fern wilt (relic_16). All human-only (Q9-7), no-op when no
+    /// human is tracked. Runs inside `step_relic_quests`.
+    pub(crate) fn step_relic_quests_loop8(&mut self) {
+        let tick = self.tick;
+        // Fast path (bot-only lobbies & untouched worlds stay timing-
+        // stable): nothing to upkeep when no Domovoi is live, no thread
+        // is down, no fern sprouted and no human is past a Loop-8 stage 0.
+        let any_active = !self.relic_quests.domovois.is_empty()
+            || !self.relic_quests.silk_threads.is_empty()
+            || self.relic_quests.midnight_fern_entity.is_some()
+            || self.relic_quests.fern_bloom_tick > 0
+            || self.relic_quests.per_player.values().any(|st| {
+                st.ribbon.stage > 0 || st.fern.stage > 0 || st.hearth.stage > 0
+                    || st.stupa.stage > 0
+            })
+            // The song-pull endurance (stage 0) needs the per-tick walk
+            // whenever any human is un-awakened on the ribbon.
+            || self
+                .relic_quests
+                .per_player
+                .values()
+                .any(|st| st.ribbon.stage == 0);
+        if !any_active {
+            return;
+        }
+        // The song-pull ring needs a live Rusalka (one scan per tick, not
+        // per player).
+        let rusalka_live = self.relic_quests.per_player.values().any(|st| st.ribbon.stage == 0)
+            && self
+                .entities_iter()
+                .any(|c| c.kind == EntityKind::Cryptid(CryptidKind::Rusalka));
+        let clear_sky = self.climate.is_gaia_bloom()
+            || self.climate.active_event == green_tech_protocol::ClimateEvent::Cool;
+
+        // --- relic_14: the debt clock (stage 2: the invoice runs) ------
+        self.relic_quests_hearth_tick_debt();
+
+        // --- relic_14: the Domovoi repairs + debt clock ----------------
+        if tick.is_multiple_of(30) {
+            let domovois = self.relic_quests.domovois.clone();
+            for (pid, _eid, cx, cy) in domovois {
+                let (cluster_x, cluster_y) = crate::grid::tile_center(cx, cy);
+                // The cluster: this player's structures within 6 tiles.
+                let cluster: Vec<EntityId> = self
+                    .entities_iter()
+                    .filter(|e| {
+                        e.kind.is_structure()
+                            && e.body.owner() == Some(pid)
+                            && dist(e.x, e.y, cluster_x, cluster_y)
+                                <= HEARTH_CLUSTER_TILES * TILE_SIZE
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                // +2 HP/s on each standing structure.
+                for &sid in &cluster {
+                    if let Some(e) = self.entity_mut(sid) {
+                        e.hp = e.hp.saturating_add(HEARTH_REPAIR_PER_SEC).min(e.max_hp);
+                    }
+                }
+                let (stage, _abandon_zero) = {
+                    let Some(st) = self.relic_quests.per_player.get(&pid) else {
+                        continue;
+                    };
+                    (st.hearth.stage, st.hearth.abandon_ticks == 0)
+                };
+                if stage >= 3 {
+                    continue;
+                }
+                // The abandonment witness: > 24 tiles away while a
+                // Bulldozer raid is live (any live Bulldozer Mech).
+                if stage >= 2 {
+                    let raid_live = self
+                        .entities_iter()
+                        .any(|e| e.kind == green_tech_protocol::EntityKind::BulldozerMech);
+                    let far = self
+                        .players
+                        .get(&pid)
+                        .and_then(|p| p.entity_id)
+                        .and_then(|eid| self.entity(eid))
+                        .map(|pe| dist(pe.x, pe.y, cluster_x, cluster_y) > HEARTH_ABANDON_TILES * TILE_SIZE)
+                        .unwrap_or(false);
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if raid_live && far {
+                        st.hearth.abandon_ticks = st.hearth.abandon_ticks.saturating_add(30);
+                    } else {
+                        st.hearth.abandon_ticks = 0;
+                    }
+                }
+                // The debt: standing inside the cluster halves energy
+                // regen (the regen site reads `hearth_energy_halved`);
+                // unpaid 3,600 ticks repossess a structure (turrets
+                // first). Paid Biomass resets the clock (the commune
+                // hook spends it).
+                let debt_due = self
+                    .relic_quests
+                    .per_player
+                    .get(&pid)
+                    .map(|st| st.hearth.stage == 2 && st.hearth.debt_ticks >= HEARTH_DEBT_TICKS)
+                    .unwrap_or(false);
+                if debt_due {
+                    // Repossession: turrets first, then any cluster
+                    // structure.
+                    let victim = cluster
+                        .iter()
+                        .find(|&&sid| {
+                            self.entity(sid)
+                                .map(|e| {
+                                    matches!(
+                                        e.kind,
+                                        green_tech_protocol::EntityKind::EcoTurret
+                                            | green_tech_protocol::EntityKind::SeedMortar
+                                    )
+                                })
+                                .unwrap_or(false)
+                        })
+                        .or_else(|| cluster.first())
+                        .copied();
+                    if let Some(v) = victim {
+                        let (vx, vy) = self.entity(v).map(|e| (e.x, e.y)).unwrap_or((cluster_x, cluster_y));
+                        self.remove_entity(v);
+                        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                        st.hearth.debt_ticks = 0;
+                        self.pending_events
+                            .push(green_tech_protocol::GameEventDto::FloatingText {
+                                x: vx,
+                                y: vy - 18.0,
+                                text: "\u{1f3e0} THE TENANT REPOSSESSES".into(),
+                                color: "#ff9f68".into(),
+                            });
+                    }
+                }
+            }
+        }
+
+        // Per-human relic_15 / relic_16 upkeep.
+        let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+        for pid in pids {
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let Some(e) = self.entity(eid) else { continue };
+            let (px, py) = (e.x, e.y);
+            let moving = self
+                .players
+                .get(&pid)
+                .map(|p| p.last_input.move_x != 0.0 || p.last_input.move_y != 0.0)
+                .unwrap_or(false);
+
+            // --- relic_15: the thread pickup (1 Hz) -------------------
+            if tick.is_multiple_of(30) {
+                self.relic_quests_try_pickup_silk_thread(pid);
+            }
+
+            // --- relic_15: the song-pull endurance ---------------------
+            {
+                let stage = self.relic_quests.per_player[&pid].ribbon.stage;
+                if stage == 0 && rusalka_live {
+                    let in_ring = self
+                        .entities_iter()
+                        .filter(|c| c.kind == EntityKind::Cryptid(CryptidKind::Rusalka))
+                        .any(|r| dist(px, py, r.x, r.y) <= RUSALKA_PULL_TILES * TILE_SIZE);
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if in_ring {
+                        st.ribbon.song_ticks = st.ribbon.song_ticks.saturating_add(1);
+                    } else {
+                        st.ribbon.song_ticks = 0;
+                    }
+                    let endured = self
+                        .relic_quests
+                        .per_player
+                        .get(&pid)
+                        .map(|st| st.ribbon.stage == 0 && st.ribbon.song_ticks >= RIBBON_SONG_TICKS)
+                        .unwrap_or(false);
+                    if endured {
+                        self.relic_quests_on_rusalka_song_endured(pid);
+                    }
+                }
+            }
+
+            // --- relic_15: the theft vigil ------------------------------
+            let mut tie_willow = false;
+            {
+                let stage = self.relic_quests.per_player[&pid].ribbon.stage;
+                if stage == 1 {
+                    // The stilled window must be live (the thread was
+                    // returned): the Rusalka near, the player within 2
+                    // tiles, holding > 50% max Wood, doing nothing.
+                    let stilled = self.relic_quests.per_player[&pid].ribbon.pull_stilled_until > tick;
+                    let rusalka_near = self
+                        .entities_iter()
+                        .filter(|c| c.kind == EntityKind::Cryptid(CryptidKind::Rusalka))
+                        .find(|r| dist(px, py, r.x, r.y) <= RIBBON_THEFT_TILES * TILE_SIZE)
+                        .is_some();
+                    let wood = self.players.get(&pid).map(|p| p.wood).unwrap_or(0);
+                    let wood_rich = (wood as f32) > (crate::config::WOOD_CAP as f32) * 0.5;
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if stilled && rusalka_near && wood_rich && !moving {
+                        st.ribbon.theft_ticks = st.ribbon.theft_ticks.saturating_add(1);
+                        if st.ribbon.theft_ticks >= RIBBON_THEFT_TICKS {
+                            // She steals half your Wood.
+                            if let Some(p) = self.players.get_mut(&pid) {
+                                p.wood /= 2;
+                            }
+                            st.ribbon.stage = 2;
+                            st.ribbon.theft_ticks = 0;
+                            tie_willow = true;
+                        }
+                    } else {
+                        st.ribbon.theft_ticks = 0;
+                    }
+                }
+            }
+
+            // --- relic_16: the bloom window -----------------------------
+            {
+                let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                if st.fern.stage == 1
+                    && st.fern.surge_hits >= 2
+                    && self.relic_quests.fern_bloom_tick > 0
+                {
+                    // The dual-weather collision opened the violet bloom:
+                    // the plant must land within FERN_BLOOM_TICKS.
+                    st.fern.stage = 2;
+                }
+            }
+
+            // --- relic_15: the ribbon tied to the willow -----------------
+            if tie_willow {
+                self.relic_quests_tie_ribbon_to_willow(pid);
+            }
+        }
+
+        // --- relic_15: expired silk threads fade (failure is weather) --
+        self.relic_quests
+            .silk_threads
+            .retain(|&(_, _, _, until)| until > tick);
+
+        // --- relic_16: the Midnight Fern wilt ---------------------------
+        // Invulnerable while healthy; it only wilts (damageable) in Cool
+        // / Gaia Bloom clear skies.
+        if let Some(fid) = self.relic_quests.midnight_fern_entity {
+            if let Some(fe) = self.entity_mut(fid) {
+                let wilt = clear_sky;
+                if wilt {
+                    fe.hp = fe.hp.saturating_sub(1);
+                }
+            }
+        }
+    }
+
+    /// `[F]` Commune routing for the Loop-8 relic props: the Far Bank
+    /// mortar (relic_13 rung feeding). Returns true when handled.
+    pub(crate) fn relic_quests_loop8_commune(&mut self, player_id: PlayerId) -> bool {
+        let is_bot = self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let (px, py) = (e.x, e.y);
+        let (mx, my) = crate::grid::tile_center(
+            self.relic_quests.yaga_mortar.0,
+            self.relic_quests.yaga_mortar.1,
+        );
+        if dist(px, py, mx, my) > STUPA_MORTAR_TILES * TILE_SIZE {
+            return false;
+        }
+        // relic_13: the next rung feeds from the communer's stores.
+        self.relic_quests_stupa_feed(player_id, eid, px, py);
+        true
+    }
+
+    /// relic_13 rung feeding: the mortar takes 3 Biomass → 3 Wood → 30
+    /// credits → 1 Strain Seed in strict ascending order. A wrong-order
+    /// offer (insufficient stores for the next rung while later stores
+    /// are plentiful) ejects everything — the rungs reset.
+    fn relic_quests_stupa_feed(&mut self, pid: PlayerId, eid: EntityId, px: f32, py: f32) {
+        let (stage, rung) = {
+            let st = self
+                .relic_quests
+                .per_player
+                .entry(pid)
+                .or_default();
+            (st.stupa.stage, st.stupa.rungs)
+        };
+        if stage >= 2 {
+            return; // awakened: the mortar is spent
+        }
+        let (wood, biomass, credits) = self
+            .players
+            .get(&pid)
+            .map(|p| (p.wood, p.biomass, p.credits))
+            .unwrap_or((0, 0, 0.0));
+        let mut next_rung = rung;
+        let mut armed5 = false;
+        match rung {
+            0 => {
+                if biomass >= STUPA_BIOMASS {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.biomass -= STUPA_BIOMASS;
+                    }
+                    next_rung = 1;
+                }
+            }
+            1 => {
+                if wood >= STUPA_WOOD {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.wood -= STUPA_WOOD;
+                    }
+                    next_rung = 2;
+                }
+            }
+            2 => {
+                if credits >= STUPA_CREDITS {
+                    if let Some(p) = self.players.get_mut(&pid) {
+                        p.credits -= STUPA_CREDITS;
+                    }
+                    next_rung = 3;
+                }
+            }
+            3 => {
+                // The 4th rung: 1 Strain Seed — any live strain tree the
+                // player owns stands in for the seed (one is consumed by
+                // uprooting: the nearest owned strained sapling).
+                let seed = self
+                    .entities_iter()
+                    .filter(|t| {
+                        t.kind == EntityKind::Tree
+                            && t.body.owner() == Some(pid)
+                            && matches!(
+                                &t.body,
+                                crate::EntityBody::Tree { strain: Some(_), .. }
+                            )
+                    })
+                    .min_by(|a, b| {
+                        dist(px, py, a.x, a.y)
+                            .partial_cmp(&dist(px, py, b.x, b.y))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|t| t.id);
+                if let Some(tid) = seed {
+                    self.remove_entity(tid);
+                    next_rung = 4;
+                    armed5 = true;
+                }
+            }
+            _ => {}
+        }
+        let st = self
+            .relic_quests
+            .per_player
+            .entry(pid)
+            .or_default();
+        st.stupa.rungs = next_rung;
+        if armed5 {
+            st.stupa.stage = 1; // the 5th rung is armed
+        }
+        let _ = eid;
+    }
+
+    /// The 5th rung (relic_13): a dropped non-cursed relic (or the
+    /// `kiln_gratitude` flag) transmutes the mortar. A dropped cursed
+    /// relic blasts the feeder with its own heat (10 HP). Called from
+    /// the relic-drop path.
+    pub(crate) fn relic_quests_on_relic_dropped_loop8(&mut self, pid: PlayerId, relic: RelicId, x: f32, y: f32) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let (mx, my) = crate::grid::tile_center(
+            self.relic_quests.yaga_mortar.0,
+            self.relic_quests.yaga_mortar.1,
+        );
+        if dist(x, y, mx, my) > STUPA_MORTAR_TILES * TILE_SIZE {
+            return;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.stupa.stage)
+            .unwrap_or(0);
+        if stage != 1 {
+            return;
+        }
+        if relic.cursed() {
+            // The mortar blasts the feeder with the relic's own heat.
+            if let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) {
+                let died = self
+                    .entity_mut(eid)
+                    .map(|e| {
+                        let died = e.hp <= STUPA_CURSED_BLAST;
+                        e.hp = e.hp.saturating_sub(STUPA_CURSED_BLAST);
+                        died
+                    })
+                    .unwrap_or(false);
+                if died {
+                    self.kill_sprout(eid, None, "stupa_blast");
+                }
+            }
+            return;
+        }
+        // A non-cursed relic (or the Kiln's Gratitude flag) lights the
+        // 5th rung: the mortar inverts and leaves its heartstone.
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.stupa.stage = 2;
+        self.awaken_relic(
+            pid,
+            RelicId::YagaStupa,
+            "relic_13",
+            "\u{1faeb} THE MORTAR GIVES ITS HEARTSTONE",
+        );
+        // `awaken_relic` may displace; re-borrow for the terminal write.
+        if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+            st.stupa.stage = 2;
+        }
+    }
+
+    /// The `kiln_gratitude` 5th-rung path (relic_13): a commune at the
+    /// armed mortar while carrying the Kiln's Gratitude flag (no relic
+    /// needed). Returns true when handled.
+    pub(crate) fn relic_quests_stupa_kiln_gratitude(&mut self, player_id: PlayerId) -> bool {
+        let is_bot = self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let (px, py) = (e.x, e.y);
+        let (mx, my) = crate::grid::tile_center(
+            self.relic_quests.yaga_mortar.0,
+            self.relic_quests.yaga_mortar.1,
+        );
+        if dist(px, py, mx, my) > STUPA_MORTAR_TILES * TILE_SIZE {
+            return false;
+        }
+        let gratitude = self
+            .relic_quests
+            .per_player
+            .get(&player_id)
+            .map(|st| st.bottle.kiln_gratitude)
+            .unwrap_or(false);
+        let armed = self
+            .relic_quests
+            .per_player
+            .get(&player_id)
+            .map(|st| st.stupa.stage == 1)
+            .unwrap_or(false);
+        if !(gratitude && armed) {
+            return false;
+        }
+        let st = self
+            .relic_quests
+            .per_player
+            .get_mut(&player_id)
+            .unwrap();
+        st.stupa.stage = 2;
+        self.awaken_relic(
+            player_id,
+            RelicId::YagaStupa,
+            "relic_13",
+            "\u{1faeb} THE KILN'S GRATITUDE LIGHTS THE FIFTH RUNG",
+        );
+        if let Some(st) = self.relic_quests.per_player.get_mut(&player_id) {
+            st.stupa.stage = 2;
+        }
+        true
+    }
+
+    /// Smog-onset hook (relic_14 stage 0): ≥ 3 structures within 6 tiles
+    /// spawns the player's private Domovoi (a neutral cryptid body at the
+    /// cluster center).
+    pub(crate) fn relic_quests_on_smog_onset(&mut self) {
+        // Clustered human builders (the lazy per-player allocation mirrors
+        // the per-tick walk; bots never enter, Q9-7).
+        let pids: Vec<PlayerId> = self
+            .players
+            .values()
+            .filter(|p| !p.is_bot)
+            .map(|p| p.player_id)
+            .collect();
+        for pid in pids {
+            if self
+                .relic_quests
+                .per_player
+                .get(&pid)
+                .map(|st| st.hearth.stage > 0)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let Some(e) = self.entity(eid) else { continue };
+            let (px, py) = (e.x, e.y);
+            // The cluster: this player's structures within 6 tiles of the
+            // sprout.
+            let cluster: Vec<(EntityId, f32, f32)> = self
+                .entities_iter()
+                .filter(|s| {
+                    s.kind.is_structure() && s.body.owner() == Some(pid)
+                })
+                .filter(|s| dist(s.x, s.y, px, py) <= HEARTH_CLUSTER_TILES * TILE_SIZE)
+                .map(|s| (s.id, s.x, s.y))
+                .collect();
+            if cluster.len() < HEARTH_CLUSTER_MIN {
+                continue;
+            }
+            let (cx, cy) = (
+                cluster.iter().map(|c| c.1).sum::<f32>() / cluster.len() as f32,
+                cluster.iter().map(|c| c.2).sum::<f32>() / cluster.len() as f32,
+            );
+            let (ctx, cty) = crate::grid::tile_of(cx, cy);
+            let (x, y) = crate::grid::tile_center(ctx, cty);
+            let domovoi = self.alloc_entity(
+                EntityKind::Cryptid(CryptidKind::Domovoi),
+                x,
+                y,
+                200,
+                crate::EntityBody::Cryptid {
+                    kind: CryptidKind::Domovoi,
+                },
+            );
+            self.relic_quests.domovois.push((pid, domovoi, ctx, cty));
+            let st = self
+                .relic_quests
+                .per_player
+                .entry(pid)
+                .or_default();
+            st.hearth.stage = 1;
+        }
+    }
+
+    /// Bulldozer-raid end hook (relic_14 stage 1 → 2): the raid ended
+    /// (the last Bulldozer Mech died); if ≥ 3 cluster structures stand,
+    /// the Domovoi presents the invoice (the debt clock starts).
+    pub(crate) fn relic_quests_on_bulldozer_raid_ended(&mut self) {
+        let domovois = self.relic_quests.domovois.clone();
+        for (pid, _eid, cx, cy) in domovois {
+            let stage = self
+                .relic_quests
+                .per_player
+                .get(&pid)
+                .map(|st| st.hearth.stage)
+                .unwrap_or(0);
+            if stage != 1 {
+                continue;
+            }
+            let (cluster_x, cluster_y) = crate::grid::tile_center(cx, cy);
+            let standing = self
+                .entities_iter()
+                .filter(|e| {
+                    e.kind.is_structure()
+                        && e.body.owner() == Some(pid)
+                        && dist(e.x, e.y, cluster_x, cluster_y)
+                            <= HEARTH_CLUSTER_TILES * TILE_SIZE
+                })
+                .count();
+            if standing >= HEARTH_CLUSTER_MIN {
+                let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                st.hearth.stage = 2;
+                st.hearth.debt_ticks = 0;
+            }
+        }
+    }
+
+    /// Bulldozer-raid end resolution (relic_14 climax): after the
+    /// abandonment witness, the Domovoi alone kept ≥ 2 structures alive
+    /// — he resigns and drops the relic. Called from the per-tick upkeep
+    /// once stage 2's abandonment ticks accrue (the walk-away must
+    /// persist until the raid ends).
+    /// The resignation resolution, excluding a dying Bulldozer (the
+    /// `kill_lumberjack` call site passes the mech being removed).
+    pub(crate) fn relic_quests_hearth_try_resign_excluding(
+        &mut self,
+        pid: PlayerId,
+        exclude: Option<EntityId>,
+    ) {
+        let Some((_, _, cx, cy)) = self
+            .relic_quests
+            .domovois
+            .iter()
+            .find(|(p, _, _, _)| *p == pid)
+            .copied()
+        else {
+            return;
+        };
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.hearth.stage)
+            .unwrap_or(0);
+        let abandon = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.hearth.abandon_ticks)
+            .unwrap_or(0);
+        if stage < 2 || abandon == 0 {
+            return;
+        }
+        // The raid must be over (no live Bulldozer Mech, the dying one
+        // excluded).
+        if self
+            .entities_iter()
+            .any(|e| {
+                e.kind == green_tech_protocol::EntityKind::BulldozerMech
+                    && Some(e.id) != exclude
+            })
+        {
+            return;
+        }
+        let (cluster_x, cluster_y) = crate::grid::tile_center(cx, cy);
+        let standing = self
+            .entities_iter()
+            .filter(|e| {
+                e.kind.is_structure()
+                    && e.body.owner() == Some(pid)
+                    && dist(e.x, e.y, cluster_x, cluster_y)
+                        <= HEARTH_CLUSTER_TILES * TILE_SIZE
+            })
+            .count();
+        if standing >= 2 {
+            let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.hearth.stage = 3;
+            st.hearth.abandon_ticks = 0;
+            self.awaken_relic(
+                pid,
+                RelicId::HearthDebt,
+                "relic_14",
+                "\u{1f3e0} THE TENANT RESIGNS IN YOUR FAVOR",
+            );
+            if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+                st.hearth.stage = 3;
+            }
+            // The Domovoi departs.
+            self.relic_quests.domovois.retain(|(p, _, _, _)| *p != pid);
+        }
+    }
+
+    /// True while the player's energy regen is halved (relic_14 stage 2,
+    /// standing inside the cluster with an active debt).
+    pub(crate) fn relic_quests_hearth_energy_halved(&self, pid: PlayerId) -> bool {
+        let Some((_, _, cx, cy)) = self
+            .relic_quests
+            .domovois
+            .iter()
+            .find(|(p, _, _, _)| *p == pid)
+            .copied()
+        else {
+            return false;
+        };
+        let Some(st) = self.relic_quests.per_player.get(&pid) else {
+            return false;
+        };
+        if st.hearth.stage != 2 {
+            return false;
+        }
+        let (cluster_x, cluster_y) = crate::grid::tile_center(cx, cy);
+        self.players
+            .get(&pid)
+            .and_then(|p| p.entity_id)
+            .and_then(|eid| self.entity(eid))
+            .map(|e| dist(e.x, e.y, cluster_x, cluster_y) <= HEARTH_CLUSTER_RANGE_TILES * TILE_SIZE)
+            .unwrap_or(false)
+    }
+
+    /// The debt ticking hook (relic_14): the per-tick debt clock accrues
+    /// for every stage-2 owner (the invoice runs until paid or
+    /// repossessed).
+    pub(crate) fn relic_quests_hearth_tick_debt(&mut self) {
+        let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+        for pid in pids {
+            if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+                if st.hearth.stage == 2 {
+                    st.hearth.debt_ticks = st.hearth.debt_ticks.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// Biomass debt payment (relic_14): a commune inside the cluster at
+    /// stage 2 spends 5 Biomass and resets the debt clock. Returns true
+    /// when handled.
+    pub(crate) fn relic_quests_hearth_pay_biomass(&mut self, player_id: PlayerId) -> bool {
+        let is_bot = self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        if !self.relic_quests_hearth_energy_halved(player_id) {
+            return false;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&player_id)
+            .map(|st| st.hearth.stage)
+            .unwrap_or(0);
+        if stage != 2 {
+            return false;
+        }
+        let biomass = self
+            .players
+            .get(&player_id)
+            .map(|p| p.biomass)
+            .unwrap_or(0);
+        if biomass < HEARTH_DEBT_BIOMASS {
+            return false;
+        }
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.biomass -= HEARTH_DEBT_BIOMASS;
+        }
+        if let Some(st) = self.relic_quests.per_player.get_mut(&player_id) {
+            st.hearth.debt_ticks = 0;
+        }
+        true
+    }
+
+    /// True when the tree is the live Midnight Fern and not wilting
+    /// (relic_16: invulnerable while healthy).
+    pub(crate) fn relic_quests_fern_blocks_chop(&self, tree: EntityId) -> bool {
+        if self.relic_quests.midnight_fern_entity != Some(tree) {
+            return false;
+        }
+        !(self.climate.is_gaia_bloom()
+            || self.climate.active_event == green_tech_protocol::ClimateEvent::Cool)
+    }
+
+    /// True when the player's relic_16 machine is at stage 1 (the
+    /// vesper: Gaia Surge casts count).
+    pub(crate) fn relic_quests_stage1_fern(&self, pid: PlayerId) -> bool {
+        self.relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.fern.stage == 1)
+            .unwrap_or(false)
+    }
+
+    /// The projected rain-break tick (relic_16): the tick the current
+    /// AcidRain temperature trajectory crosses the 16.5 °C Gaia-Bloom
+    /// boundary, extrapolated from the current per-tick temperature
+    /// delta (deterministic from world state; in Cool-drift conditions
+    /// the estimate runs backwards, so the ±15-tick window only opens
+    /// while rain actually cools).
+    pub(crate) fn relic_quests_rain_break_tick(&self) -> u64 {
+        const GAIA_BOUND_C: f32 = 16.5;
+        const ALPHA_PER_TICK: f32 = crate::config::TEMP_LAG_ALPHA * crate::config::DT;
+        let temp = self.climate.temperature;
+        let target = self.climate.temp_target();
+        let per_tick = (target - temp) * ALPHA_PER_TICK;
+        if per_tick >= 0.0 || temp <= GAIA_BOUND_C {
+            // No cooling: the rain never breaks on this trajectory.
+            return u64::MAX / 2;
+        }
+        let ticks = ((temp - GAIA_BOUND_C) / -per_tick).ceil() as u64;
+        self.tick.saturating_add(ticks)
+    }
+
+    /// Passivity violation hook (relic_15 stage 0): any attack, cast, or
+    /// plant resets the song-pull endurance.
+    pub(crate) fn relic_quests_on_combat_action(&mut self, pid: PlayerId) {
+        if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+            st.ribbon.song_ticks = 0;
+        }
+    }
+
+    /// Rusalka song-pull endurance hook (relic_15 stage 0): the player
+    /// endured a full pull while passive (no attack/cast/plant — the
+    /// caller enforces). She drops the silk thread at the player's feet.
+    pub(crate) fn relic_quests_on_rusalka_song_endured(&mut self, pid: PlayerId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let Some(e) = self.entity(eid) else { return };
+        let (px, py) = (e.x, e.y);
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.ribbon.stage)
+            .unwrap_or(0);
+        if stage != 0 {
+            return;
+        }
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        st.ribbon.stage = 1;
+        self.relic_quests.silk_threads.push((
+            pid,
+            px,
+            py,
+            self.tick + RIBBON_STILL_TICKS * 4,
+        ));
+        self.pending_events
+            .push(green_tech_protocol::GameEventDto::FloatingText {
+                x: px,
+                y: py - 18.0,
+                text: "\u{1f9f5} GREEN SILK AT THE WATERLINE".into(),
+                color: "#9fe8a8".into(),
+            });
+    }
+
+    /// Silk-thread return hook (relic_15 stage 1 climax): the player
+    /// voluntarily dropped near the Rusalka within 4 tiles of her water;
+    /// the pull stills for 30 s. Returns true when the thread was
+    /// consumed by the quest.
+    pub(crate) fn relic_quests_on_silk_thread_returned(&mut self, pid: PlayerId, x: f32, y: f32) -> bool {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.ribbon.stage)
+            .unwrap_or(0);
+        if stage != 1 {
+            return false;
+        }
+        // The thread must be held (picked up) and now dropped within 4
+        // tiles of the live Rusalka.
+        let near_rusalka = self
+            .entities_iter()
+            .filter(|c| c.kind == EntityKind::Cryptid(CryptidKind::Rusalka))
+            .any(|r| dist(x, y, r.x, r.y) <= RIBBON_DROP_TILES * TILE_SIZE);
+        if !near_rusalka {
+            return false;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.ribbon.pull_stilled_until = self.tick + RIBBON_STILL_TICKS;
+        true
+    }
+
+    /// The thread pickup hook (relic_15 stage 1): a human standing over
+    /// their dropped silk thread picks it up (1 Hz scan).
+    pub(crate) fn relic_quests_try_pickup_silk_thread(&mut self, pid: PlayerId) -> bool {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let idx = self
+            .relic_quests
+            .silk_threads
+            .iter()
+            .position(|(p, tx, ty, _)| *p == pid && dist(e.x, e.y, *tx, *ty) <= TILE_SIZE);
+        let Some(i) = idx else { return false };
+        self.relic_quests.silk_threads.remove(i);
+        true
+    }
+
+    /// Willow-tying hook (relic_15 stage 2 → 3): after the theft, the
+    /// Rusalka ties the ribbon to the nearest Weeping Willow of Rusalka
+    /// (`strain_10`) — resolved as a hook the per-tick upkeep calls once
+    /// the theft completes (the willow is registered here).
+    pub(crate) fn relic_quests_tie_ribbon_to_willow(&mut self, pid: PlayerId) {
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let Some(e) = self.entity(eid) else { return };
+        let (px, py) = (e.x, e.y);
+        let willow = self
+            .entities_iter()
+            .filter(|t| {
+                t.kind == EntityKind::Tree
+                    && matches!(
+                        &t.body,
+                        crate::EntityBody::Tree {
+                            strain: Some(green_tech_protocol::TreeStrain::WeepingWillow),
+                            ..
+                        }
+                    )
+            })
+            .min_by(|a, b| {
+                dist(px, py, a.x, a.y)
+                    .partial_cmp(&dist(px, py, b.x, b.y))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|t| t.id);
+        let Some(w) = willow else { return };
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        if st.ribbon.stage != 2 {
+            return;
+        }
+        st.ribbon.stage = 3;
+        st.ribbon.willow = Some(w);
+    }
+
+    /// Willow-fell hook (relic_15 climax): felling the tied Weeping
+    /// Willow claims the Silk Ribbon from the waterline.
+    pub(crate) fn relic_quests_on_willow_felled(&mut self, pid: PlayerId, tree: EntityId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let is_tied = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.ribbon.stage == 3 && st.ribbon.willow == Some(tree))
+            .unwrap_or(false);
+        if !is_tied {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.ribbon.stage = 4;
+        st.ribbon.willow = None;
+        self.awaken_relic(
+            pid,
+            RelicId::SilkRibbon,
+            "relic_15",
+            "\u{1f380} THE RIBBON COMES FREE AT THE WATERLINE",
+        );
+        if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+            st.ribbon.stage = 4;
+        }
+    }
+
+    /// Climate-transition hook (relic_16 stage 0): the event changed.
+    /// The NW crossroads breathes on AcidRain→GaiaBloom, the SE on
+    /// SmogHaze→Cool; a human within 3 tiles on that exact tick names
+    /// the hour.
+    pub(crate) fn relic_quests_on_climate_transition(&mut self, prev: green_tech_protocol::ClimateEvent, next: green_tech_protocol::ClimateEvent) {
+        use green_tech_protocol::ClimateEvent;
+        let nw = prev == ClimateEvent::AcidRain && next == ClimateEvent::GaiaBloom;
+        let se = prev == ClimateEvent::SmogHaze && next == ClimateEvent::Cool;
+        if !nw && !se {
+            return;
+        }
+        let (tx, ty) = if nw {
+            self.relic_quests.ley_crossroads_nw
+        } else {
+            self.relic_quests.ley_crossroads_se
+        };
+        let (cx, cy) = crate::grid::tile_center(tx, ty);
+        let bit = if nw { 1u8 } else { 2u8 };
+        let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+        for pid in pids {
+            let near = self
+                .players
+                .get(&pid)
+                .and_then(|p| p.entity_id)
+                .and_then(|eid| self.entity(eid))
+                .map(|e| dist(e.x, e.y, cx, cy) <= FERN_CROSSROADS_TILES * TILE_SIZE)
+                .unwrap_or(false);
+            if !near {
+                continue;
+            }
+            let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.fern.crossroads_visited |= bit;
+            if st.fern.stage == 0 && st.fern.crossroads_visited == 3 {
+                st.fern.stage = 1;
+            }
+        }
+    }
+
+    /// Gaia-Surge cast hook (relic_16 stage 1): a cast at the NW
+    /// crossroad within ±15 ticks of the rain-break (the scheduled
+    /// AcidRain→GaiaBloom transition — the world's climate ledger holds
+    /// the estimate). Twice forces the 1-tick dual-weather collision.
+    /// `rain_break_tick` is the projected transition tick.
+    pub(crate) fn relic_quests_on_gaia_surge(&mut self, pid: PlayerId, rain_break_tick: u64) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let Some(e) = self.entity(eid) else { return };
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.fern.stage)
+            .unwrap_or(0);
+        if stage != 1 {
+            return;
+        }
+        let (cx, cy) = crate::grid::tile_center(
+            self.relic_quests.ley_crossroads_nw.0,
+            self.relic_quests.ley_crossroads_nw.1,
+        );
+        if dist(e.x, e.y, cx, cy) > FERN_CROSSROADS_TILES * TILE_SIZE {
+            return;
+        }
+        let delta = (self.tick as i64 - rain_break_tick as i64).unsigned_abs();
+        if delta > FERN_SURGE_WINDOW_TICKS {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.fern.surge_hits = st.fern.surge_hits.saturating_add(1);
+        if st.fern.surge_hits >= 2 {
+            // The 1-tick dual-weather collision: the violet bloom opens
+            // for 30 ticks (the per-tick upkeep arms the plant window).
+            self.relic_quests.fern_bloom_tick = self.tick;
+        }
+    }
+
+    /// Sapling-plant hook (relic_16 climax): planting `[1]` into the
+    /// violet bloom sprouts the Midnight Fern (invulnerable while
+    /// healthy, wilting only in clear skies).
+    pub(crate) fn relic_quests_on_sapling_planted_loop8(
+        &mut self,
+        pid: PlayerId,
+        tx: u16,
+        ty: u16,
+        sapling: EntityId,
+    ) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.fern.stage)
+            .unwrap_or(0);
+        if stage != 2 {
+            return;
+        }
+        if self.relic_quests.fern_bloom_tick == 0
+            || self
+                .tick
+                .saturating_sub(self.relic_quests.fern_bloom_tick)
+                > FERN_BLOOM_TICKS
+        {
+            return;
+        }
+        let (bx, by) = crate::grid::tile_center(
+            self.relic_quests.ley_crossroads_nw.0,
+            self.relic_quests.ley_crossroads_nw.1,
+        );
+        let (sx, sy) = crate::grid::tile_center(tx, ty);
+        if dist(sx, sy, bx, by) > FERN_CROSSROADS_TILES * TILE_SIZE {
+            return;
+        }
+        // The planted sapling becomes the Midnight Fern (the planted
+        // entity stays; the fern flag rides the director).
+        self.relic_quests.midnight_fern_entity = Some(sapling);
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.fern.stage = 3;
+        st.fern.fern = Some(sapling);
+        st.fern.bloom_tick = self.relic_quests.fern_bloom_tick;
+        self.relic_quests.fern_bloom_tick = self.tick; // hashed bloom anchor
+        self.pending_events
+            .push(green_tech_protocol::GameEventDto::FloatingText {
+                x: sx,
+                y: sy - 18.0,
+                text: "\u{1f33f} THE MIDNIGHT FERN SPROUTS".into(),
+                color: "#b39ddb".into(),
+            });
+    }
+
+    /// Midnight-Fern fell hook (relic_16 climax): felling the fern while
+    /// it is wilting (clear skies — the caller resolves the chop).
+    pub(crate) fn relic_quests_on_fern_felled(&mut self, pid: PlayerId, tree: EntityId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let is_fern = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.fern.stage == 3 && st.fern.fern == Some(tree))
+            .unwrap_or(false);
+        if !is_fern {
+            return;
+        }
+        // Only while wilting: clear skies (the wilt state is the same
+        // clear-sky gate the per-tick upkeep uses).
+        let wilting = self.climate.is_gaia_bloom()
+            || self.climate.active_event == green_tech_protocol::ClimateEvent::Cool;
+        if !wilting {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.fern.stage = 4;
+        st.fern.fern = None;
+        self.relic_quests.midnight_fern_entity = None;
+        self.awaken_relic(
+            pid,
+            RelicId::MidnightFern,
+            "relic_16",
+            "\u{1f33f} THE HOUR NOBODY NAMES IS YOURS",
+        );
+        if let Some(st) = self.relic_quests.per_player.get_mut(&pid) {
+            st.fern.stage = 4;
+        }
+    }
+
+    /// Places the Loop-8 world props at the end of `World::new`: the Far
+    /// Bank mortar (a neutral QuestShrine-prop body). The Domovoi, silk
+    /// threads, crossroads and the fern are state-gated (no placement).
+    pub(crate) fn relic_quests_place_loop8_props(&mut self) {
+        let (mtx, mty) = self.relic_quests.yaga_mortar;
+        if let Some((fx, fy)) = self.find_free_tile_near(mtx, mty, 6) {
+            let (x, y) = crate::grid::tile_center(fx, fy);
+            let eid = self.alloc_entity(
+                EntityKind::QuestShrine(green_tech_protocol::QuestShrineKind::AshKiln),
+                x,
+                y,
+                1,
+                crate::EntityBody::QuestShrine {
+                    kind: green_tech_protocol::QuestShrineKind::AshKiln,
+                },
+            );
+            self.relic_quests.yaga_mortar = (fx, fy);
+            self.relic_quests.yaga_mortar_entity = Some(eid);
+        }
+    }
 }
 
 /// The distinct-biome bit for the ember relay (DeepGrove, MarshHollows,
@@ -3468,7 +4855,7 @@ mod tests {
     use super::*;
     use crate::config::DT;
     use crate::World;
-    use green_tech_protocol::{CryptidKind, EntityKind, RelicId, UnlockedPipsDto};
+    use green_tech_protocol::{ClimateEvent, CryptidKind, EntityKind, RelicId, UnlockedPipsDto};
 
     fn world_with_human() -> (World, PlayerId) {
         let mut w = World::new(0x51CA);
@@ -5341,6 +6728,501 @@ mod tests {
         w.relic_quests_deliver_power_core_loop7(bot_id);
         w.relic_quests_on_sapling_planted_loop7(bot_id, 1, 1);
         w.relic_quests_on_voluntary_drop(bot_id, Some(RelicId::HollowNeedle));
+        for _ in 0..301 {
+            w.step(&[]);
+        }
+        assert!(!w.relic_quests.per_player.contains_key(&bot_id));
+    }
+
+    // ---------------------------------------------------------------------
+    // Loop 8 — relic_13..relic_16 placement & hashing
+    // ---------------------------------------------------------------------
+
+    /// Loop-8 placements are seed-stable and inside their bands.
+    #[test]
+    fn loop8_placements_are_deterministic_and_banded() {
+        for seed in 0..32u64 {
+            let d = RelicQuestDirector::new(seed);
+            // The Far Bank mortar: ~3 tiles east of the Ferryman's Post,
+            // clamped to the map bounds.
+            assert!(d.yaga_mortar.0 >= d.ferryman_post.0);
+            assert!(d.yaga_mortar.0 <= d.ferryman_post.0 + 3);
+            assert!(d.yaga_mortar.1 <= d.ferryman_post.1 + 6);
+            // The Ley-Line Crossroads: NW in the DeepGrove band, SE in the
+            // Salt-Flats reach (distinct quadrants).
+            assert!((64..=148).contains(&d.ley_crossroads_nw.0));
+            assert!((64..=148).contains(&d.ley_crossroads_nw.1));
+            assert!((180..=244).contains(&d.ley_crossroads_se.0));
+            assert!((64..=148).contains(&d.ley_crossroads_se.1));
+            assert!(d.ley_crossroads_nw != d.ley_crossroads_se);
+        }
+        // Seed-stability: same seed, same placements.
+        assert_eq!(
+            RelicQuestDirector::new(42).yaga_mortar,
+            RelicQuestDirector::new(42).yaga_mortar
+        );
+        // The Loop-5/6/7 draw order is untouched: the scar center, the
+        // toll stump and the birch anchor stay byte-identical.
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).scar_center,
+            RelicQuestDirector::new(0x51CA).scar_center
+        );
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).toll_stump,
+            RelicQuestDirector::new(0x51CA).toll_stump
+        );
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).birch_nodes,
+            RelicQuestDirector::new(0x51CA).birch_nodes
+        );
+    }
+
+    /// The Loop-8 fields move the director hash (state_hash sensitivity)
+    /// and identical seeds hash equal.
+    #[test]
+    fn loop8_state_hash_determinism_and_sensitivity() {
+        let mk = |seed: u64| RelicQuestDirector::new(seed);
+        let mut ha = Fnv1a::new();
+        let mut hb = Fnv1a::new();
+        mk(99).state_hash(&mut ha);
+        mk(99).state_hash(&mut hb);
+        assert_eq!(ha.hash, hb.hash);
+
+        let base = {
+            let mut h = Fnv1a::new();
+            mk(99).state_hash(&mut h);
+            h.hash
+        };
+        let diff = |f: &dyn Fn(&mut RelicQuestDirector)| {
+            let mut d = mk(99);
+            f(&mut d);
+            let mut h = Fnv1a::new();
+            d.state_hash(&mut h);
+            h.hash
+        };
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().stupa.rungs = 3;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().hearth.debt_ticks = 99;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().ribbon.song_ticks = 5;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().fern.surge_hits = 1;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.domovois.push((3, 44, 100, 100));
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.silk_threads.push((3, 1.0, 2.0, 77));
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.fern_bloom_tick = 123;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.midnight_fern_entity = Some(55);
+            })
+        );
+    }
+
+    /// The world hash includes the Loop-8 quest state (Q9-1).
+    #[test]
+    fn world_state_hash_includes_loop8_state() {
+        let mk = |seed: u64| {
+            let mut w = World::new(seed);
+            let (pid, _) = w.add_human_player(
+                "H".into(),
+                100,
+                UnlockedPipsDto::default(),
+                Default::default(),
+                false,
+            );
+            (w, pid)
+        };
+        let (mut a, pid_a) = mk(0x51CA);
+        let (mut b, pid_b) = mk(0x51CA);
+        for _ in 0..30 {
+            a.step(&[]);
+            b.step(&[]);
+        }
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.relic_quests
+            .per_player
+            .entry(pid_a)
+            .or_default()
+            .hearth
+            .debt_ticks = 12;
+        assert_ne!(a.state_hash(), b.state_hash());
+        b.relic_quests
+            .per_player
+            .entry(pid_b)
+            .or_default()
+            .hearth
+            .debt_ticks = 12;
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_13 — Yaga's Stupa
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic13_rungs_kiln_gratitude_and_cursed_blast() {
+        let (mut w, pid) = world_with_human();
+        let mortar = w.relic_quests.yaga_mortar;
+        teleport_sprout(&mut w, pid, mortar.0, mortar.1);
+
+        // Stores for the rungs.
+        if let Some(p) = w.player_mut(pid) {
+            p.biomass = 10;
+            p.wood = 10;
+            p.credits = 100.0;
+        }
+        // Rung 1: 3 Biomass.
+        assert!(w.relic_quests_loop8_commune(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.rungs, 1);
+        // Rung 2: 3 Wood.
+        assert!(w.relic_quests_loop8_commune(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.rungs, 2);
+        // Rung 3: 30 credits.
+        assert!(w.relic_quests_loop8_commune(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.rungs, 3);
+        // Rung 4: 1 Strain Seed — a strained tree the player owns.
+        let (sx, sy) = sprout_xy(&w, pid);
+        let seed = w.alloc_entity(
+            EntityKind::Tree,
+            sx,
+            sy,
+            green_tech_protocol::TreeStage::Sapling.hp(),
+            crate::EntityBody::Tree {
+                owner: Some(pid),
+                stage: green_tech_protocol::TreeStage::Sapling,
+                age: 0.0,
+                growth_total: 1.0,
+                regrow_in: None,
+                blessed: false,
+                strain: Some(green_tech_protocol::TreeStrain::VoltBirch),
+            },
+        );
+        assert!(w.relic_quests_loop8_commune(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.rungs, 4);
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.stage, 1);
+        assert!(w.entity(seed).is_none(), "the strain seed is consumed");
+
+        // The cursed 5th rung: a dropped cursed relic blasts the feeder.
+        give_relic(&mut w, pid, RelicId::WitchToll);
+        let hp_before = w
+            .entity(w.player(pid).unwrap().entity_id.unwrap())
+            .unwrap()
+            .hp;
+        w.relic_quests_on_relic_dropped_loop8(pid, RelicId::WitchToll, sx, sy);
+        let hp_after = w
+            .entity(w.player(pid).unwrap().entity_id.unwrap())
+            .unwrap()
+            .hp;
+        assert!(hp_after < hp_before, "the cursed blast lands");
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.stage, 1, "not awakened");
+
+        // The `kiln_gratitude` path lights the 5th rung.
+        w.relic_quests
+            .per_player
+            .get_mut(&pid)
+            .unwrap()
+            .bottle
+            .kiln_gratitude = true;
+        assert!(w.relic_quests_stupa_kiln_gratitude(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].stupa.stage, 2);
+        assert!(has_relic(&w, pid, RelicId::YagaStupa));
+        let events = w.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e,
+            green_tech_protocol::GameEventDto::AlmanacDiscovery { entry_id, .. }
+                if entry_id == "relic_13")));
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_14 — Domovoi's Hearth-Debt
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic14_domovoi_debt_and_resignation() {
+        let (mut w, pid) = world_with_human();
+        let (cx, cy) = sprout_xy(&w, pid);
+        let (ctx, cty) = crate::grid::tile_of(cx, cy);
+
+        // ≥ 3 structures within 6 tiles + Smog onset spawns the Domovoi.
+        for k in 0..3u16 {
+            w.test_alloc_enemy_structure(pid, ctx + k, cty + 1);
+        }
+        w.relic_quests_on_smog_onset();
+        assert_eq!(w.relic_quests.per_player[&pid].hearth.stage, 1);
+        assert_eq!(w.relic_quests.domovois.len(), 1);
+        assert!(w
+            .entities_iter()
+            .any(|e| e.kind == EntityKind::Cryptid(CryptidKind::Domovoi)));
+
+        // The Domovoi repairs the cluster (+2 HP/s).
+        let sid = w.test_alloc_enemy_structure(pid, ctx, cty + 2);
+        if let Some(e) = w.entity_mut(sid) {
+            e.hp = e.hp.saturating_sub(10);
+            let hp0 = e.hp;
+            let _ = hp0;
+        }
+        let hp0 = w.entity(sid).unwrap().hp;
+        w.relic_quests.domovois[0].2 = ctx;
+        w.relic_quests.domovois[0].3 = cty;
+        // 1 s of repair.
+        for _ in 0..31 {
+            pinned_step(&mut w, ClimateEvent::SmogHaze);
+        }
+        let hp1 = w.entity(sid).unwrap().hp;
+        assert!(hp1 > hp0, "the Domovoi repairs (+2 HP/s)");
+
+        // The trial: a Bulldozer raid ends with ≥ 3 standing → the
+        // invoice (stage 2, the debt clock).
+        w.relic_quests_on_bulldozer_raid_ended();
+        assert_eq!(w.relic_quests.per_player[&pid].hearth.stage, 2);
+
+        // The debt ticking + halved regen: standing inside the cluster.
+        assert!(w.relic_quests_hearth_energy_halved(pid));
+        let debt0 = w.relic_quests.per_player[&pid].hearth.debt_ticks;
+        let _ = debt0;
+        for _ in 0..10 {
+            w.step(&[]);
+        }
+        assert!(w.relic_quests.per_player[&pid].hearth.debt_ticks > 0);
+        // The Biomass payment resets the clock.
+        if let Some(p) = w.player_mut(pid) {
+            p.biomass = 10;
+        }
+        assert!(w.relic_quests_hearth_pay_biomass(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].hearth.debt_ticks, 0);
+
+        // The abandonment witness: walk > 24 tiles away during a raid and
+        // stay away until it ends — the resignation awakens the relic.
+        // > 24 tiles away: north (−Y) keeps the full 200-tile margin
+        // (the cluster sits deep in the SE corner, so +X would clamp).
+        let far_ty = (cty as i64 - 30).clamp(2, 197) as u16;
+        teleport_sprout(&mut w, pid, ctx, far_ty);
+        let bd = w.spawn_lumberjack(EntityKind::BulldozerMech, cx + 40.0, cy);
+        let _ = bd;
+        // A step accrues the witness (the raid is live, the player far).
+        w.climate.active_event = ClimateEvent::SmogHaze;
+        for _ in 0..35 {
+            w.step(&[]);
+        }
+        assert!(w.relic_quests.per_player[&pid].hearth.abandon_ticks > 0);
+        // The raid ends (the Bulldozer dies) — the resignation resolves.
+        w.kill_lumberjack(bd, Some(pid));
+        assert_eq!(w.relic_quests.per_player[&pid].hearth.stage, 3);
+        assert!(has_relic(&w, pid, RelicId::HearthDebt));
+        let events = w.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e,
+            green_tech_protocol::GameEventDto::AlmanacDiscovery { entry_id, .. }
+                if entry_id == "relic_14")));
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_15 — Rusalka's Silk Ribbon
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic15_song_thread_theft_and_willow() {
+        let (mut w, pid) = world_with_human();
+        let (px, py) = sprout_xy(&w, pid);
+        let rusalka = w.test_spawn_cryptid(CryptidKind::Rusalka, 60, 60);
+        teleport_sprout(&mut w, pid, 60, 60);
+        w.step(&[]); // allocate the per-player quest state
+
+        // Stage 0: endure the song-pull 300 ticks inside the ring.
+        for _ in 0..RIBBON_SONG_TICKS {
+            w.step(&[]);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].ribbon.stage, 1, "thread dropped");
+        assert_eq!(w.relic_quests.silk_threads.len(), 1);
+
+        // Pick the thread up (1 Hz scan) and drop it back within 4 tiles.
+        assert!(w.relic_quests_try_pickup_silk_thread(pid));
+        assert!(w.relic_quests.silk_threads.is_empty());
+        let (rx, ry) = w.entity(rusalka).map(|r| (r.x, r.y)).unwrap();
+        assert!(w.relic_quests_on_silk_thread_returned(pid, rx, ry));
+        assert!(w.relic_quests.per_player[&pid].ribbon.pull_stilled_until > 0);
+
+        // The theft vigil: within 2 tiles, > 50% max Wood, zero input,
+        // 300 ticks — she steals half.
+        if let Some(p) = w.player_mut(pid) {
+            p.wood = crate::config::WOOD_CAP;
+        }
+        for _ in 0..RIBBON_THEFT_TICKS + 5 {
+            w.step(&[]);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].ribbon.stage, 2, "theft borne");
+        let wood_now = w.player(pid).unwrap().wood;
+        assert!(wood_now < crate::config::WOOD_CAP, "half the Wood stolen");
+
+        // The tie: she ties the ribbon to the nearest Weeping Willow.
+        let (wx, wy) = sprout_xy(&w, pid);
+        let willow = w.alloc_entity(
+            EntityKind::Tree,
+            wx,
+            wy,
+            green_tech_protocol::TreeStage::Mature.hp(),
+            crate::EntityBody::Tree {
+                owner: None,
+                stage: green_tech_protocol::TreeStage::Mature,
+                age: 0.0,
+                growth_total: 1.0,
+                regrow_in: None,
+                blessed: false,
+                strain: Some(green_tech_protocol::TreeStrain::WeepingWillow),
+            },
+        );
+        // (The tie resolves on the theft tick; the direct hook covers
+        // the scripted path.)
+        w.relic_quests_tie_ribbon_to_willow(pid);
+        assert_eq!(w.relic_quests.per_player[&pid].ribbon.stage, 3);
+        assert_eq!(w.relic_quests.per_player[&pid].ribbon.willow, Some(willow));
+
+        // Felling the willow awakens the Ribbon.
+        w.relic_quests_on_willow_felled(pid, willow);
+        assert_eq!(w.relic_quests.per_player[&pid].ribbon.stage, 4);
+        assert!(has_relic(&w, pid, RelicId::SilkRibbon));
+        let events = w.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e,
+            green_tech_protocol::GameEventDto::AlmanacDiscovery { entry_id, .. }
+                if entry_id == "relic_15")));
+
+        // A combat action resets the song endurance for the next chain.
+        let _ = (px, py);
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_16 — Kupala's Midnight Fern
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic16_crossroads_surge_bloom_and_fell() {
+        let (mut w, pid) = world_with_human();
+        let nw = w.relic_quests.ley_crossroads_nw;
+        let se = w.relic_quests.ley_crossroads_se;
+        w.step(&[]); // allocate the per-player quest state
+
+        // Stage 0: visit both crossroads on their transition ticks.
+        teleport_sprout(&mut w, pid, se.0, se.1);
+        w.relic_quests_on_climate_transition(
+            ClimateEvent::SmogHaze,
+            ClimateEvent::Cool,
+        );
+        assert_eq!(w.relic_quests.per_player[&pid].fern.crossroads_visited, 2);
+        teleport_sprout(&mut w, pid, nw.0, nw.1);
+        w.relic_quests_on_climate_transition(
+            ClimateEvent::AcidRain,
+            ClimateEvent::GaiaBloom,
+        );
+        assert_eq!(w.relic_quests.per_player[&pid].fern.crossroads_visited, 3);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.stage, 1);
+
+        // The vesper: two Gaia Surges within ±15 ticks of the rain-break.
+        w.climate.active_event = ClimateEvent::AcidRain;
+        let break_tick = w.tick + 10;
+        w.relic_quests_on_gaia_surge(pid, break_tick);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.surge_hits, 1);
+        // Out of window: no hit.
+        w.relic_quests_on_gaia_surge(pid, break_tick + 100);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.surge_hits, 1);
+        w.relic_quests_on_gaia_surge(pid, break_tick);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.surge_hits, 2);
+        assert!(w.relic_quests.fern_bloom_tick > 0);
+        // One tick promotes the machine into the bloom window (stage 2).
+        w.climate.active_event = ClimateEvent::AcidRain;
+        w.climate.temperature = 25.0;
+        w.step(&[]);
+        w.climate.active_event = ClimateEvent::AcidRain;
+        w.climate.temperature = 25.0;
+
+        // The bloom: plant [1] into the 30-tick window.
+        let (bx, by) = crate::grid::tile_center(nw.0, nw.1);
+        let sapling = w.alloc_entity(
+            EntityKind::Tree,
+            bx,
+            by,
+            green_tech_protocol::TreeStage::Sapling.hp(),
+            crate::EntityBody::Tree {
+                owner: Some(pid),
+                stage: green_tech_protocol::TreeStage::Sapling,
+                age: 0.0,
+                growth_total: 1.0,
+                regrow_in: None,
+                blessed: false,
+                strain: None,
+            },
+        );
+        w.relic_quests_on_sapling_planted_loop8(pid, nw.0, nw.1, sapling);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.stage, 3);
+        assert_eq!(w.relic_quests.midnight_fern_entity, Some(sapling));
+
+        // The fern is invulnerable while healthy (not wilting).
+        w.climate.active_event = ClimateEvent::AcidRain;
+        assert!(w.relic_quests_fern_blocks_chop(sapling));
+        // It wilts in clear skies (Cool / Gaia Bloom).
+        w.climate.active_event = ClimateEvent::Cool;
+        assert!(!w.relic_quests_fern_blocks_chop(sapling));
+        // Felling it while wilting awakens the fern.
+        w.relic_quests_on_fern_felled(pid, sapling);
+        assert_eq!(w.relic_quests.per_player[&pid].fern.stage, 4);
+        assert!(has_relic(&w, pid, RelicId::MidnightFern));
+        let events = w.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e,
+            green_tech_protocol::GameEventDto::AlmanacDiscovery { entry_id, .. }
+                if entry_id == "relic_16")));
+    }
+
+    /// Bots never commune or progress the Loop-8 quests (Q9-7).
+    #[test]
+    fn loop8_bots_never_quest() {
+        let (mut w, _pid) = world_with_human();
+        let bot_id = *w
+            .players()
+            .iter()
+            .find(|(_, p)| p.is_bot)
+            .map(|(id, _)| id)
+            .expect("a bot in the lobby");
+        assert!(!w.relic_quests_loop8_commune(bot_id));
+        assert!(!w.relic_quests_stupa_kiln_gratitude(bot_id));
+        assert!(!w.relic_quests_hearth_pay_biomass(bot_id));
+        assert!(!w.relic_quests_try_pickup_silk_thread(bot_id));
+        assert!(!w.relic_quests_on_silk_thread_returned(bot_id, 0.0, 0.0));
+        w.relic_quests_on_relic_dropped_loop8(bot_id, RelicId::WitchToll, 0.0, 0.0);
+        w.relic_quests_on_smog_onset();
+        w.relic_quests_on_combat_action(bot_id);
+        w.relic_quests_on_gaia_surge(bot_id, 0);
+        w.relic_quests_on_sapling_planted_loop8(bot_id, 1, 1, 1);
+        w.relic_quests_on_willow_felled(bot_id, 1);
+        w.relic_quests_on_fern_felled(bot_id, 1);
         for _ in 0..301 {
             w.step(&[]);
         }

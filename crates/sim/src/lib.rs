@@ -384,6 +384,9 @@ impl World {
         // triangle (entity allocations only; every RNG stream stays
         // byte-untouched).
         w.relic_quests_place_loop7_props();
+        // Loop 8 (`09` Part III relic_13..16): place the Far Bank mortar
+        // (entity allocations only; every RNG stream stays byte-untouched).
+        w.relic_quests_place_loop8_props();
         // The 18 ambient town NPCs + 8 Offering Bowls + 8 Whispering
         // Signposts (`09` §1.3–§1.4, Loop 3): placed from the already-placed
         // town centers (zero RNG draws, non-blocking neutral bodies).
@@ -787,6 +790,14 @@ impl World {
         // cleared crossing tile pops the Upside-Down Acorn.
         if let Some(pid) = owner {
             self.relic_quests_on_sapling_planted_loop7(pid, tx, ty);
+        }
+        // Loop 8 (`09` Part III relic_16): a human sapling planted into
+        // the violet bloom sprouts the Midnight Fern.
+        if let Some(pid) = owner {
+            self.relic_quests_on_sapling_planted_loop8(pid, tx, ty, id);
+            // Loop 8 (`09` Part III relic_15): a plant breaks the
+            // song-pull passivity.
+            self.relic_quests_on_combat_action(pid);
         }
         Some(id)
     }
@@ -1544,10 +1555,17 @@ impl World {
             // Loop 7 (`09` Part III relic_12): a drop within 8 tiles of
             // the Whirlpool sinks into the pool instead of landing.
             self.relic_quests_on_relic_dropped(x, y, relic);
+            // Loop 8 (`09` Part III relic_15): a drop within 4 tiles of
+            // the Rusalka returns the silk thread (the pull stills).
+            self.relic_quests_on_silk_thread_returned(player_id, x, y);
             // Loop 7 (`09` Part III relic_12 climax): a voluntary drop
             // after standing still on the reflection 10 beats awakens
             // the Mirror.
             self.relic_quests_on_voluntary_drop(player_id, Some(relic));
+            // Loop 8 (`09` Part III relic_13): a drop onto the armed
+            // Far Bank mortar resolves the 5th rung (cursed relics
+            // blast the feeder).
+            self.relic_quests_on_relic_dropped_loop8(player_id, relic, x, y);
             Some(relic)
         } else if let Some(e) = self.entity(eid) {
             if let EntityBody::Sprout { relic_frame, .. } = &e.body {

@@ -20,9 +20,9 @@
     "/tmp/gt2-director-latest/03-relics.png"
   ],
   "issues": [],
-  "sessionSecs": 6.5,
-  "dbPath": "/tmp/gt2-director-176535-1796369231082.db",
-  "port": 36105,
-  "baseUrl": "http://127.0.0.1:36105",
+  "sessionSecs": 7.4,
+  "dbPath": "/tmp/gt2-director-201998-1796371924961.db",
+  "port": 40691,
+  "baseUrl": "http://127.0.0.1:40691",
   "serverLogs": ""
 }

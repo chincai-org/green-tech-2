@@ -127,8 +127,8 @@ pub enum DirectorCommand {
     /// 0..=6 capstone band) for scripted audits of the six interlocking
     /// threads (`09` Part II, Loop 4).
     RaiseThread { thread: u8, level: u8 },
-    /// Advances a player's Loop-5/6/7 relic quest (`09` Part III,
-    /// relic_01..12) to a target stage (the final advance performs the
+    /// Advances a player's Loop-5..8 relic quest (`09` Part III,
+    /// relic_01..16) to a target stage (the final advance performs the
     /// full awakening: relic equip + `AlmanacDiscovery` + `RelicProc`).
     AdvanceRelicQuest {
         player_id: PlayerId,
@@ -1273,5 +1273,45 @@ mod tests {
                 _ => None,
             });
         assert!(held.is_some());
+    }
+
+    /// Loop 8 (`09` Part III): `AdvanceRelicQuest` stages and awakens the
+    /// Loop-8 relics (relic_13..16) through the same path.
+    #[test]
+    fn director_advance_relic_quest_loop8() {
+        let (mut w, pid) = world_with_human();
+        for relic in [
+            RelicId::YagaStupa,
+            RelicId::HearthDebt,
+            RelicId::SilkRibbon,
+            RelicId::MidnightFern,
+        ] {
+            w.apply_director(DirectorCommand::AdvanceRelicQuest {
+                player_id: pid,
+                relic,
+                stage: 1,
+            })
+            .unwrap();
+            assert!(!w.relic_quests.per_player[&pid].awakened(relic));
+        }
+        for relic in [
+            RelicId::YagaStupa,
+            RelicId::HearthDebt,
+            RelicId::SilkRibbon,
+            RelicId::MidnightFern,
+        ] {
+            w.apply_director(DirectorCommand::AdvanceRelicQuest {
+                player_id: pid,
+                relic,
+                stage: 255,
+            })
+            .unwrap();
+            assert!(w.relic_quests.per_player[&pid].awakened(relic));
+        }
+        let events = w.step(&[]).events;
+        for entry in ["relic_13", "relic_14", "relic_15", "relic_16"] {
+            assert!(events.iter().any(|e| matches!(e,
+                GameEventDto::AlmanacDiscovery { entry_id, .. } if entry_id == entry)));
+        }
     }
 }

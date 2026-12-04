@@ -414,6 +414,9 @@ impl World {
                 if !ambient_npcs::handle_town_commune(self, player_id, shrine_id)
                     && !self.relic_quests_loop6_commune(player_id)
                     && !self.relic_quests_loop7_commune(player_id)
+                    && !self.relic_quests_loop8_commune(player_id)
+                    && !self.relic_quests_stupa_kiln_gratitude(player_id)
+                    && !self.relic_quests_hearth_pay_biomass(player_id)
                 {
                     let is_world_npc = self
                         .entity(shrine_id)
@@ -654,6 +657,9 @@ impl World {
         // the catch window catches the swallowed Duck (relic_01).
         self.relic_quests_swing_at_pit(player_id, px, py);
         self.relic_quests_catch_duck(player_id);
+        // Loop 8 (`09` Part III relic_15): an attack breaks the song-pull
+        // passivity.
+        self.relic_quests_on_combat_action(player_id);
         // Loop 6 (`09` Part III): a swing at the Yava-Tree accelerates its
         // reverse aging (relic_06); a swing with the full second bottle
         // over a burn scar smashes the cloud (relic_07 climax).
@@ -991,6 +997,18 @@ impl World {
     /// Chops `tree_id` with `player`: every hit grants partial wood, XP,
     /// and juice; the killing hit pays the full-harvest bonus.
     fn chop_tree(&mut self, tree_id: EntityId, player: &Player) {
+        // Loop 8 (`09` Part III relic_16): the Midnight Fern is
+        // invulnerable while healthy — chops land only while it wilts
+        // (Cool / Gaia Bloom clear skies).
+        if self.relic_quests_fern_blocks_chop(tree_id) {
+            self.pending_events.push(GameEventDto::FloatingText {
+                x: self.entity(tree_id).map(|e| e.x).unwrap_or(0.0),
+                y: self.entity(tree_id).map(|e| e.y).unwrap_or(0.0) - 16.0,
+                text: "\u{1f33f} THE FERN IS STILL GREEN".into(),
+                color: "#b39ddb".into(),
+            });
+            return;
+        }
         let (stage, blessed, regrowing, x, y) = match self.entity(tree_id) {
             Some(e) => match e.body {
                 EntityBody::Tree { stage, blessed, regrow_in, .. } => {
@@ -1151,6 +1169,12 @@ impl World {
         // Loop 6 (relic_06 climax): felling the Hourglass Sapling claims
         // the Hourglass Bark.
         self.relic_quests_on_hourglass_sapling_felled(player.player_id, tree_id);
+        // Loop 8 (relic_15 climax): felling the tied Weeping Willow
+        // claims the Silk Ribbon.
+        self.relic_quests_on_willow_felled(player.player_id, tree_id);
+        // Loop 8 (relic_16 climax): felling the Midnight Fern while it
+        // wilts claims the fern.
+        self.relic_quests_on_fern_felled(player.player_id, tree_id);
         // strain_08 (Blood-Alder, 08 §2.2): +3 XP per tree harvest (flat).
         self.grant_xp_to(
             player.player_id,
@@ -1391,6 +1415,15 @@ impl World {
         // Loop 7 (`09` Part III relic_09): the cast is recorded for the
         // Volt-Birch choir (beat window + phrase order + the duet).
         self.relic_quests_on_ability_cast(player_id);
+        // Loop 8 (`09` Part III relic_15): a cast breaks the song-pull
+        // passivity.
+        self.relic_quests_on_combat_action(player_id);
+        // Loop 8 (`09` Part III relic_16): a Gaia-class ability (Eco
+        // Surge / Gaia Surge) fired at the NW crossroad within the
+        // rain-break window counts toward the dual collision.
+        if self.relic_quests_stage1_fern(player_id) {
+            self.relic_quests_on_gaia_surge(player_id, self.relic_quests_rain_break_tick());
+        }
         // relic_04 (Echoing Acorn, 08 §2.1): ability cooldowns −2%.
         let relic04_cd_reduction = self
             .almanac_bonuses(player_id)
@@ -2421,6 +2454,23 @@ impl World {
         // Notify the WaveDirector BEFORE removal so wave/boss spawn pacing
         // never starves (every Lumberjack death must decrement the director).
         self.director.observe_count(kind, -1);
+        // Loop 8 (`09` Part III relic_14): when the last Bulldozer Mech
+        // dies, the raid ends — the Domovoi's trial/invoice/resignation
+        // resolution runs on the raid end.
+        if kind == EntityKind::BulldozerMech
+            && !self
+                .entities_iter()
+                .any(|e| e.kind == EntityKind::BulldozerMech && e.id != id)
+        {
+            self.relic_quests_on_bulldozer_raid_ended();
+            // The abandonment witness: any clustered builder who stayed
+            // away through the raid resolves the resignation now.
+            let pids: Vec<PlayerId> =
+                self.relic_quests.per_player.keys().copied().collect();
+            for pid in pids {
+                self.relic_quests_hearth_try_resign_excluding(pid, Some(id));
+            }
+        }
         self.remove_entity(id);
     }
 
@@ -5669,11 +5719,17 @@ impl World {
             } else {
                 0.0
             };
+            // Loop 8 (`09` Part III relic_14): standing inside your
+            // Domovoi cluster at stage 2 halves energy regen (the
+            // hearth-debt invoice).
+            let hearth_mult =
+                if self.relic_quests_hearth_energy_halved(owner) { 0.5 } else { 1.0 };
             if let Some(p) = self.players.get_mut(&owner) {
                 p.energy = (p.energy
                     + (ENERGY_REGEN_PER_SEC + solar_boost + tithe_boost)
                         * storm_mult
                         * almanac_energy_mult
+                        * hearth_mult
                         * DT)
                     .min(100.0);
                 if gaia {
@@ -7423,6 +7479,14 @@ impl World {
 
         self.climate.update_temperature(DT);
         if let Some(event) = self.climate.update_event() {
+            // Loop 8 (`09` Part III relic_14/relic_16): Smog onset
+            // spawns the Domovoi for clustered builders; the
+            // crossroads breathe on their named transitions
+            // (NW: AcidRain→GaiaBloom, SE: SmogHaze→Cool).
+            if event == ClimateEvent::SmogHaze {
+                self.relic_quests_on_smog_onset();
+            }
+            self.relic_quests_on_climate_transition(self.climate.prev_event, event);
             self.pending_events.push(GameEventDto::ClimateBanner {
                 event,
                 message: format!("{} {}", "Climate event:", event.name()),

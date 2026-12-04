@@ -810,29 +810,43 @@ export async function runPlaytest(options = {}) {
 
       // 6. Resource feedback: floating "+wood" text on a hold-to-chop window
       // (Step 4 dashed away via Space, so walk back within chop range of a tree first.)
-      const holdTrees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
-      if (holdTrees.length > 0) {
-        const cur0 = snaps.latestSelfPos();
-        holdTrees.sort((a, b) => Math.hypot(a.x - cur0.x, a.y - cur0.y) - Math.hypot(b.x - cur0.x, b.y - cur0.y));
-        const ht = holdTrees[0];
-        for (let i = 0; i < 60; i++) {
-          const cur = snaps.latestSelfPos();
-          const dx = ht.x - cur.x;
-          const dy = ht.y - cur.y;
-          const rem = Math.hypot(dx, dy);
+      for (let i = 0; i < 150; i++) {
+        const liveTrees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
+        const cur = snaps.latestSelfPos();
+        if (liveTrees.length === 0) {
+          const radarTrees = (window.__GT2.lastRadar?.minimap_points || []).filter((pt) => pt.kind === "Tree");
+          let target = homeOrigin;
+          if (radarTrees.length > 0) {
+            radarTrees.sort((a, b) => Math.hypot(a.tile_x * 64 + 32 - cur.x, a.tile_y * 64 + 32 - cur.y) - Math.hypot(b.tile_x * 64 + 32 - cur.x, b.tile_y * 64 + 32 - cur.y));
+            target = { x: radarTrees[0].tile_x * 64 + 32, y: radarTrees[0].tile_y * 64 + 32 };
+          }
+          const cx = target.x - cur.x, cy = target.y - cur.y;
           g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
-          if (rem <= 68) break;
-          if (dx > 20) g.keys.add("KeyD"); else if (dx < -20) g.keys.add("KeyA");
-          if (dy > 20) g.keys.add("KeyS"); else if (dy < -20) g.keys.add("KeyW");
+          if (cx > 16) g.keys.add("KeyD"); else if (cx < -16) g.keys.add("KeyA");
+          if (cy > 16) g.keys.add("KeyS"); else if (cy < -16) g.keys.add("KeyW");
           g.keys.add("ShiftLeft");
           await new Promise((r) => setTimeout(r, 33));
+          continue;
         }
-        g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD"); g.keys.delete("ShiftLeft");
-        const sPt = g.renderer.worldToScreen(ht.x, ht.y);
-        g.mouse.x = sPt.x;
-        g.mouse.y = sPt.y;
-        await new Promise((r) => setTimeout(r, 120));
+        liveTrees.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y));
+        const ht = liveTrees[0];
+        const dx = ht.x - cur.x;
+        const dy = ht.y - cur.y;
+        const rem = Math.hypot(dx, dy);
+        g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
+        if (rem <= 68) {
+          const sPt = g.renderer.worldToScreen(ht.x, ht.y);
+          g.mouse.x = sPt.x;
+          g.mouse.y = sPt.y;
+          break;
+        }
+        if (dx > 16) g.keys.add("KeyD"); else if (dx < -16) g.keys.add("KeyA");
+        if (dy > 16) g.keys.add("KeyS"); else if (dy < -16) g.keys.add("KeyW");
+        g.keys.add("ShiftLeft");
+        await new Promise((r) => setTimeout(r, 33));
       }
+      g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD"); g.keys.delete("ShiftLeft");
+      await new Promise((r) => setTimeout(r, 120));
       const textsBeforeHold = T.floatingTextsSpawned;
       const woodBeforeHold = g.selfState?.wood ?? 0;
       const holdStart = performance.now();
