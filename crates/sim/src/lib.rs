@@ -21,6 +21,7 @@
 
 pub mod ai_bots;
 pub mod ai_lumberjacks;
+pub mod almanac_buffs;
 pub mod boss_theatre;
 pub mod chains;
 pub mod climate;
@@ -423,6 +424,8 @@ impl World {
                 silent_grove_ticks: 0,
                 earned_talismans: 0,
                 pilgrim_boon_until: None,
+                almanac_mask: 0,
+                idle_secs: 0.0,
             },
         );
         player_id
@@ -809,8 +812,13 @@ impl World {
                     .ok_or("tile_occupied")?
             };
             let id = self.spawn_sapling(Some(player_id), sx, sy).ok_or("tile_occupied")?;
-            // Blessed Golden Sapling roll (LORE.md §3.4): 8% on Slot 1 plant.
-            if self.rng.next_f32() < BLESSED_SAPLING_CHANCE {
+            // Blessed Golden Sapling roll (LORE.md §3.4): 8% on Slot 1
+            // plant. relic_16 (Kupala's Midnight Fern, 08 §2.1): +1%.
+            let blessed_chance = BLESSED_SAPLING_CHANCE
+                + almanac_buffs::compute_almanac_bonuses(p.almanac_mask)
+                    .relic16_blessed_sapling_chance
+                    .min(almanac_buffs::caps::ECONOMY);
+            if self.rng.next_f32() < blessed_chance {
                 let (cx, cy) = grid::tile_center(sx, sy);
                 if let Some(e) = self.entity_mut(id) {
                     if let EntityBody::Tree { growth_total, blessed, .. } = &mut e.body {
@@ -902,6 +910,18 @@ impl World {
             return Err("tile_occupied");
         }
         let hp = economy::structure_hp(kind, &p);
+        // Almanac Blessings — structure max-HP family (08 §2, cap +6.0%):
+        // strain_01 (Ironbark Oak) +3% on all your structures, strain_04
+        // (Bramble-Thorn) +4% on Poison Thorn Walls. Clamped once here.
+        let almanac_struct_hp = {
+            let ab = almanac_buffs::compute_almanac_bonuses(p.almanac_mask);
+            let mut bonus = ab.strain01_struct_hp_mult;
+            if kind == EntityKind::PoisonThornWall {
+                bonus += ab.strain04_thorn_wall_hp_mult;
+            }
+            bonus.min(almanac_buffs::caps::STRUCT_HP)
+        };
+        let hp = ((hp as f32) * (1.0 + almanac_struct_hp)).round() as u16;
         let (x, y) = grid::tile_center(tx, ty);
         let id = self.alloc_entity(
             kind,
@@ -1212,7 +1232,18 @@ impl World {
     /// `FIREBIRD_DURATION_TICKS`: sets the Sprout's expiry tick and emits
     /// the banner + ember particle burst. Deterministic (no RNG).
     pub(crate) fn grant_firebird_frenzy(&mut self, pid: PlayerId, x: f32, y: f32) {
-        let until = self.tick + FIREBIRD_DURATION_TICKS;
+        // cryptid_01 (Zhar-Ptitsa, 08 §2.3): Frenzy duration +2 s
+        // (300 → 360 ticks) — she remembers your warmth.
+        let extra_ticks = self
+            .players
+            .get(&pid)
+            .map(|p| {
+                (almanac_buffs::compute_almanac_bonuses(p.almanac_mask)
+                    .cryptid01_frenzy_extra_secs
+                    * green_tech_protocol::TICK_RATE as f32) as u64
+            })
+            .unwrap_or(0);
+        let until = self.tick + FIREBIRD_DURATION_TICKS + extra_ticks;
         let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
             return;
         };
@@ -1284,6 +1315,25 @@ impl World {
         if let Some(p) = self.players.get_mut(&player_id) {
             p.earned_talismans = mask;
             p.echo_ready = mask as u16;
+        }
+    }
+
+    /// Loads the account's 60-bit Almanac Blessings mask (`08` §1.2;
+    /// called by the server right after `add_human_player`, the same
+    /// ordering guarantee as `update_player_cosmetics` — a join-time
+    /// initial condition, not a mid-match mutation, A4). Bits 60..63 are
+    /// stripped (reserved zero, A5). The per-match discovery guards for
+    /// the categories that have them are seeded from the mask
+    /// (`cryptid_seen` bits 26..37, `fever_seen` 38..43, `combo_seen`
+    /// 50..59) so already-known entries do not re-emit
+    /// `AlmanacDiscovery` for a returning veteran.
+    pub fn set_player_almanac_mask(&mut self, player_id: PlayerId, mask: u64) {
+        let mask = almanac_buffs::clean_mask(mask);
+        if let Some(p) = self.players.get_mut(&player_id) {
+            p.almanac_mask = mask;
+            p.cryptid_seen = (mask >> 26 & 0xFFF) as u16;
+            p.fever_seen = (mask >> 38 & 0x3F) as u8;
+            p.combo_seen = (mask >> 50 & 0x3FF) as u16;
         }
     }
 
@@ -1441,9 +1491,17 @@ impl World {
             // emits `hybrid_0N` — one transformation per player per match,
             // so the dedupe is inherent.
             if !self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true) {
+                // Mid-match Almanac Blessing unlock (08 §1.2): the bit ORs
+                // on the same tick as the event.
+                let entry_id = kind.entry_id().to_string();
+                if let Some(p) = self.players.get_mut(&player_id) {
+                    if let Some(bit) = almanac_buffs::entry_bit(&entry_id) {
+                        p.almanac_mask |= 1u64 << bit;
+                    }
+                }
                 self.pending_events.push(GameEventDto::AlmanacDiscovery {
                     player_id,
-                    entry_id: kind.entry_id().to_string(),
+                    entry_id,
                 });
             }
             // Broadcast rule (03 §4.2 rule 4): public only when bounty-
@@ -1530,6 +1588,9 @@ impl World {
             h.write_u8(p.biomes_visited);
             h.write_u16(p.silent_grove_ticks);
             h.write_u8(p.earned_talismans);
+            // 60-bit Almanac Blessings mask (`08` §1.3): hashed beside the
+            // seen-mask family — the mask is part of the input state.
+            h.write_u64(p.almanac_mask);
             // World-NPC layer (`07`): shrine discovery mask, resonance
             // edge flag, and the Pilgrim's Tithe boon expiry.
             h.write_u8(p.discovered_shrines);
@@ -1557,6 +1618,7 @@ impl World {
             h.write_u64(e.statuses.poison_dps as u64);
             h.write_f32(e.statuses.dashing);
             h.write_f32(e.statuses.invisible);
+            h.write_f32(e.statuses.wet);
             h.write_f32(e.statuses.overcharged);
             match &e.body {
                 EntityBody::Sprout {

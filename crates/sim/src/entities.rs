@@ -21,6 +21,10 @@ pub struct Statuses {
     pub poison_dps: u16,
     pub dashing: f32,
     pub invisible: f32,
+    /// Water-film (Weeping Willow aura / Acid Rain): seconds remaining;
+    /// `0.0` = dry. Fulfills the C1 hop-3 wet primer (03 §2 table 10) and
+    /// gates the almanac wet bonuses (relic_11 / relic_12).
+    pub wet: f32,
     /// EMP overcharge (Bio-Engineer line): friendly turret fire-rate
     /// boost window in seconds (design: +50% fire rate).
     pub overcharged: f32,
@@ -37,6 +41,7 @@ impl Statuses {
             poison_dps: 0,
             dashing: 0.0,
             invisible: 0.0,
+            wet: 0.0,
             overcharged: 0.0,
         }
     }
@@ -48,6 +53,7 @@ impl Statuses {
         self.poisoned = (self.poisoned - dt).max(0.0);
         self.dashing = (self.dashing - dt).max(0.0);
         self.invisible = (self.invisible - dt).max(0.0);
+        self.wet = (self.wet - dt).max(0.0);
         self.overcharged = (self.overcharged - dt).max(0.0);
     }
 }
@@ -123,6 +129,16 @@ pub struct Player {
     /// Pilgrim's Tithe energy-regen boon expiry tick (`07` §1.3;
     /// +6.0 energy/s for 1800 ticks while `tick < until`).
     pub pilgrim_boon_until: Option<u64>,
+    /// 60-bit Almanac Blessings mask (`08` §1.1): one bit per discovered
+    /// entry (relic 0..15, strain 16..25, cryptid 26..37, fever 38..43,
+    /// hybrid 44..49, combo 50..59; bits 60..63 reserved zero). Join-time
+    /// initial condition + in-`step()` bit ORs at discovery sites; hashed
+    /// beside the seen-mask family. Bots always 0 (A4).
+    pub almanac_mask: u64,
+    /// Continuous input-quiet seconds (combo_10 stillness Blessing reader,
+    /// 08 §2.6). Derived from the input stream, not hashed (like the
+    /// Blessing totals — derived state, 08 §1.3).
+    pub idle_secs: f32,
 }
 
 /// Player-visible pip unlocks (grove/law/tech 0..=3).

@@ -38,6 +38,75 @@ pub const TROPHY_IDS: [&str; 16] = [
     "trophy_fortunes_favorite",
 ];
 
+/// The 60-bit `almanac_mask` entry→bit table (08 §1.1): one bit per
+/// Almanac entry in `AlmanacCategory` order — `relic_01..16` bits 0..15,
+/// `strain_01..10` bits 16..25, `cryptid_01..12` bits 26..37,
+/// `fever_01..06` bits 38..43, `hybrid_01..06` bits 44..49,
+/// `combo_01..10` bits 50..59. The ONLY place the entry_id↔bit mapping
+/// exists; bits 60..63 are reserved zero (stripped on DB load, 08 §0 A5).
+pub const ALMANAC_ENTRY_BITS: [(&str, u8); 60] = [
+    ("relic_01", 0),
+    ("relic_02", 1),
+    ("relic_03", 2),
+    ("relic_04", 3),
+    ("relic_05", 4),
+    ("relic_06", 5),
+    ("relic_07", 6),
+    ("relic_08", 7),
+    ("relic_09", 8),
+    ("relic_10", 9),
+    ("relic_11", 10),
+    ("relic_12", 11),
+    ("relic_13", 12),
+    ("relic_14", 13),
+    ("relic_15", 14),
+    ("relic_16", 15),
+    ("strain_01", 16),
+    ("strain_02", 17),
+    ("strain_03", 18),
+    ("strain_04", 19),
+    ("strain_05", 20),
+    ("strain_06", 21),
+    ("strain_07", 22),
+    ("strain_08", 23),
+    ("strain_09", 24),
+    ("strain_10", 25),
+    ("cryptid_01", 26),
+    ("cryptid_02", 27),
+    ("cryptid_03", 28),
+    ("cryptid_04", 29),
+    ("cryptid_05", 30),
+    ("cryptid_06", 31),
+    ("cryptid_07", 32),
+    ("cryptid_08", 33),
+    ("cryptid_09", 34),
+    ("cryptid_10", 35),
+    ("cryptid_11", 36),
+    ("cryptid_12", 37),
+    ("fever_01", 38),
+    ("fever_02", 39),
+    ("fever_03", 40),
+    ("fever_04", 41),
+    ("fever_05", 42),
+    ("fever_06", 43),
+    ("hybrid_01", 44),
+    ("hybrid_02", 45),
+    ("hybrid_03", 46),
+    ("hybrid_04", 47),
+    ("hybrid_05", 48),
+    ("hybrid_06", 49),
+    ("combo_01", 50),
+    ("combo_02", 51),
+    ("combo_03", 52),
+    ("combo_04", 53),
+    ("combo_05", 54),
+    ("combo_06", 55),
+    ("combo_07", 56),
+    ("combo_08", 57),
+    ("combo_09", 58),
+    ("combo_10", 59),
+];
+
 /// The 6 secret-quest trophy slugs (06 §2.2; the 6th is the Watchman
 /// duel badge, 07 §5.2). A SEPARATE list: `TROPHY_IDS`
 /// stays at 16 (Q9) — these badges live in the same open-TEXT id space of
@@ -692,6 +761,31 @@ impl Database {
             }
         }
         Ok(mask)
+    }
+
+    /// The 60-bit `almanac_mask: u64` for `user_id` (08 §1.2 join-time
+    /// load): every discovered `almanac_discoveries` row maps through
+    /// `ALMANAC_ENTRY_BITS` and ORs into the mask, then bits 60..63 are
+    /// stripped (reserved zero, 08 §0 A5). Read once at Join — never in
+    /// the 30 TPS loop. Unknown entry ids contribute no bit. Guests pass
+    /// `0` (no rows).
+    pub fn almanac_mask_for_user(&self, user_id: i64) -> DbResult<u64> {
+        let conn = self.lock_for_almanac()?;
+        let mut stmt = conn
+            .prepare("SELECT entry_id FROM almanac_discoveries WHERE user_id = ?1")
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map(params![user_id], |r| r.get::<_, String>(0))
+            .map_err(internal)?;
+        let mut mask: u64 = 0;
+        for row in rows {
+            let entry: String = row.map_err(internal)?;
+            if let Some((_, bit)) = ALMANAC_ENTRY_BITS.iter().find(|(id, _)| *id == entry) {
+                mask |= 1u64 << *bit;
+            }
+        }
+        // Bits 60..63 reserved zero — stripped on DB load (08 §0 A5).
+        Ok(mask & ((1u64 << 60) - 1))
     }
 
     /// `GET /api/ratings` leaderboard (MMR-lite Grove Rank bands).
@@ -1579,5 +1673,155 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value, 2, "lifetime discovery count across two matches");
+    }
+
+    /// 08 §1.1–1.2: the bit table is the exact 60-entry layout — one bit
+    /// per entry in category order, zero-padded ids, contiguous bits
+    /// 0..=59, no duplicates, and every seeded `almanac_entries` row has a
+    /// mapping.
+    #[test]
+    fn almanac_entry_bits_cover_the_60_entry_layout() {
+        assert_eq!(ALMANAC_ENTRY_BITS.len(), 60);
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, (id, bit)) in ALMANAC_ENTRY_BITS.iter().enumerate() {
+            assert_eq!(*bit as usize, i, "{id} must sit at bit {i}");
+            assert!(
+                seen.insert(*bit),
+                "bit {bit} mapped twice ({id})"
+            );
+        }
+        // Category spans (08 §1.1 table).
+        let category_of = |i: usize| {
+            match (
+                ALMANAC_ENTRY_BITS[i].0.split_once('_').unwrap().0,
+                ALMANAC_ENTRY_BITS[i].1,
+            ) {
+                ("relic", 0..=15)
+                | ("strain", 16..=25)
+                | ("cryptid", 26..=37)
+                | ("fever", 38..=43)
+                | ("hybrid", 44..=49)
+                | ("combo", 50..=59) => true,
+                _ => false,
+            }
+        };
+        for i in 0..60 {
+            assert!(category_of(i), "entry {i} outside its category span");
+        }
+        // Every seeded DB entry has a bit mapping (single source of truth).
+        let db = fresh_db();
+        let conn = db.lock_for_almanac().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT entry_id FROM almanac_entries")
+            .unwrap();
+        let seeded: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(seeded.len(), 60);
+        for id in seeded {
+            assert!(
+                ALMANAC_ENTRY_BITS.iter().any(|(e, _)| *e == id),
+                "seeded entry {id} has no bit mapping"
+            );
+        }
+    }
+
+    /// 08 §1.2: discovered rows round-trip into the exact bits, unknown
+    /// ids contribute nothing, and a guest/fresh account reads 0.
+    #[test]
+    fn almanac_mask_for_user_round_trips_discovered_bits() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        assert_eq!(db.almanac_mask_for_user(uid).unwrap(), 0, "fresh account: 0");
+
+        // One entry per category span + the first and last bits overall.
+        let mut m = MatchDiscoveries::new();
+        for entry in [
+            "relic_01",   // bit 0
+            "relic_16",   // bit 15
+            "strain_01",  // bit 16
+            "strain_10",  // bit 25
+            "cryptid_01", // bit 26
+            "cryptid_12", // bit 37
+            "fever_01",   // bit 38
+            "fever_06",   // bit 43
+            "hybrid_01",  // bit 44
+            "hybrid_06",  // bit 49
+            "combo_01",   // bit 50
+            "combo_10",   // bit 59
+        ] {
+            m.record(uid, entry);
+        }
+        db.flush_match_end("mask-1", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+
+        let expected: u64 = [0u64, 15, 16, 25, 26, 37, 38, 43, 44, 49, 50, 59]
+            .iter()
+            .fold(0u64, |acc, &b| acc | (1u64 << b));
+        assert_eq!(
+            db.almanac_mask_for_user(uid).unwrap(),
+            expected,
+            "discover → flush → re-derive yields the exact bits"
+        );
+
+        // Another user's discoveries never leak into this mask.
+        let other = guest(&db);
+        assert_eq!(db.almanac_mask_for_user(other).unwrap(), 0);
+    }
+
+    /// 08 §1.2 / §0 A5: unknown entry ids in `almanac_discoveries` (rows
+    /// only insertable via the migration seed set + flush, but defensive)
+    /// map to no bit, and bits 60..63 are stripped on load.
+    #[test]
+    fn almanac_mask_for_user_ignores_unknown_ids_and_strips_high_bits() {
+        let db = fresh_db();
+        let uid = guest(&db);
+        let conn = db.lock_for_almanac().unwrap();
+        let now = now_ms();
+        // A known entry + a row whose id has no bit mapping: FK-legal (it
+        // exists in `almanac_entries`? no — bypass via raw insert with FKs
+        // off for this defense-in-depth probe).
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        conn.execute(
+            "INSERT INTO almanac_discoveries (user_id, entry_id, discovered_at, match_key) \
+             VALUES (?1, 'relic_01', ?2, 'probe'), (?1, 'mystery_99', ?2, 'probe')",
+            params![uid, now],
+        )
+        .unwrap();
+        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
+        drop(conn);
+
+        // Only relic_01's bit 0 survives; 'mystery_99' contributes nothing.
+        assert_eq!(
+            db.almanac_mask_for_user(uid).unwrap(),
+            1u64,
+            "unknown ids contribute no bit"
+        );
+
+        // Bits 60..63 stripped on load (reserved zero, 08 §0 A5): the
+        // helper's final clamp, probed directly against the max-bit row.
+        // The real mapping only ever ORs bits 0..=59, so the clamp is a
+        // hard invariant of the returned value.
+        let conn = db.lock_for_almanac().unwrap();
+        conn.execute("PRAGMA foreign_keys = OFF", []).unwrap();
+        conn.execute(
+            "DELETE FROM almanac_discoveries WHERE user_id = ?1",
+            params![uid],
+        )
+        .unwrap();
+        drop(conn);
+        // Manually OR-ing all 60 known entries yields exactly the 60-bit
+        // full book (no high bits); the clamp preserves it.
+        let mut m = MatchDiscoveries::new();
+        for (id, _) in ALMANAC_ENTRY_BITS {
+            m.record(uid, id);
+        }
+        db.flush_match_end("mask-all", uid, 1000, &m, &default_telemetry())
+            .unwrap();
+        let full = db.almanac_mask_for_user(uid).unwrap();
+        assert_eq!(full, (1u64 << 60) - 1, "60/60 book = exactly 60 bits set");
+        assert_eq!(full >> 60, 0, "bits 60..63 are always stripped on load");
     }
 }

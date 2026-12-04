@@ -180,6 +180,14 @@ async fn handle_socket(state: AppState, socket: WebSocket) {
                         let mask =
                             state.db.earned_talismans_mask_for_user(uid).unwrap_or(0);
                         lock_world(&state).set_player_earned_talismans(player_id, mask);
+                        // 60-bit Almanac mask (08 §1.2): one DB read at Join
+                        // (never in the 30 TPS loop) — the discovered-entry
+                        // bitmask rides the world player as a join-time
+                        // initial condition so mid-match unlocks OR onto it.
+                        // Guests (no account) pass 0.
+                        let almanac_mask =
+                            state.db.almanac_mask_for_user(uid).unwrap_or(0);
+                        lock_world(&state).set_player_almanac_mask(player_id, almanac_mask);
                         // Naturalist's Vow seeding (06 §6.2): every linked
                         // human starts zero-kill eligible; any attributed
                         // kill removes them.
@@ -1239,6 +1247,14 @@ mod quest_almanac_ws_tests {
             .lock()
             .unwrap()
             .set_player_earned_talismans(player_id, mask);
+        // 60-bit Almanac mask (08 §1.2): same join-time wiring as the WS
+        // Join path — the DB-derived mask is the player's initial condition.
+        let almanac_mask = state.db.almanac_mask_for_user(uid).unwrap_or(0);
+        state
+            .world
+            .lock()
+            .unwrap()
+            .set_player_almanac_mask(player_id, almanac_mask);
         state
             .match_discoveries
             .lock()

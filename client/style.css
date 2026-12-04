@@ -386,8 +386,13 @@ img { display: block; max-width: 100%; }
 /* -- Almanac tab (03 §5): 60-entry book + 16 trophies, procedural SVG icons -- */
 .almanac-summary { font-size: 0.8rem; color: var(--gt-emerald-soft); font-weight: bold; margin-bottom: 0.7rem; text-shadow: 0 1px 2px #000; }
 .almanac-summary .veiled-hint { color: #8aa596; font-weight: normal; font-style: italic; }
+/* 08 §3.3: compact Active-Blessings rollup row inside #almanac-summary —
+   modal-only (R5/A6): never a mid-match HUD element. */
+.almanac-blessings-rollup { margin-top: 4px; padding: 4px 10px; border-radius: 8px; font-size: 0.68rem; font-weight: normal; color: #a9c4b6; line-height: 1.45; background: linear-gradient(165deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01)); border: 1px solid rgba(110, 231, 183, 0.14); border-left: 3px solid #ffd700; }
+.almanac-blessings-rollup:first-letter { color: #ffd700; }
 .almanac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 8px; margin-bottom: 1rem; }
-.almanac-entry { background: linear-gradient(165deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 10px; padding: 8px; font-size: 0.72rem; display: flex; gap: 10px; align-items: center; color: var(--gt-text-dim); }
+.almanac-entry { background: linear-gradient(165deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(110, 231, 183, 0.18); border-radius: 10px; padding: 8px; font-size: 0.72rem; display: flex; gap: 10px; align-items: flex-start; color: var(--gt-text-dim); min-width: 0; overflow: hidden; }
+.almanac-entry > div:nth-child(2) { min-width: 0; flex: 1; }
 .almanac-entry .almanac-icon { flex: 0 0 34px; height: 34px; display: flex; align-items: center; justify-content: center; }
 .almanac-entry .almanac-icon svg { width: 28px; height: 28px; }
 .almanac-entry.veiled { filter: grayscale(1); opacity: 0.55; }
@@ -397,6 +402,11 @@ img { display: block; max-width: 100%; }
 .almanac-entry.discovered .almanac-tease { color: #a9c4b6; font-style: normal; }
 .almanac-entry .almanac-cat { margin-left: auto; font-size: 0.6rem; font-weight: bold; color: #fff; background: linear-gradient(180deg, #2e8b57, #1b5e3b); border: 1px solid rgba(110, 231, 183, 0.4); border-radius: 5px; padding: 1px 7px; text-transform: uppercase; white-space: nowrap; }
 .almanac-entry.veiled .almanac-cat { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); color: #8aa596; }
+/* 08 §3.2: Blessing pill (discovered cards only — veiled/teased rows never render it). */
+.almanac-entry .almanac-buff { display: inline-block; margin-bottom: 3px; padding: 2px 8px; border-radius: 8px; font-size: 0.62rem; font-weight: bold; color: #ffd700; background: linear-gradient(180deg, rgba(20, 32, 24, 0.9), rgba(27, 51, 37, 0.85)); border: 1px solid color-mix(in srgb, var(--buff-accent, #4a7c2f) 70%, rgba(110, 231, 183, 0.3)); border-left: 3px solid var(--buff-accent, #4a7c2f); text-shadow: 0 1px 2px #000; max-width: 100%; line-height: 1.35; white-space: normal; word-break: break-word; }
+/* 08 §3.2: mechanic summary line below the epigraph quip (discovered only). */
+.almanac-entry .almanac-mech { margin-top: 3px; font-size: 0.62rem; color: #a9c4b6; line-height: 1.4; }
+.almanac-entry.veiled .almanac-buff, .almanac-entry.veiled .almanac-mech { display: none; }
 .almanac-entry.discovered { border-color: rgba(255, 215, 0, 0.6); background: linear-gradient(165deg, rgba(255, 215, 0, 0.07), rgba(255, 215, 0, 0.02)); }
 .almanac-trophy-title { margin-top: 0.4rem; }
 .almanac-trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: 8px; }

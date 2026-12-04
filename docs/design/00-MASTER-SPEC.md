@@ -63,6 +63,7 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | 12 Cryptids + Cryptid Director + Charms | `03` §3 |
 | 6 Hybrid Evolutions | `03` §4 |
 | Almanac (60 entries) + trophies + schema | `03` §5 |
+| Almanac Blessings: the 60-bit `almanac_mask` architecture, per-entry mini-buffs & Blessings UI | `08-ALMANAC-BLESSINGS-AND-MECHANICS.md` (supplemental to `03` §5) |
 | Open-World Secret Quests, Talisman Blessings & secret trophies | `06-LESHY-QUESTS-AND-EXPANSION.md` (supplemental to `03`) |
 | Wandering World NPCs (Mossbound Pilgrim, Hollowed Watchman duel), Site-of-Grace minimap pins, Grove Resonance, spawn grace, Almanac visibility polish | `07-WANDERING-NPCS-AND-WORLD-SECRETS.md` (supplemental to `03`/`06`) |
 | Procedural art/audio specs + performance budget | `03` §6–§7 |
@@ -96,6 +97,7 @@ Each loop was a **synthesis pass** — audit + research + reconciliation of scra
 | Secondary Powers (`[R]`) | 3 lineage verbs | Thorn Lance (Guardian) · Arc Bolt (Bio) · Gale Chakram (Stalker) — `20⚡ · 7 s CD` | `02` §2.5 (supplemental) |
 | Open-World Secret Quests | 5 shrines | Drowned Bell · Antler Gate · Ash Kiln · Storm Stone · Weeping Font (5 secret trophies + Talisman Echo) | `06-LESHY-QUESTS-AND-EXPANSION.md` (planned) |
 | Wandering World NPCs | 2 | Mossbound Pilgrim (shrine-circuit wanderer, Pilgrim's Tithe) · Hollowed Watchman (1,400 HP optional duel boss, 120 s respawn) + Site-of-Grace pins, Grove Resonance, spawn grace | `07-WANDERING-NPCS-AND-WORLD-SECRETS.md` (supplemental, planned) |
+| Almanac Blessings | 60 bits | 60-bit `almanac_mask: u64` on `Player` (join-time DB load + mid-match unlock on `AlmanacDiscovery`) · 60 per-entry bounded permanent mini-buffs clamped by the Blessing Band caps · Almanac modal Blessing pills + Active Blessings rollup | `08-ALMANAC-BLESSINGS-AND-MECHANICS.md` (supplemental to `03` §5, planned) |
 | Climate (Fever) Events | 6 | Gaia Bloom · Temperate · Smog Haze · Acid Rain · Iron Giant Alert · World Fever Catastrophe | `04` §2.3 |
 
 ### 3.2 How the systems interlock (the circulatory map)

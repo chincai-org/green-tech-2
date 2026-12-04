@@ -10,8 +10,8 @@
 use green_tech_protocol::{
     xp_for_level, BotPersonality, ClientMsg, Direction, EntityId, EntityKind, EntitySnapshotDto,
     GameEventDto, HotbarSlot, LeaderboardEntryDto, MinimapPointDto, PlayerId, ProjectileDto,
-    ProjectileKind, QuestShrineKind, ServerMsg, SproutClass, TreeStage, UnlockedPipsDto,
-    WorldNpcKind, EVOLUTION_LEVELS, TILE_SIZE,
+    ProjectileKind, QuestShrineKind, ServerMsg, SproutClass, TreeStage, TreeStrain,
+    UnlockedPipsDto, WorldNpcKind, EVOLUTION_LEVELS, TILE_SIZE,
 };
 
 use crate::config::*;
@@ -19,7 +19,7 @@ use crate::entities::{EntityBody, Knockback, Player, PlayerInputCmd, Projectile,
 use crate::grid::{self, tile_center};
 use crate::World;
 use crate::TargetEntry;
-use crate::{ai_bots, ai_lumberjacks, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
+use crate::{ai_bots, ai_lumberjacks, almanac_buffs, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
     pathfind, strains};
 
 /// The 12 cryptid kinds in canonical order (deterministic spawn evaluation).
@@ -74,6 +74,33 @@ const ARC_BOLT_OVERCLOCK_SECS: f32 = 5.0;
 const ARC_BOLT_OVERCLOCK_RATE: f32 = 1.5;
 /// Thorn Lance: root duration on hit.
 const THORN_LANCE_ROOT_SECS: f32 = 1.5;
+
+/// 1 Hz live strain auras (`03` §2 table 2): the effect one strain tree
+/// radiates to entities inside its per-strain radius.
+#[derive(Clone, Copy, PartialEq)]
+enum StrainAura {
+    /// Gaia Cherry: +1 HP/s on nearby allied structures.
+    HealStructures(u16),
+    /// Bramble Thorn: +2 HP/s on nearby allied walls.
+    HealWalls(u16),
+    /// Frost Pine: 1.2 s chill (0.75 slow factor) on Lumberjack-faction
+    /// enemies.
+    Chill,
+    /// Spore-Cap Ash: 1 poison stack on Lumberjack-faction enemies.
+    PoisonStack,
+    /// Weeping Willow: water-film (2.0 s `statuses.wet`) on Lumberjacks.
+    Wet,
+    /// Golden Ginkgo: +1 energy/s to the owner inside the aura.
+    OwnerEnergy,
+    /// Volt Birch / Charcoal Bonsai: EcoTurret fire-cadence boost.
+    TurretHaste,
+}
+
+/// Spore-Cap Ash aura: seconds of poison from one stack (60 ticks).
+const SPORE_AURA_POISON_SECS: f32 = 60.0 / 30.0;
+/// Volt Birch / Charcoal Bonsai aura: extra action-timer ticks per second
+/// burned off allied EcoTurret fire cadence (fire-rate boost).
+const TURRET_HASTE_TICKS: u32 = 5;
 
 /// Corridor + damage parameters for the dash-line ability variants
 /// (Leaf Dash / Razor Dash / Razor Dash+ / Phantom Dash).
@@ -514,6 +541,12 @@ impl World {
         // damage vs the Lumberjack faction. Applied when the swing resolves
         // against an LJ target (below) so PvP damage stays untouched.
         let kiln_bonus = self.kiln_forged_melee_bonus(player_id);
+        // Almanac Blessings — the Lumberjack-faction damage family (08 §2,
+        // cap +10.0%): hybrid_02 +3% vs the faction, cryptid_04 +5% vs
+        // boss-tier, strain_09 +4% vs Pyro-Sawyers, fever_05 +8% vs the
+        // Mega while the Alert is live. Applied per-target below, gated on
+        // the target kind so PvP melee stays untouched (08 §1.5 band).
+        let ab_melee = self.almanac_bonuses(player_id);
 
         // Ranged primary for the Stalker line — unless a choppable/breakable
         // thing is inside melee reach and closer to the aim point than any
@@ -682,10 +715,16 @@ impl World {
                     // Enemy-structure melee siege: same routing as the
                     // projectile siege path (removal + wood-chip burst +
                     // salvage for the attacker).
+                    // relic_08 (Overclocked Chainsaw Tooth): +4% chop damage
+                    // vs structures (the harvest-adjacent structure axis,
+                    // 08 §2.1 bit 7; capped with the harvest family).
+                    let siege_dmg = ((melee_dmg as f32)
+                        * (1.0 + ab_melee.relic08_structure_chop_dmg))
+                        .round() as u16;
                     let mut killed = false;
                     if let Some(e) = self.entity_mut(id) {
                         e.last_hit_by = Some(eid);
-                        killed = e.take_damage(melee_dmg);
+                        killed = e.take_damage(siege_dmg);
                     }
                     if killed {
                         self.on_structure_destroyed_by_projectile(id, player_id, false);
@@ -693,7 +732,7 @@ impl World {
                     self.pending_events.push(GameEventDto::FloatingText {
                         x: tx,
                         y: ty,
-                        text: format!("-{melee_dmg}"),
+                        text: format!("-{siege_dmg}"),
                         color: "#ffffff".into(),
                     });
                     self.pending_events.push(GameEventDto::ParticleBurst {
@@ -706,12 +745,33 @@ impl World {
                 }
                 _ => {
                     let mut killed = false;
-                    // Kiln-Forged Bark applies only vs Lumberjack faction.
-                    let dmg = if kind.is_lumberjack_faction() {
-                        ((melee_dmg as f32) * (1.0 + kiln_bonus)).round() as u16
-                    } else {
-                        melee_dmg
-                    };
+                    // Kiln-Forged Bark + Almanac Blessings apply only vs
+                    // the Lumberjack faction.
+                    let mut dmg_mult = 1.0 + kiln_bonus;
+                    if kind.is_lumberjack_faction() {
+                        let mut almanac_lj = ab_melee.hybrid02_lumberjack_melee;
+                        if kind.is_boss() {
+                            almanac_lj += ab_melee.cryptid04_boss_dmg;
+                        }
+                        if kind == EntityKind::PyroSawyer {
+                            almanac_lj += ab_melee.strain09_pyro_dmg;
+                        }
+                        if kind == EntityKind::MegaLumberjack && self.climate.is_mega_alert() {
+                            almanac_lj += ab_melee.fever05_mega_alert_dmg;
+                        }
+                        dmg_mult += almanac_lj.min(almanac_buffs::caps::LUMBERJACK_DMG);
+                    }
+                    // relic_11 (08 §2): +5% damage vs Wet enemies (the
+                    // Weeping Willow water-film primer pays off here).
+                    if self
+                        .entity(id)
+                        .map(|e| e.statuses.wet > 0.0)
+                        .unwrap_or(false)
+                    {
+                        dmg_mult +=
+                            ab_melee.relic11_wet_dmg.min(almanac_buffs::caps::WET_DMG);
+                    }
+                    let dmg = ((melee_dmg as f32) * dmg_mult).round() as u16;
                     if let Some(e) = self.entity_mut(id) {
                         e.last_hit_by = Some(eid);
                         killed = e.take_damage(dmg);
@@ -754,8 +814,12 @@ impl World {
                 if let EntityBody::Sprout { melee_cooldown, overdrive_secs, .. } = &mut e.body {
                     // Overdrive: +35% attack rate (cooldowns tick 1.35x
                     // faster, equivalent to a 1/1.35 set value).
-                    *melee_cooldown =
-                        MELEE_COOLDOWN / (1.0 + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 });
+                    // relic_06 (Hourglass Bark, 08 §2.1): chop cooldown
+                    // −3% — your personal clock stays a shade fast.
+                    *melee_cooldown = MELEE_COOLDOWN
+                        / (1.0
+                            + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 }
+                            + ab_melee.relic06_chop_cooldown_reduction);
                 }
             }
             self.pending_events.push(GameEventDto::SoundCue {
@@ -826,8 +890,12 @@ impl World {
                     pr.vy = ndy * speed;
                 }
                 // Storm-Touched parry-window bonus (`06` §4.3) extends the
-                // 7-tick window (+2 full / +1 Echo).
-                let window = PARRY_WINDOW_TICKS + self.storm_touched_parry_bonus(player_id);
+                // 7-tick window (+2 full / +1 Echo); hybrid_05 (Perun's
+                // Storm-Warden, 08 §2.5) adds +1 tick more (hard,
+                // non-percentage).
+                let window = PARRY_WINDOW_TICKS
+                    + self.storm_touched_parry_bonus(player_id)
+                    + self.almanac_bonuses(player_id).hybrid05_parry_extra_ticks;
                 let until = self.tick + window as u64;
                 if let Some(e) = self.entity_mut(eid) {
                     if let EntityBody::Sprout { parry_until, .. } = &mut e.body {
@@ -911,9 +979,18 @@ impl World {
         // Font's Purity blessing (`06` §2.1 / §4.3): biomass yield ×1.20
         // (full) / ×1.10 (Echo), floor-rounded. Wood is untouched.
         let font_bonus = self.font_purity_biomass_mult(player.player_id);
+        // Almanac Blessings — the harvest family (08 §2, cap +8.0%):
+        // fever_01 +5% during Gaia Bloom, cryptid_07 +4% on
+        // OvergrowthPatch biomass (applied at its own site).
+        let ab_harvest = self.almanac_bonuses(player.player_id);
+        let mut almanac_harvest = 0.0f32;
+        if gaia {
+            almanac_harvest += ab_harvest.fever01_gaia_harvest;
+        }
+        let harvest_mult = 1.0 + almanac_harvest.min(almanac_buffs::caps::HARVEST);
         let (wood, biomass) = (
-            wood,
-            ((biomass as f32) * font_bonus).floor() as u16,
+            ((wood as f32) * harvest_mult).round() as u16,
+            ((biomass as f32) * font_bonus * harvest_mult).floor() as u16,
         );
         let melee_dmg = player.sprout_class.melee_power();
         // Punchy 2-hit Young Tree / 3-hit Mature Tree chopping.
@@ -990,7 +1067,8 @@ impl World {
         }
 
         // Firebird Feather drop (LORE.md §3.2): 10% on tree fell; the
-        // Feather relic doubles it to 20% (relic_02).
+        // Feather relic doubles it to 20% (relic_02). Almanac relic_02
+        // (Firebird Feather blessing, 08 §2.1): +2% frenzy drop chance.
         let feather_chance = self
             .players
             .get(&player.player_id)
@@ -1009,7 +1087,10 @@ impl World {
                     FIREBIRD_DROP_CHANCE
                 }
             })
-            .unwrap_or(FIREBIRD_DROP_CHANCE);
+            .unwrap_or(FIREBIRD_DROP_CHANCE)
+            + self
+                .almanac_bonuses(player.player_id)
+                .relic02_frenzy_drop_chance;
         if self.rng.next_f32() < feather_chance {
             self.grant_firebird_frenzy(player.player_id, x, y);
         }
@@ -1032,7 +1113,11 @@ impl World {
             economy::grant(p, wood / 2, biomass);
         }
         self.metrics.trees_harvested += 1;
-        self.grant_xp_to(player.player_id, XP_HARVEST);
+        // strain_08 (Blood-Alder, 08 §2.2): +3 XP per tree harvest (flat).
+        self.grant_xp_to(
+            player.player_id,
+            XP_HARVEST.saturating_add(ab_harvest.strain08_flat_tree_xp),
+        );
         // Q-3 Ash Kiln hook (`06` §4.2): chopping trees within 10 tiles of
         // the kiln counts toward stage III (3 chops, then commune).
         {
@@ -1081,9 +1166,17 @@ impl World {
         };
         self.remove_entity(patch_id);
         // Font's Purity blessing (`06` §2.1 / §4.3): biomass ×1.20 full /
-        // ×1.10 Echo, floor-rounded.
+        // ×1.10 Echo, floor-rounded. cryptid_07 (Golden Beetle Swarm,
+        // 08 §2.3): OvergrowthPatch biomass harvest +4% (harvest family,
+        // cap +8.0%).
         let font_bonus = self.font_purity_biomass_mult(player.player_id);
-        let yield_bio = ((OVERGROWTH_BIOMASS_YIELD as f32) * font_bonus).floor() as u16;
+        let ab_over = self.almanac_bonuses(player.player_id);
+        let overgrowth_mult = 1.0
+            + ab_over
+                .cryptid07_overgrowth_harvest
+                .min(almanac_buffs::caps::HARVEST);
+        let yield_bio =
+            ((OVERGROWTH_BIOMASS_YIELD as f32) * font_bonus * overgrowth_mult).floor() as u16;
         if let Some(p) = self.players.get_mut(&player.player_id) {
             economy::grant(p, 0, yield_bio);
         }
@@ -1103,7 +1196,12 @@ impl World {
         }
 
         // Leshy's Lucky Stump: 25% jackpot, one of four uniform rewards.
-        if self.rng.next_f32() < STUMP_JACKPOT_CHANCE {
+        // relic_03 (Leshy's Compass, 08 §2.1): jackpot +2%.
+        let jackpot_chance = STUMP_JACKPOT_CHANCE
+            + ab_over
+                .relic03_jackpot_chance
+                .min(almanac_buffs::caps::ECONOMY);
+        if self.rng.next_f32() < jackpot_chance {
             // Jackpot counter fix (`06` §6.2): every jackpot arm exit emits
             // `LuckyStump` so the lifetime ledger accumulates.
             self.pending_events.push(GameEventDto::LuckyStump {
@@ -1218,6 +1316,10 @@ impl World {
         if let Some(p) = self.players.get_mut(&player_id) {
             p.energy -= ABILITY_ENERGY_COST as f32;
         }
+        // relic_04 (Echoing Acorn, 08 §2.1): ability cooldowns −2%.
+        let relic04_cd_reduction = self
+            .almanac_bonuses(player_id)
+            .relic04_ability_cooldown_reduction;
         if let Some(e) = self.entity_mut(eid) {
             if let EntityBody::Sprout {
                 ability_cooldown,
@@ -1226,8 +1328,10 @@ impl World {
             } = &mut e.body
             {
                 // Overdrive: +35% attack rate on ability cooldowns too.
-                *ability_cooldown =
-                    class.ability_cooldown_secs() / (1.0 + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 });
+                *ability_cooldown = class.ability_cooldown_secs()
+                    / (1.0
+                        + if *overdrive_secs > 0.0 { 0.35 } else { 0.0 }
+                        + relic04_cd_reduction);
             }
         }
         let (dx, dy) = normalize(target_x - px, target_y - py);
@@ -2016,10 +2120,18 @@ impl World {
         let (x, y) = self.entity(id).map(|e| (e.x, e.y)).unwrap_or((0.0, 0.0));
         let (drop_wood, drop_biomass, drop_credits) = lumberjack_drop(kind);
         let credited = killer.or_else(|| self.nearest_player_entity(x, y));
+        // Almanac economy family (08 §2, cap +6.0%): relic_05 +2%,
+        // relic_03 +2%, strain_03 +2%, relic_16 +1%, relic_13 +3% — credit
+        // gain multiplier applied where credits accrue.
+        let economy_mult = 1.0
+            + self
+                .almanac_bonuses(credited.unwrap_or(u64::MAX))
+                .economy_mult
+                .min(almanac_buffs::caps::ECONOMY);
         if let Some(pid) = credited {
             if let Some(p) = self.players.get_mut(&pid) {
                 economy::grant(p, drop_wood, drop_biomass);
-                p.credits += drop_credits as f32;
+                p.credits += (drop_credits as f32) * economy_mult;
             }
             self.grant_xp_to(pid, lumberjack_kill_xp(kind));
             self.record_kill_streak(pid);
@@ -2033,6 +2145,7 @@ impl World {
         });
         // Firebird Feather drop (LORE.md §3.2): 10% on Lumberjack kill;
         // the Firebird Feather relic doubles it to 20% (relic_02).
+        // Almanac relic_02 (08 §2.1): +2% frenzy drop chance.
         if let Some(pid) = credited {
             let firebird_chance = self
                 .players
@@ -2052,7 +2165,8 @@ impl World {
                         FIREBIRD_DROP_CHANCE
                     }
                 })
-                .unwrap_or(FIREBIRD_DROP_CHANCE);
+                .unwrap_or(FIREBIRD_DROP_CHANCE)
+                + self.almanac_bonuses(pid).relic02_frenzy_drop_chance;
             if self.rng.next_f32() < firebird_chance {
                 self.grant_firebird_frenzy(pid, x, y);
             }
@@ -2473,8 +2587,18 @@ impl World {
         // officers are removed, owned trees revert to wild (same policy as
         // `remove_human_player`'s `cleanup_player_entities`).
         self.cleanup_player_entities(victim_pid);
-        self.respawn_timers
-            .insert(victim_pid, RESPAWN_SECS + self.rng.next_f32() * 2.0);
+        // relic_01 (Koschei's Hollow Needle, 08 §2.1): respawn delay −15%
+        // (3.0 s → 2.55 s, floor 2.0 s).
+        let respawn_delay = {
+            let base = RESPAWN_SECS + self.rng.next_f32() * 2.0;
+            let mult = 1.0
+                - self
+                    .almanac_bonuses(victim_pid)
+                    .relic01_respawn_mult
+                    .min(0.15);
+            (base * mult).max(2.0)
+        };
+        self.respawn_timers.insert(victim_pid, respawn_delay);
         self.metrics.sprout_kills += 1;
         self.last_death_pos.insert(victim_pid, (x, y));
         // Death drop: the equipped relic always falls at the victim's feet
@@ -2537,7 +2661,15 @@ impl World {
     }
 
     /// Grants XP to a player, raising evolution gates and level telemetry.
+    /// combo_09 (Biome Reader, 08 §2.6): +2% XP gain (xp family,
+    /// cap +6.0%).
     pub(crate) fn grant_xp_to(&mut self, player_id: PlayerId, amount: u32) {
+        let xp_mult = 1.0
+            + self
+                .almanac_bonuses(player_id)
+                .combo09_xp_mult
+                .min(almanac_buffs::caps::XP);
+        let amount = ((amount as f32) * xp_mult).round() as u32;
         let levels = self
             .players
             .get_mut(&player_id)
@@ -3064,7 +3196,16 @@ impl World {
                         }
                     }
                 }
-                if p.sprout_sapling && self.rng.next_f32() < MORTAR_SAPLING_CHANCE {
+                if p.sprout_sapling && {
+                    // relic_13 (Yaga's Stupa, 08 §2.1): mortar sapling-sprout
+                    // chance +3% (25% → 28%).
+                    let chance = MORTAR_SAPLING_CHANCE
+                        + self
+                            .almanac_bonuses(p.owner)
+                            .relic13_mortar_sprout_chance
+                            .min(almanac_buffs::caps::ECONOMY);
+                    self.rng.next_f32() < chance
+                } {
                     let (tx, ty) = grid::tile_of(p.x, p.y);
                     if let Some((sx, sy)) = self.find_free_tile_near(tx, ty, 2) {
                         self.spawn_sapling(Some(p.owner), sx, sy);
@@ -3110,20 +3251,47 @@ impl World {
                     .unwrap_or(false);
             // Thorn Lance roots hit enemies for 1.5 s.
             let mut thorn_rooted_lj = false;
+            // relic_12 (08 §2): the *victim's* projectile damage taken is
+            // −3% while it carries the Wet water-film (Weeping Willow /
+            // Acid Rain priming).
+            let victim_wet_reduction = self
+                .entity(id)
+                .filter(|e| e.statuses.wet > 0.0)
+                .and_then(|e| e.body.owner())
+                .map(|owner| {
+                    self.almanac_bonuses(owner)
+                        .relic12_wet_projectile_reduction
+                        .min(almanac_buffs::caps::WET_DMG)
+                })
+                .unwrap_or(0.0);
+            // Almanac status-duration-out family (08 §2, cap +12.0%):
+            // relic_07 +5%, strain_06 +3%, combo_06 +4% — Wet/Poison/slow/
+            // root durations from your own sources. combo_03 (Cryo-Net)
+            // adds +0.2 s to freeze/root; combo_07 (Vine Snare) +0.15 s.
+            let owner_bonuses = self.almanac_bonuses(p.owner);
+            let status_out_mult = 1.0
+                + owner_bonuses
+                    .status_out_mult
+                    .min(almanac_buffs::caps::STATUS_OUT);
             if let Some(e) = self.entity_mut(id) {
                 e.last_hit_by = Some(p.id);
                 if let Some((frac, secs)) = p.slow {
-                    e.statuses.slowed = secs;
+                    e.statuses.slowed = secs * status_out_mult;
                     e.statuses.slow_factor = frac;
                 }
                 if p.kind == ProjectileKind::ThornLance {
-                    e.statuses.rooted = THORN_LANCE_ROOT_SECS;
+                    let root_secs = THORN_LANCE_ROOT_SECS * status_out_mult
+                        + owner_bonuses.combo03_cryo_root_extra_secs
+                        + owner_bonuses.combo07_snare_root_extra_secs;
+                    e.statuses.rooted = root_secs;
                     if e.kind.is_lumberjack_faction() {
                         thorn_rooted_lj = true;
                     }
                 }
                 killed = e.take_damage(if scorch_target {
                     ((p.damage as f32) * SCORCH_BOLT_STRUCTURE_FACTOR).round() as u16
+                } else if victim_wet_reduction > 0.0 {
+                    ((p.damage as f32) * (1.0 - victim_wet_reduction)).round() as u16
                 } else {
                     p.damage
                 });
@@ -3252,11 +3420,20 @@ impl World {
     /// Advances the world one 1/30s tick. `inputs` may contain entries for
     /// any live player; unknown ids are ignored.
     pub fn step(&mut self, inputs: &[PlayerInputCmd]) -> StepEvents {
-        // 1. Apply authoritative inputs.
+        // 1. Apply authoritative inputs. Also tick the continuous
+        // input-quiet seconds for the combo_10 stillness Blessing reader
+        // (08 §2.6; derived state, not hashed).
         for cmd in inputs {
             if let Some(p) = self.players.get_mut(&cmd.player_id) {
                 p.input_seq = cmd.seq;
                 p.last_input = *cmd;
+            }
+        }
+        for p in self.players.values_mut() {
+            if p.last_input.move_x == 0.0 && p.last_input.move_y == 0.0 {
+                p.idle_secs = (p.idle_secs + DT).min(600.0);
+            } else {
+                p.idle_secs = 0.0;
             }
         }
 
@@ -3545,6 +3722,11 @@ impl World {
                 if let Some(p) = self.players.get_mut(&pid) {
                     if p.combo_seen & (1 << 8) == 0 {
                         p.combo_seen |= 1 << 8;
+                        // Mid-match Almanac Blessing unlock (08 §1.2): the
+                        // same branch that pushes the event ORs the bit.
+                        if let Some(bit) = almanac_buffs::entry_bit("combo_09") {
+                            p.almanac_mask |= 1u64 << bit;
+                        }
                         self.pending_events.push(GameEventDto::AlmanacDiscovery {
                             player_id: pid,
                             entry_id: "combo_09".into(),
@@ -3565,6 +3747,10 @@ impl World {
                 }
                 if p.silent_grove_ticks >= 90 && p.combo_seen & (1 << 9) == 0 {
                     p.combo_seen |= 1 << 9;
+                    // Mid-match Almanac Blessing unlock (08 §1.2).
+                    if let Some(bit) = almanac_buffs::entry_bit("combo_10") {
+                        p.almanac_mask |= 1u64 << bit;
+                    }
                     self.pending_events.push(GameEventDto::AlmanacDiscovery {
                         player_id: pid,
                         entry_id: "combo_10".into(),
@@ -3609,6 +3795,10 @@ impl World {
                         let entry_id = kind.entry_id().to_string();
                         if let Some(p) = self.players.get_mut(&pid) {
                             p.cryptid_seen |= bit;
+                            // Mid-match Almanac Blessing unlock (08 §1.2).
+                            if let Some(bit) = almanac_buffs::entry_bit(&entry_id) {
+                                p.almanac_mask |= 1u64 << bit;
+                            }
                         }
                         self.pending_events.push(GameEventDto::AlmanacDiscovery {
                             player_id: pid,
@@ -3684,9 +3874,17 @@ impl World {
             // Almanac discovery: first pickup of a relic is a discovery
             // (humans only — bots don't discover, 03 §5.1).
             if !self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true) {
+                // Mid-match Almanac Blessing unlock (08 §1.2): the same
+                // branch that pushes the event ORs the bit.
+                let entry_id = g.relic.entry_id().to_string();
+                if let Some(p) = self.players.get_mut(&pid) {
+                    if let Some(bit) = almanac_buffs::entry_bit(&entry_id) {
+                        p.almanac_mask |= 1u64 << bit;
+                    }
+                }
                 self.pending_events.push(GameEventDto::AlmanacDiscovery {
                     player_id: pid,
-                    entry_id: g.relic.entry_id().to_string(),
+                    entry_id,
                 });
             }
             if let Some(old) = displaced {
@@ -3744,9 +3942,151 @@ impl World {
         }
     }
 
+    /// 1 Hz live strain auras (`03` §2 table 2, 08 §1.2 aura band).
+    /// Called from [`World::step_strains`] only when at least one
+    /// `Tree { strain: Some(_) }` exists. All effects are applied at
+    /// 1-second cadence with `max`-style stacking (idempotent within a
+    /// window), so two overlapping auras never double-dose a target.
+    fn step_strain_auras(&mut self) {
+        // Id-ordered snapshot of every live strain tree.
+        let strains: Vec<(TreeStrain, f32, f32, Option<PlayerId>)> = self
+            .entities_iter()
+            .filter(|e| e.kind == EntityKind::Tree)
+            .filter_map(|e| match &e.body {
+                EntityBody::Tree { strain: Some(s), owner, .. } => {
+                    Some((*s, e.x, e.y, *owner))
+                }
+                _ => None,
+            })
+            .collect();
+        for (strain, sx, sy, owner) in strains {
+            let (radius_tiles, effect) = match strain {
+                // 6 tiles: +1 HP/s on nearby allied structures.
+                TreeStrain::GaiaCherry => (6.0, StrainAura::HealStructures(1)),
+                // 5 tiles: chill Lumberjack-faction enemies.
+                TreeStrain::FrostPine => (5.0, StrainAura::Chill),
+                // 5 tiles: 1 poison stack on Lumberjack-faction enemies.
+                TreeStrain::SporeCapAsh => (5.0, StrainAura::PoisonStack),
+                // 8 tiles: water-film on Lumberjacks (the C1 wet primer).
+                TreeStrain::WeepingWillow => (8.0, StrainAura::Wet),
+                // 3 tiles: +2 HP/s on nearby allied walls.
+                TreeStrain::BrambleThorn => (3.0, StrainAura::HealWalls(2)),
+                // 5 tiles: +1 energy/s to the owner standing in the aura.
+                TreeStrain::GoldenGinkgo => (5.0, StrainAura::OwnerEnergy),
+                // 5 tiles: 5 extra cooldown ticks/s on allied EcoTurrets.
+                TreeStrain::VoltBirch | TreeStrain::CharcoalBonsai => {
+                    (5.0, StrainAura::TurretHaste)
+                }
+                // BloodAlder / IronbarkOak: no live aura (harvest/armor
+                // axes are consumed at their existing per-hit sites).
+                TreeStrain::BloodAlder | TreeStrain::IronbarkOak => continue,
+            };
+            let radius = radius_tiles * TILE_SIZE;
+            let near = self.grid.query_radius(sx, sy, radius);
+            for tid in near {
+                match effect {
+                    StrainAura::HealStructures(dose) => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            if e.kind.is_structure()
+                                && e.body.owner() == owner
+                                && e.hp < e.max_hp
+                            {
+                                e.hp = e.hp.saturating_add(dose).min(e.max_hp);
+                            }
+                        }
+                    }
+                    StrainAura::HealWalls(dose) => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            let is_wall = matches!(
+                                e.kind,
+                                EntityKind::VineWall | EntityKind::PoisonThornWall
+                            );
+                            if is_wall
+                                && e.body.owner() == owner
+                                && e.hp < e.max_hp
+                            {
+                                e.hp = e.hp.saturating_add(dose).min(e.max_hp);
+                            }
+                        }
+                    }
+                    StrainAura::Chill => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            if e.kind.is_lumberjack_faction() {
+                                e.statuses.slowed = e.statuses.slowed.max(1.2);
+                                e.statuses.slow_factor = 0.75;
+                            }
+                        }
+                    }
+                    StrainAura::PoisonStack => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            if e.kind.is_lumberjack_faction() {
+                                // 1 poison stack: 2.0 s (60 ticks) of
+                                // wall-grade poison DPS, `max`-stacked so
+                                // overlapping caps never double-dose.
+                                e.statuses.poisoned =
+                                    e.statuses.poisoned.max(SPORE_AURA_POISON_SECS);
+                                e.statuses.poison_dps = e
+                                    .statuses
+                                    .poison_dps
+                                    .max(WALL_POISON_DAMAGE_PER_SEC);
+                            }
+                        }
+                    }
+                    StrainAura::Wet => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            if e.kind.is_lumberjack_faction() {
+                                e.statuses.wet = e.statuses.wet.max(2.0);
+                            }
+                        }
+                    }
+                    StrainAura::OwnerEnergy => {
+                        let is_owner_sprout = owner.is_some_and(|o| {
+                            self.entity(tid)
+                                .map(|e| e.kind == EntityKind::Sprout && e.body.owner() == Some(o))
+                                .unwrap_or(false)
+                        });
+                        if is_owner_sprout {
+                            if let Some(p) = self.players.get_mut(&owner.unwrap()) {
+                                p.energy = (p.energy + 1.0).min(100.0);
+                            }
+                        }
+                    }
+                    StrainAura::TurretHaste => {
+                        if let Some(e) = self.entity_mut(tid) {
+                            if e.kind == EntityKind::EcoTurret && e.body.owner() == owner {
+                                if let EntityBody::Structure { action_timer, .. } =
+                                    &mut e.body
+                                {
+                                    // Tick the fire cadence forward 5 extra
+                                    // ticks (5/30 s) per second: fire-rate
+                                    // boost without instant-fire spikes.
+                                    *action_timer =
+                                        (*action_timer + TURRET_HASTE_TICKS as f32 * DT)
+                                            .min(30.0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Stage 10 addition: strain breeding rolls (`03` §2 — 10 s cadence,
     /// capped pair scans) + per-strain aura recompute.
     fn step_strains(&mut self) {
+        // 1 Hz live strain aura pass (`03` §2 table 2): each live strain
+        // tree radiates its signature buff/debuff. Fast-paths out before
+        // any allocation when no strain tree exists on the map, so maps
+        // without strains pay zero overhead. Runs *before* the 10 s
+        // breeding gate so the auras stay live every second.
+        if self.tick.is_multiple_of(30)
+            && self
+                .entities_iter()
+                .any(|e| matches!(&e.body, EntityBody::Tree { strain: Some(_), .. }))
+        {
+            self.step_strain_auras();
+        }
         if !self.tick.is_multiple_of(STRAIN_BREED_INTERVAL_TICKS) {
             return;
         }
@@ -3845,9 +4185,16 @@ impl World {
             // Almanac discovery for the cause (humans only).
             if let Some(o) = owner {
                 if !self.players.get(&o).map(|p| p.is_bot).unwrap_or(true) {
+                    // Mid-match Almanac Blessing unlock (08 §1.2).
+                    let entry_id = strain.entry_id().to_string();
+                    if let Some(p) = self.players.get_mut(&o) {
+                        if let Some(bit) = almanac_buffs::entry_bit(&entry_id) {
+                            p.almanac_mask |= 1u64 << bit;
+                        }
+                    }
                     self.pending_events.push(GameEventDto::AlmanacDiscovery {
                         player_id: o,
-                        entry_id: strain.entry_id().to_string(),
+                        entry_id,
                     });
                     // combo_07 — the Biomass Fermentation Bomb (`06` §6.1:
                     // breeding a mutated strain resolves the mutant-flora
@@ -4527,6 +4874,10 @@ impl World {
                 for pid in contributors {
                     if let Some(p) = self.players.get_mut(&pid) {
                         p.credits += 50.0;
+                        // Mid-match Almanac Blessing unlock (08 §1.2).
+                        if let Some(bit) = almanac_buffs::entry_bit("fever_06") {
+                            p.almanac_mask |= 1u64 << bit;
+                        }
                     }
                     self.pending_events.push(GameEventDto::AlmanacDiscovery {
                         player_id: pid,
@@ -4925,6 +5276,44 @@ impl World {
             speed_bonus = speed_bonus.min(SPEED_BONUS_CAP);
             let mut speed = if sprint { SPRINT_SPEED } else { WALK_SPEED };
             speed *= 1.0 + speed_bonus;
+            // Almanac Blessings — the move family (08 §2, cap +8.0% at the
+            // single clamp site): hybrid_03 +3% sprint (unconditional in
+            // the family), cryptid_06 +4% while no enemy is within 12
+            // tiles, fever_06 +6% while the Catastrophe klaxon is live,
+            // combo_08 +4% while carrying a Golden Egg. Bots (mask 0) are
+            // untouched.
+            {
+                let ab = self.almanac_bonuses(owner);
+                let enemies_near = self
+                    .lumberjack_cache
+                    .is_empty()
+                    || self
+                        .sprout_cache
+                        .iter()
+                        .any(|t| t.owner.map(|o| o != owner).unwrap_or(false) && {
+                            // cheap radius gate: any live enemy cached this
+                            // tick counts toward the 12-tile check below
+                            let (ex, ey) = (e.x, e.y);
+                            self.entity(t.id)
+                                .map(|te| dist(ex, ey, te.x, te.y) <= 12.0 * TILE_SIZE)
+                                .unwrap_or(true)
+                        })
+                    || self
+                        .entities_iter()
+                        .filter(|te| te.kind == EntityKind::Sprout)
+                        .any(|te| {
+                            te.body.owner().map(|o| o != owner).unwrap_or(false)
+                                && dist(e.x, e.y, te.x, te.y) <= 12.0 * TILE_SIZE
+                        });
+                let mut almanac_speed = ab.hybrid03_sprint_speed;
+                if !enemies_near {
+                    almanac_speed += ab.cryptid06_lone_walk_speed;
+                }
+                if self.climate.is_catastrophe() {
+                    almanac_speed += ab.fever06_catastrophe_speed;
+                }
+                speed *= 1.0 + almanac_speed.min(almanac_buffs::caps::MOVE);
+            }
             // Tidebinder's Toll (Q-1 blessing, `06` §4.3): +12% / +6% Echo
             // in the Coastal Fringe — applied downstream of the constants
             // (Q8: `WALK_SPEED`/`SPRINT_SPEED` untouched), via the 1 Hz
@@ -5080,6 +5469,35 @@ impl World {
             // Storm-Touched (Q-4 blessing, `06` §4.3): energy regen
             // ×1.10 full / ×1.05 Echo, applied at the regen site.
             let storm_mult = self.storm_touched_regen_mult(owner);
+            // Almanac Blessings — energy regen family (08 §2, cap +10.0%):
+            // fever_02 +6% during Temperate (<20.5°C), hybrid_01 +4%
+            // inside your own Ley-Line arcs (fever-buff ley aura proxy),
+            // combo_10 +8% while standing still ≥1.5 s (45 ticks).
+            let ab_energy = self.almanac_bonuses(owner);
+            let mut almanac_energy = 0.0f32;
+            if self.climate.temperature < 20.5 {
+                almanac_energy += ab_energy.fever02_temperate_energy_mult;
+            }
+            if self
+                .fever_buffs
+                .get(&owner)
+                .and_then(|f| f.ley_aura_until)
+                .map(|u| self.tick < u)
+                .unwrap_or(false)
+            {
+                almanac_energy += ab_energy.hybrid01_ley_energy_mult;
+            }
+            if self
+                .players
+                .get(&owner)
+                .map(|p| p.last_input.move_x == 0.0 && p.last_input.move_y == 0.0)
+                .unwrap_or(false)
+                && self.players.get(&owner).map(|p| p.idle_secs >= 1.5).unwrap_or(false)
+            {
+                almanac_energy += ab_energy.combo10_stillness_energy_mult;
+            }
+            let almanac_energy_mult =
+                1.0 + almanac_energy.min(almanac_buffs::caps::ENERGY_REGEN);
             // Pilgrim's Tithe boon (`07` §1.3): +6.0 energy/s for 60 s.
             let tithe_boost = if self.pilgrim_boon_active(owner) {
                 crate::world_npcs::TITHE_BOON_ENERGY_PER_SEC
@@ -5088,7 +5506,10 @@ impl World {
             };
             if let Some(p) = self.players.get_mut(&owner) {
                 p.energy = (p.energy
-                    + (ENERGY_REGEN_PER_SEC + solar_boost + tithe_boost) * storm_mult * DT)
+                    + (ENERGY_REGEN_PER_SEC + solar_boost + tithe_boost)
+                        * storm_mult
+                        * almanac_energy_mult
+                        * DT)
                     .min(100.0);
                 if gaia {
                     p.credits += GAIA_CREDITS_PER_SEC * DT;
@@ -5155,6 +5576,7 @@ impl World {
         if !(1..=8).contains(&n) {
             return;
         }
+        let entry_id = format!("combo_{n:02}");
         if self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true) {
             return;
         }
@@ -5164,8 +5586,12 @@ impl World {
                 return;
             }
             p.combo_seen |= bit;
+            // Mid-match Almanac Blessing unlock (08 §1.2): the bit ORs on
+            // the same tick as the event, guarded by the same seen bit.
+            if let Some(bit) = almanac_buffs::entry_bit(&entry_id) {
+                p.almanac_mask |= 1u64 << bit;
+            }
         }
-        let entry_id = format!("combo_{n:02}");
         self.pending_events.push(GameEventDto::AlmanacDiscovery {
             player_id: pid,
             entry_id,
@@ -5173,6 +5599,17 @@ impl World {
     }
 
     // -- Quest blessing readers (`06` §2.1 / §4.3) ----------------------
+
+    /// The player's Almanac Blessing totals (08 §1.5), computed from the
+    /// 60-bit `almanac_mask`. Bots always carry mask 0 so this is a
+    /// no-cost lookup for them (a few bit tests). Mask 0 yields all
+    /// defaults, keeping golden determinism / the headless bot arena
+    /// byte-identical (08 §0 A4).
+    fn almanac_bonuses(&self, pid: PlayerId) -> almanac_buffs::AlmanacBonuses {
+        almanac_buffs::compute_almanac_bonuses(
+            self.players.get(&pid).map(|p| p.almanac_mask).unwrap_or(0),
+        )
+    }
 
     /// Grove Resonance (`07` §4): active while the player holds 2+ full
     /// Quest Blessings (low 5 bits; Echo bits 5..9 do not count).
@@ -5403,9 +5840,18 @@ impl World {
                 self.climate.add_rate(rate * planting_mult * DT);
                 if stage_before != TreeStage::GoldenEcoShrine {
                     if let Some(owner) = owner {
+                        // Almanac economy family (08 §2, cap +6.0%) on
+                        // sequestration credit payouts.
+                        let econ = 1.0
+                            + self
+                                .almanac_bonuses(owner)
+                                .economy_mult
+                                .min(almanac_buffs::caps::ECONOMY);
                         if let Some(p) = self.players.get_mut(&owner) {
-                            p.credits += -offset * planting_mult
+                            p.credits += -offset
+                                * planting_mult
                                 * CREDITS_PER_SEQUESTRATION_PER_SEC
+                                * econ
                                 * DT;
                         }
                     }
@@ -5422,9 +5868,17 @@ impl World {
                             _ => None,
                         })
                         .unwrap_or(false);
+                    // strain_03 (Golden Ginkgo, 08 §2.2): shrine credit
+                    // rate +2% (rides the economy family, cap +6.0%).
+                    let econ = 1.0
+                        + self
+                            .almanac_bonuses(owner)
+                            .economy_mult
+                            .min(almanac_buffs::caps::ECONOMY);
                     if let Some(p) = self.players.get_mut(&owner) {
                         let credits = SHRINE_CREDITS_PER_SEC
-                            * if blessed_shrine { 2.0 } else { 1.0 };
+                            * if blessed_shrine { 2.0 } else { 1.0 }
+                            * econ;
                         p.credits += credits * DT;
                     }
                     let shrine_heal_tick = self.tick.is_multiple_of(4);
@@ -5695,6 +6149,53 @@ impl World {
     /// repair aura. (The Grove Warden / Gaia Titan armor is applied per-hit
     /// via [`World::grove_warden_armored_damage`].)
     fn step_class_auras(&mut self) {
+        // Almanac Blessing structure regen (08 §2, cap +1.0 HP/s):
+        // relic_14 (Domovoi's Hearth-Debt) +0.2 HP/s on all owned
+        // structures. Dosed as integer HP per 30-tick (1 s) window:
+        // accumulate `regen * 30.0`, floor to whole HP (0.2 → 6 HP per 30 s).
+        // Bots (mask 0) skip the scan entirely.
+        if self.tick.is_multiple_of(30) {
+            let owners_with_regen: Vec<(PlayerId, f32)> = self
+                .players
+                .iter()
+                .filter(|(pid, p)| {
+                    !p.is_bot
+                        && almanac_buffs::compute_almanac_bonuses(p.almanac_mask)
+                            .relic14_struct_regen_per_sec
+                            > 0.0
+                        && self.entities_iter().any(|e| {
+                            e.kind.is_structure()
+                                && e.body.owner() == Some(**pid)
+                        })
+                })
+                .map(|(pid, p)| {
+                    (
+                        *pid,
+                        almanac_buffs::compute_almanac_bonuses(p.almanac_mask)
+                            .relic14_struct_regen_per_sec,
+                    )
+                })
+                .collect();
+            for (pid, regen_per_sec) in owners_with_regen {
+                let dose = (regen_per_sec * 30.0).round() as u16; // HP per 1 s window
+                if dose == 0 {
+                    continue;
+                }
+                let sids: Vec<EntityId> = self
+                    .entities_iter()
+                    .filter(|e| e.kind.is_structure() && e.body.owner() == Some(pid))
+                    .map(|e| e.id)
+                    .collect();
+                for sid in sids {
+                    if let Some(e) = self.entity_mut(sid) {
+                        if e.hp < e.max_hp {
+                            e.hp = e.hp.saturating_add(dose).min(e.max_hp);
+                        }
+                    }
+                }
+            }
+        }
+
         // Eco-Mogul: +1 credit every 2 seconds per owned structure
         // (ECO_MOGUL_CREDITS_PER_STRUCTURE = 0.5 credits/s per structure).
         if self.tick.is_multiple_of(60) {
@@ -6757,6 +7258,12 @@ impl World {
                 if let Some(p) = self.players.get_mut(&pid) {
                     if p.fever_seen & (1 << fever_bit) == 0 {
                         p.fever_seen |= 1 << fever_bit;
+                        // Mid-match Almanac Blessing unlock (08 §1.2):
+                        // the bit ORs on the same tick as the event,
+                        // guarded by the same seen bit.
+                        if let Some(bit) = almanac_buffs::entry_bit(entry_id) {
+                            p.almanac_mask |= 1u64 << bit;
+                        }
                         self.pending_events.push(GameEventDto::AlmanacDiscovery {
                             player_id: pid,
                             entry_id: entry_id.into(),
@@ -6852,6 +7359,22 @@ impl World {
                         if e.take_damage(dmg) {
                             self.remove_entity(sid);
                         }
+                    }
+                }
+            }
+            // Acid Rain is a Wet zone (03 §1: water-film priming): every
+            // Sprout and Lumberjack-faction unit standing in the rain
+            // carries a 2.0 s water-film, refreshed at 1 Hz — feeds
+            // relic_11 (wet damage) / relic_12 (wet projectile armor).
+            if self.tick.is_multiple_of(30) {
+                let wet_ids: Vec<EntityId> = self
+                    .entities_iter()
+                    .filter(|e| e.kind == EntityKind::Sprout || e.kind.is_lumberjack_faction())
+                    .map(|e| e.id)
+                    .collect();
+                for wid in wet_ids {
+                    if let Some(e) = self.entity_mut(wid) {
+                        e.statuses.wet = e.statuses.wet.max(2.0);
                     }
                 }
             }

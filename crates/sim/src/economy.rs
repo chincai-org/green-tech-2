@@ -244,6 +244,8 @@ mod tests {
             biomes_visited: 0,
             silent_grove_ticks: 0,
             earned_talismans: 0,
+            almanac_mask: 0,
+            idle_secs: 0.0,
         }
     }
 
