@@ -133,8 +133,8 @@ export class SnapshotBuffer {
     // Axis-separated slide collision against latest-snapshot blockers.
     const blockers = this._latestBlockers();
     if (blockers.length) {
-      if (!this._circleBlocked(nx, this.localPos.y, blockers)) this.localPos.x = nx;
-      if (!this._circleBlocked(this.localPos.x, ny, blockers)) this.localPos.y = ny;
+      if (!this._circleBlocked(nx, this.localPos.y, this.localPos.x, this.localPos.y, blockers)) this.localPos.x = nx;
+      if (!this._circleBlocked(this.localPos.x, ny, this.localPos.x, this.localPos.y, blockers)) this.localPos.y = ny;
     } else {
       this.localPos.x = nx;
       this.localPos.y = ny;
@@ -164,12 +164,20 @@ export class SnapshotBuffer {
     return out;
   }
 
-  _circleBlocked(x, y, blockers) {
+  _circleBlocked(x, y, curX, curY, blockers) {
     for (const b of blockers) {
       const minDist = PREDICT_RADIUS + b.r;
+      const minDistSq = minDist * minDist;
       const dx = x - b.x;
       const dy = y - b.y;
-      if (dx * dx + dy * dy < minDist * minDist) return true;
+      const newDistSq = dx * dx + dy * dy;
+      if (newDistSq < minDistSq) {
+        const cdx = curX - b.x;
+        const cdy = curY - b.y;
+        const curDistSq = cdx * cdx + cdy * cdy;
+        if (curDistSq < minDistSq && newDistSq > curDistSq) continue;
+        return true;
+      }
     }
     return false;
   }

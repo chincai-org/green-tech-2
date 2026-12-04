@@ -80,20 +80,22 @@ pub fn slide_move(
 
     // X axis.
     let new_x = (x + dx).clamp(radius, WORLD_SIZE - radius);
-    if !circle_blocked(new_x, y, radius, blockers, mover.id) {
+    if !circle_blocked(x, y, new_x, y, radius, blockers, mover.id) {
         x = new_x;
     }
     // Y axis (sliding: X moves independently).
     let new_y = (y + dy).clamp(radius, WORLD_SIZE - radius);
-    if !circle_blocked(x, new_y, radius, blockers, mover.id) {
+    if !circle_blocked(x, y, x, new_y, radius, blockers, mover.id) {
         y = new_y;
     }
     (x, y)
 }
 
 fn circle_blocked(
-    x: f32,
-    y: f32,
+    cur_x: f32,
+    cur_y: f32,
+    new_x: f32,
+    new_y: f32,
     radius: f32,
     blockers: &[(f32, f32, f32, EntityId)],
     self_id: EntityId,
@@ -103,9 +105,20 @@ fn circle_blocked(
             continue;
         }
         let min_dist = radius + br;
-        let dx = x - bx;
-        let dy = y - by;
-        if dx * dx + dy * dy < min_dist * min_dist {
+        let min_dist_sq = min_dist * min_dist;
+        let dx = new_x - bx;
+        let dy = new_y - by;
+        let new_dist_sq = dx * dx + dy * dy;
+        if new_dist_sq < min_dist_sq {
+            // If already overlapping this blocker, allow steps that move
+            // strictly further away from its center so entities never get
+            // permanently wedged inside a newly placed structure or tree.
+            let cdx = cur_x - bx;
+            let cdy = cur_y - by;
+            let cur_dist_sq = cdx * cdx + cdy * cdy;
+            if cur_dist_sq < min_dist_sq && new_dist_sq > cur_dist_sq {
+                continue;
+            }
             return true;
         }
     }
@@ -264,6 +277,27 @@ mod tests {
         let (x, y) = slide_move(&mover, 60.0, 60.0, &blockers);
         assert!(x < 545.0, "x = {x}");
         assert_eq!(y, 560.0);
+    }
+
+    #[test]
+    fn slide_move_allows_escaping_existing_overlap() {
+        // Mover placed directly on top of a wall center (500, 500).
+        let mover = sprout(1, 500.0, 500.0);
+        let wall = (500.0, 500.0, TILE_SIZE * 0.5, 99u64);
+        let blockers = vec![wall];
+
+        // Moving away (+6, 0) must not be blocked even though still < min_dist.
+        let (x, y) = slide_move(&mover, 6.0, 0.0, &blockers);
+        assert_eq!(x, 506.0);
+        assert_eq!(y, 500.0);
+
+        // Mover slightly offset inside the wall (510, 500): moving further out
+        // (+6, 0) succeeds, while moving deeper (-6, 0) is blocked.
+        let mover_off = sprout(1, 510.0, 500.0);
+        let (x_out, _) = slide_move(&mover_off, 6.0, 0.0, &blockers);
+        assert_eq!(x_out, 516.0);
+        let (x_in, _) = slide_move(&mover_off, -6.0, 0.0, &blockers);
+        assert_eq!(x_in, 510.0);
     }
 
     #[test]

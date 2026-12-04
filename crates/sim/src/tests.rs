@@ -4274,3 +4274,82 @@ fn test_raider_breaks_trees_and_enemy_structures() {
     // (The exact count depends on prior swings; assert the structure took
     // damage, which only the melee arm does to structures.)
 }
+
+#[test]
+fn test_placing_structure_or_sapling_on_self_does_not_trap_player() {
+    let mut w = World::new(777);
+    let (pid, eid) = w.add_human_player(
+        "Builder".into(),
+        0,
+        UnlockedPipsDto::default(),
+        Default::default(),
+        false,
+    );
+    if let Some(p) = w.player_mut(pid) {
+        p.wood = 500;
+        p.biomass = 500;
+    }
+
+    // Move player to a clear tile center and place a VineWall directly on self.
+    let (tx, ty) = w
+        .find_buildable_tile_near(100, 100, 5)
+        .expect("free tile near center");
+    let (cx, cy) = crate::grid::tile_center(tx, ty);
+    {
+        let e = w.entity_mut(eid).unwrap();
+        let old_tile = e.tile();
+        e.x = cx;
+        e.y = cy;
+        let new_tile = e.tile();
+        if old_tile != new_tile {
+            w.grid.remove(old_tile.0, old_tile.1, eid);
+            w.grid.insert(new_tile.0, new_tile.1, eid);
+        }
+    }
+
+    w.spawn_structure(pid, HotbarSlot::Slot4Wall, tx, ty)
+        .expect("wall placed on self tile");
+
+    let e_after = w.entity(eid).unwrap();
+    let dist = ((e_after.x - cx).powi(2) + (e_after.y - cy).powi(2)).sqrt();
+    assert!(
+        dist >= crate::config::SPROUT_RADIUS + TILE_SIZE * 0.5,
+        "player must be displaced outside wall radius (dist={dist})"
+    );
+
+    // Player must be able to walk away freely on subsequent ticks.
+    let start_x = e_after.x;
+    for seq in 1..=5 {
+        w.apply_client_msg(
+            pid,
+            ClientMsg::Input {
+                seq,
+                move_x: 1.0,
+                move_y: 0.0,
+                sprint: false,
+                aim_angle: 0.0,
+            },
+        );
+        w.step(&[]);
+    }
+    let moved_x = w.entity(eid).unwrap().x;
+    assert!(
+        (moved_x - start_x).abs() > 10.0,
+        "player must not be stuck after placing wall on self (start_x={start_x}, moved_x={moved_x})"
+    );
+
+    // Also test placing a Sapling directly on the player's current tile.
+    let (stx, sty) = w.entity(eid).unwrap().tile();
+    let (scx, scy) = crate::grid::tile_center(stx, sty);
+    if w.tile_buildable(stx, sty) {
+        w.spawn_structure(pid, HotbarSlot::Slot1Sapling, stx, sty)
+            .expect("sapling placed on self tile");
+        let e_sap = w.entity(eid).unwrap();
+        let dist_sap = ((e_sap.x - scx).powi(2) + (e_sap.y - scy).powi(2)).sqrt();
+        assert!(
+            dist_sap >= crate::config::SPROUT_RADIUS + TILE_SIZE * 0.5,
+            "player must be displaced outside sapling radius (dist={dist_sap})"
+        );
+    }
+}
+

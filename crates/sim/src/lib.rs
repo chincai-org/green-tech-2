@@ -696,7 +696,7 @@ impl World {
             growth
         };
         let (x, y) = grid::tile_center(tx, ty);
-        Some(self.alloc_entity(
+        let id = self.alloc_entity(
             EntityKind::Tree,
             x,
             y,
@@ -710,7 +710,9 @@ impl World {
                 blessed: false,
                 strain: None,
             },
-        ))
+        );
+        self.displace_overlapping_bodies(x, y, TILE_SIZE * 0.5, id);
+        Some(id)
     }
 
     /// Authoritative hotbar placement for `player_id`: validates cost, slot
@@ -936,6 +938,7 @@ impl World {
                 overclock_secs: 0.0,
             },
         );
+        self.displace_overlapping_bodies(x, y, TILE_SIZE * 0.5, id);
         if let Some(p) = self.player_mut(player_id) {
             economy::spend(p, wood, biomass);
         }
@@ -943,6 +946,108 @@ impl World {
         self.metrics.structures_built += 1;
         self.grant_xp_to(player_id, XP_BUILD);
         Ok(id)
+    }
+
+    /// Pushes any movable bodies (`Sprout`, `PoliceOfficer`, Lumberjack) that
+    /// overlap a newly placed blocking entity at `(cx, cy)` just outside its
+    /// collision radius so players never get wedged inside their own builds.
+    fn displace_overlapping_bodies(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        blocker_radius: f32,
+        new_blocker_id: EntityId,
+    ) {
+        let candidates: Vec<(EntityId, f32, f32, f32, (u16, u16))> = self
+            .grid
+            .query_radius(cx, cy, TILE_SIZE * 1.5)
+            .into_iter()
+            .filter_map(|id| {
+                if id == new_blocker_id {
+                    return None;
+                }
+                let e = self.entity(id)?;
+                let movable = matches!(
+                    e.kind,
+                    EntityKind::Sprout | EntityKind::PoliceOfficer
+                ) || e.kind.is_lumberjack_faction();
+                if !movable {
+                    return None;
+                }
+                Some((id, e.x, e.y, e.radius(), e.tile()))
+            })
+            .collect();
+
+        if candidates.is_empty() {
+            return;
+        }
+
+        let nearby_blockers: Vec<(f32, f32, f32, EntityId)> = self
+            .grid
+            .query_radius(cx, cy, TILE_SIZE * 2.5)
+            .into_iter()
+            .filter_map(|bid| self.entity(bid))
+            .filter(|b| b.blocks_tiles())
+            .map(|b| (b.x, b.y, b.radius(), b.id))
+            .collect();
+
+        let is_clear = |px: f32, py: f32, r: f32| -> bool {
+            !nearby_blockers.iter().any(|&(bx, by, br, _)| {
+                let min_d = r + br;
+                let dx = px - bx;
+                let dy = py - by;
+                dx * dx + dy * dy < min_d * min_d
+            })
+        };
+
+        const DIRS: [(f32, f32); 8] = [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (0.707_106_77, 0.707_106_77),
+            (-0.707_106_77, 0.707_106_77),
+            (0.707_106_77, -0.707_106_77),
+            (-0.707_106_77, -0.707_106_77),
+        ];
+
+        for (id, ex, ey, r, old_tile) in candidates {
+            let min_dist = r + blocker_radius + 0.5;
+            let dx = ex - cx;
+            let dy = ey - cy;
+            let dist_sq = dx * dx + dy * dy;
+            if dist_sq >= min_dist * min_dist {
+                continue;
+            }
+            let (ux, uy) = if dist_sq > 1e-4 {
+                let d = dist_sq.sqrt();
+                (dx / d, dy / d)
+            } else {
+                (1.0, 0.0)
+            };
+            let mut fx = (cx + ux * min_dist).clamp(r, WORLD_SIZE - r);
+            let mut fy = (cy + uy * min_dist).clamp(r, WORLD_SIZE - r);
+            if !is_clear(fx, fy, r) {
+                for &(ax, ay) in &DIRS {
+                    let tx = (cx + ax * min_dist).clamp(r, WORLD_SIZE - r);
+                    let ty = (cy + ay * min_dist).clamp(r, WORLD_SIZE - r);
+                    if is_clear(tx, ty, r) {
+                        fx = tx;
+                        fy = ty;
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = self.entity_mut(id) {
+                e.x = fx;
+                e.y = fy;
+                let new_tile = e.tile();
+                if old_tile != new_tile {
+                    self.grid.remove(old_tile.0, old_tile.1, id);
+                    self.grid.insert(new_tile.0, new_tile.1, id);
+                }
+            }
+        }
     }
 
     fn set_hotbar_cooldown(&mut self, entity_id: EntityId, slot: HotbarSlot) {
