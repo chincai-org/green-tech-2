@@ -997,9 +997,11 @@ fn is_living_world_variant(e: &green_tech_protocol::GameEventDto) -> bool {
     )
 }
 
-/// Owner-routed events (`06` §3 item 4 / `07` §1.1 item 6): `QuestDialogue`
-/// and `PilgrimDialogue` are replies to one commune and are delivered only
-/// on the owning player's snapshot.
+/// Owner-routed events (`06` §3 item 4 / `07` §1.1 item 6 / `09` §1.3):
+/// `QuestDialogue` and `PilgrimDialogue` are replies to one commune, and the
+/// Loop 3 `TownDialogue` murmur / `OfferingAccepted` bowl pulse are private
+/// interactions with one town prop — all are delivered only on the owning
+/// player's snapshot.
 fn keep_owner_routed_event(
     e: &green_tech_protocol::GameEventDto,
     player_id: PlayerId,
@@ -1009,6 +1011,8 @@ fn keep_owner_routed_event(
         e,
         GameEventDto::QuestDialogue { player_id: pid, .. }
             | GameEventDto::PilgrimDialogue { player_id: pid, .. }
+            | GameEventDto::TownDialogue { player_id: pid, .. }
+            | GameEventDto::OfferingAccepted { player_id: pid, .. }
             if *pid != player_id
     )
 }
@@ -1041,8 +1045,8 @@ fn keep_event_for_player(
 
 #[cfg(test)]
 mod event_cull_tests {
-    use super::{keep_event_for_player, EVENT_CULL_RADIUS};
-    use green_tech_protocol::{ClimateEvent, EntityKind, GameEventDto};
+    use super::{keep_event_for_player, keep_owner_routed_event, EVENT_CULL_RADIUS};
+    use green_tech_protocol::{ClimateEvent, EntityKind, GameEventDto, TownId, TownMood};
 
     const CAM: (f32, f32) = (1000.0, 1000.0);
 
@@ -1174,6 +1178,56 @@ mod event_cull_tests {
             CAM.0,
             CAM.1
         ));
+    }
+
+    /// `09` §1.3 / §1.4 (Loop 3): `TownDialogue` (folkloric murmur or
+    /// signpost riddle) and `OfferingAccepted` (bowl pulse) are replies to
+    /// one player's `[F]`/`[E]` interaction — owner-routed like
+    /// `PilgrimDialogue`, never broadcast to other viewers.
+    #[test]
+    fn loop3_town_events_are_owner_routed() {
+        const PLAYER: green_tech_protocol::PlayerId = 7;
+        let other = PLAYER.wrapping_add(1);
+
+        let dialogue = GameEventDto::TownDialogue {
+            player_id: PLAYER,
+            town: TownId::KorenRootMarket,
+            speaker: "grandmother_turnip".into(),
+            pool_idx: 3,
+            mood: TownMood::Bloom,
+            echo_level: 1,
+            is_signpost: false,
+        };
+        assert!(keep_owner_routed_event(&dialogue, PLAYER));
+        assert!(!keep_owner_routed_event(&dialogue, other));
+
+        let signpost = GameEventDto::TownDialogue {
+            player_id: PLAYER,
+            town: TownId::MokrayaZvonnitsa,
+            speaker: "signpost".into(),
+            pool_idx: 0,
+            mood: TownMood::Weary,
+            echo_level: 2,
+            is_signpost: true,
+        };
+        assert!(keep_owner_routed_event(&signpost, PLAYER));
+        assert!(!keep_owner_routed_event(&signpost, other));
+
+        let offering = GameEventDto::OfferingAccepted {
+            player_id: PLAYER,
+            town: TownId::GromovoyOutpost,
+            reward_kind: 1,
+        };
+        assert!(keep_owner_routed_event(&offering, PLAYER));
+        assert!(!keep_owner_routed_event(&offering, other));
+
+        // The legacy owner-routed variants still gate the same way.
+        let pilgrim = GameEventDto::PilgrimDialogue {
+            player_id: PLAYER,
+            offered_tithe: false,
+        };
+        assert!(keep_owner_routed_event(&pilgrim, PLAYER));
+        assert!(!keep_owner_routed_event(&pilgrim, other));
     }
 }
 

@@ -717,32 +717,48 @@ export async function runPlaytest(options = {}) {
       // 3. Chop nearest Tree and verify Wood + XP increase on hit
       g.selectSlot(null);
       const pNow = snaps.latestSelfPos();
-      const trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
+      let trees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
       let chopTested = false;
       let xpDeltaOnChop = 0;
       let woodDeltaOnChop = 0;
+      let chopDebug = "";
       let timeToFirstResourceGainMs = null;
       if (trees.length > 0) {
         trees.sort((a, b) => Math.hypot(a.x - pNow.x, a.y - pNow.y) - Math.hypot(b.x - pNow.x, b.y - pNow.y));
-        const nearest = trees[0];
+        let nearest = trees[0];
         const distToTree = Math.hypot(nearest.x - pNow.x, nearest.y - pNow.y);
-        if (distToTree > 75) {
-          for (let i = 0; i < 45; i++) {
+        if (distToTree > 74) {
+          for (let i = 0; i < 220; i++) {
+            const liveTrees = (snaps.latestSnapshot()?.entities || []).filter((e) => e.kind === "Tree" && e.tree_stage !== "Sapling");
+            if (liveTrees.length === 0) break;
             const cur = snaps.latestSelfPos();
-            const rem = Math.hypot(nearest.x - cur.x, nearest.y - cur.y);
-            if (rem <= 72) break;
-            const dx = (nearest.x - cur.x) / rem;
-            const dy = (nearest.y - cur.y) / rem;
-            g.net.sendInput(++g.inputSeq, dx, dy, true, 0);
-            snaps.stepLocalPrediction(dx, dy, 320, 1 / 30);
+            liveTrees.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y));
+            nearest = liveTrees[0];
+            const dx = nearest.x - cur.x;
+            const dy = nearest.y - cur.y;
+            const rem = Math.hypot(dx, dy);
+            g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD");
+            if (rem <= 70) break;
+            if (dx > 16) g.keys.add("KeyD"); else if (dx < -16) g.keys.add("KeyA");
+            if (dy > 16) g.keys.add("KeyS"); else if (dy < -16) g.keys.add("KeyW");
+            g.keys.add("ShiftLeft");
             await new Promise((r) => setTimeout(r, 33));
           }
-          g.net.sendInput(++g.inputSeq, 0, 0, false, 0);
+          g.keys.delete("KeyW"); g.keys.delete("KeyS"); g.keys.delete("KeyA"); g.keys.delete("KeyD"); g.keys.delete("ShiftLeft");
+          const sPt = g.renderer.worldToScreen(nearest.x, nearest.y);
+          g.mouse.x = sPt.x;
+          g.mouse.y = sPt.y;
+          await new Promise((r) => setTimeout(r, 120));
         }
+        const curAfterWalk = snaps.latestSelfPos();
+        const remAfterWalk = Math.round(Math.hypot(nearest.x - curAfterWalk.x, nearest.y - curAfterWalk.y));
+        chopDebug = `trees=${trees.length} dist0=${Math.round(distToTree)} rem=${remAfterWalk} stage=${nearest.tree_stage}`;
         const xpBefore = g.selfState?.xp ?? 0;
         const woodBeforeChop = g.selfState?.wood ?? 0;
         g._primaryAction(nearest.x, nearest.y);
-        await new Promise((r) => setTimeout(r, 280));
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 1200));
+        window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyE", bubbles: true }));
         xpDeltaOnChop = (g.selfState?.xp ?? 0) - xpBefore;
         woodDeltaOnChop = (g.selfState?.wood ?? 0) - woodBeforeChop;
         if (woodDeltaOnChop > 0) timeToFirstResourceGainMs = Math.round(performance.now() - placeT0);
@@ -811,6 +827,7 @@ export async function runPlaytest(options = {}) {
         chopTested,
         xpDeltaOnChop,
         woodDeltaOnChop,
+        chopDebug,
         timeToFirstResourceGainMs,
         abilityTriggered,
         emoteActive,
@@ -1379,7 +1396,7 @@ export async function runPlaytest(options = {}) {
     }
     if (!interactionTelemetry.chopTested || interactionTelemetry.xpDeltaOnChop <= 0 || interactionTelemetry.woodDeltaOnChop <= 0) {
       runtimeIssues.push(
-        `[GAMEPLAY_FAIL] Chopping a nearby Tree did not grant immediate Wood (delta=${interactionTelemetry.woodDeltaOnChop}) and XP (delta=${interactionTelemetry.xpDeltaOnChop})!`
+        `[GAMEPLAY_FAIL] Chopping a nearby Tree did not grant immediate Wood (delta=${interactionTelemetry.woodDeltaOnChop}) and XP (delta=${interactionTelemetry.xpDeltaOnChop})! (${interactionTelemetry.chopDebug})`
       );
     }
     if (!interactionTelemetry.abilityTriggered) {

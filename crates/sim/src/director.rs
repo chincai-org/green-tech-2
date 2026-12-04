@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use green_tech_protocol::{
     ClimateEvent, ComboRank, CryptidKind, EntityId, EntityKind, GameEventDto, HybridKind, PlayerId,
-    QuestShrineKind, RelicId, TreeStage, TreeStrain, WorldNpcKind, MAX_LEVEL, TILE_SIZE,
+    QuestShrineKind, RelicId, TownId, TreeStage, TreeStrain, WorldNpcKind, MAX_LEVEL, TILE_SIZE,
 };
 
 use crate::config::{
@@ -47,6 +47,13 @@ pub enum DirectorCommand {
     TeleportToNpc {
         player_id: PlayerId,
         kind: WorldNpcKind,
+    },
+    /// Teleports the player's Sprout into a town's plaza (1 tile east of
+    /// the placed center, on the center row — within commune range of the
+    /// ambient NPCs, bowl and signpost; `09` §1.3, Loop 3).
+    TeleportToTown {
+        player_id: PlayerId,
+        town: TownId,
     },
     /// Spawns a cryptid a set number of tiles east of the player (the
     /// Cryptid Director concurrency cap still applies).
@@ -197,6 +204,32 @@ impl World {
                     summary: format!(
                         "teleported player {player_id} near {}",
                         kind.name()
+                    ),
+                    x: Some(x),
+                    y: Some(y),
+                })
+            }
+            DirectorCommand::TeleportToTown { player_id, town } => {
+                let t = self
+                    .towns
+                    .towns
+                    .iter()
+                    .find(|t| t.id == town)
+                    .copied()
+                    .ok_or_else(|| "no_town".to_string())?;
+                let (eid, _, _) = self.director_sprout(player_id)?;
+                // 1 tile east of the center, on the center row — inside the
+                // plaza next to the ambient NPCs, bowl and signpost.
+                let (x, y) = (
+                    (t.center_tx as f32 + 1.0) * TILE_SIZE,
+                    t.center_ty as f32 * TILE_SIZE,
+                );
+                let (x, y) = grid::clamp_to_world(x, y, TILE_SIZE * 0.5);
+                self.director_move(eid, x, y);
+                Ok(DirectorOutcome {
+                    summary: format!(
+                        "teleported player {player_id} to {}",
+                        town.name()
                     ),
                     x: Some(x),
                     y: Some(y),

@@ -1134,6 +1134,158 @@ pub enum TownMood {
     Silent,
 }
 
+/// The 18 named ambient town NPCs (`09` §1.3, `09-LOOP-WORKFLOW` Loop 3).
+/// Neutral, non-blocking, non-targetable (`[F]` = Listen).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum AmbientNpcKind {
+    // 1. Koren' Root-Market
+    GrandmotherTurnip,
+    TollClerkOfNothing,
+    YagushaErrandGirl,
+    // 2. Mokraya Zvonnitsa
+    DeaconRzhanoy,
+    SaltKeepersChild,
+    // 3. Rzhavaya Vetka
+    MironDefectorBrute,
+    WidowOfTheLine,
+    SleepingPayrollClerk,
+    // 4. Gromovoy Outpost
+    SestraGroma,
+    RodKeeper,
+    // 5. Banya Beloy Berezy
+    BanyaGrandmother,
+    QuietBather,
+    // 6. Kuryach'ya Khromushka
+    KabatchikhaUlyana,
+    TurncoatGardener,
+    DrownedFiddler,
+    // 7. Solyanoy Dvor
+    KhanRibaSaltMother,
+    WellsWatchman,
+    // 8. Ugol'noye Prilogie
+    SestraUgol,
+}
+
+impl AmbientNpcKind {
+    pub const ALL: [AmbientNpcKind; 18] = [
+        AmbientNpcKind::GrandmotherTurnip,
+        AmbientNpcKind::TollClerkOfNothing,
+        AmbientNpcKind::YagushaErrandGirl,
+        AmbientNpcKind::DeaconRzhanoy,
+        AmbientNpcKind::SaltKeepersChild,
+        AmbientNpcKind::MironDefectorBrute,
+        AmbientNpcKind::WidowOfTheLine,
+        AmbientNpcKind::SleepingPayrollClerk,
+        AmbientNpcKind::SestraGroma,
+        AmbientNpcKind::RodKeeper,
+        AmbientNpcKind::BanyaGrandmother,
+        AmbientNpcKind::QuietBather,
+        AmbientNpcKind::KabatchikhaUlyana,
+        AmbientNpcKind::TurncoatGardener,
+        AmbientNpcKind::DrownedFiddler,
+        AmbientNpcKind::KhanRibaSaltMother,
+        AmbientNpcKind::WellsWatchman,
+        AmbientNpcKind::SestraUgol,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            AmbientNpcKind::GrandmotherTurnip => "Grandmother Turnip",
+            AmbientNpcKind::TollClerkOfNothing => "Toll-Clerk of Nothing",
+            AmbientNpcKind::YagushaErrandGirl => "Yagusha's Errand-Girl",
+            AmbientNpcKind::DeaconRzhanoy => "Deacon Rzhanoy",
+            AmbientNpcKind::SaltKeepersChild => "The Salt-Keeper's Child",
+            AmbientNpcKind::MironDefectorBrute => "Miron, Defector Brute",
+            AmbientNpcKind::WidowOfTheLine => "Widow of the Line",
+            AmbientNpcKind::SleepingPayrollClerk => "Sleeping Payroll Clerk",
+            AmbientNpcKind::SestraGroma => "Sestra Groma",
+            AmbientNpcKind::RodKeeper => "The Rod-Keeper",
+            AmbientNpcKind::BanyaGrandmother => "Banya-Grandmother",
+            AmbientNpcKind::QuietBather => "The Quiet Bather",
+            AmbientNpcKind::KabatchikhaUlyana => "Kabatchikha Ulyana",
+            AmbientNpcKind::TurncoatGardener => "The Turncoat Gardener",
+            AmbientNpcKind::DrownedFiddler => "A Drowned Fiddler",
+            AmbientNpcKind::KhanRibaSaltMother => "Khan-riba Salt-Mother",
+            AmbientNpcKind::WellsWatchman => "The Wells' Watchman",
+            AmbientNpcKind::SestraUgol => "Sestra Ugol'",
+        }
+    }
+
+    pub const fn town(self) -> TownId {
+        match self {
+            AmbientNpcKind::GrandmotherTurnip
+            | AmbientNpcKind::TollClerkOfNothing
+            | AmbientNpcKind::YagushaErrandGirl => TownId::KorenRootMarket,
+            AmbientNpcKind::DeaconRzhanoy | AmbientNpcKind::SaltKeepersChild => {
+                TownId::MokrayaZvonnitsa
+            }
+            AmbientNpcKind::MironDefectorBrute
+            | AmbientNpcKind::WidowOfTheLine
+            | AmbientNpcKind::SleepingPayrollClerk => TownId::RzhavayaVetka,
+            AmbientNpcKind::SestraGroma | AmbientNpcKind::RodKeeper => TownId::GromovoyOutpost,
+            AmbientNpcKind::BanyaGrandmother | AmbientNpcKind::QuietBather => {
+                TownId::BanyaBeloyBerezy
+            }
+            AmbientNpcKind::KabatchikhaUlyana
+            | AmbientNpcKind::TurncoatGardener
+            | AmbientNpcKind::DrownedFiddler => TownId::KuryachyaKhromushka,
+            AmbientNpcKind::KhanRibaSaltMother | AmbientNpcKind::WellsWatchman => {
+                TownId::SolyanoyDvor
+            }
+            AmbientNpcKind::SestraUgol => TownId::UgolnoyePrilogie,
+        }
+    }
+
+    /// Primary conspiracy thread index (`0..6`) for this NPC (`09` Part II).
+    pub const fn thread_idx(self) -> usize {
+        match self {
+            AmbientNpcKind::SestraUgol | AmbientNpcKind::BanyaGrandmother => 0, // Debt of Warmth
+            AmbientNpcKind::DeaconRzhanoy
+            | AmbientNpcKind::SaltKeepersChild
+            | AmbientNpcKind::KhanRibaSaltMother => 1, // Salt & Bell
+            AmbientNpcKind::SestraGroma
+            | AmbientNpcKind::RodKeeper
+            | AmbientNpcKind::WellsWatchman => 2, // Stolen Lightning
+            AmbientNpcKind::GrandmotherTurnip
+            | AmbientNpcKind::TurncoatGardener
+            | AmbientNpcKind::YagushaErrandGirl => 3, // Turncoat Seed
+            AmbientNpcKind::DrownedFiddler
+            | AmbientNpcKind::QuietBather
+            | AmbientNpcKind::KabatchikhaUlyana => 4, // Silent Choir
+            AmbientNpcKind::TollClerkOfNothing
+            | AmbientNpcKind::MironDefectorBrute
+            | AmbientNpcKind::WidowOfTheLine
+            | AmbientNpcKind::SleepingPayrollClerk => 5, // Koschei's Accounting
+        }
+    }
+
+    /// Tile offset from town center `(dx, dy)` so villagers stand around the plaza.
+    pub const fn offset_tiles(self) -> (i16, i16) {
+        match self {
+            AmbientNpcKind::GrandmotherTurnip => (-3, -2),
+            AmbientNpcKind::TollClerkOfNothing => (3, -1),
+            AmbientNpcKind::YagushaErrandGirl => (0, 3),
+            AmbientNpcKind::DeaconRzhanoy => (-2, -2),
+            AmbientNpcKind::SaltKeepersChild => (3, 2),
+            AmbientNpcKind::MironDefectorBrute => (-3, 1),
+            AmbientNpcKind::WidowOfTheLine => (2, -3),
+            AmbientNpcKind::SleepingPayrollClerk => (4, 1),
+            AmbientNpcKind::SestraGroma => (-2, 2),
+            AmbientNpcKind::RodKeeper => (2, -2),
+            AmbientNpcKind::BanyaGrandmother => (-2, -1),
+            AmbientNpcKind::QuietBather => (2, 2),
+            AmbientNpcKind::KabatchikhaUlyana => (-3, 0),
+            AmbientNpcKind::TurncoatGardener => (2, -2),
+            AmbientNpcKind::DrownedFiddler => (1, 3),
+            AmbientNpcKind::KhanRibaSaltMother => (-2, 2),
+            AmbientNpcKind::WellsWatchman => (3, -1),
+            AmbientNpcKind::SestraUgol => (-2, -2),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Wandering world NPCs — the 2 kinds (07 §1.1)
 // ---------------------------------------------------------------------------
@@ -1467,6 +1619,13 @@ pub enum EntityKind {
     /// not Lumberjack-faction, not a structure, not a boss (W3); only the
     /// Awakened Watchman becomes targetable (and only by its challenger).
     WorldNpc(WorldNpcKind),
+    /// Ambient town villager (`09` §1.3, Loop 3). Neutral, non-blocking,
+    /// non-targetable (`[F]` = Listen).
+    AmbientNpc(AmbientNpcKind),
+    /// Town Offering Bowl (`09` §1.4, Loop 3). Neutral, non-blocking (`[F]` = Offer).
+    OfferingBowl(TownId),
+    /// Town Whispering Signpost (`09` §1.4, Loop 3). Neutral, non-blocking (`[F]` = Read).
+    WhisperingSignpost(TownId),
 }
 
 impl EntityKind {
@@ -2112,6 +2271,27 @@ pub enum GameEventDto {
     ShrineDiscovered {
         player_id: PlayerId,
         quest: QuestShrineKind,
+    },
+
+    // --- Loop 3 of 09: ambient town NPCs & props ---------------------------
+    /// Folkloric murmur or signpost riddle from `[F]` near a town NPC/signpost
+    /// (owning player only; client maps `(speaker_idx / town, pool_idx, mood, echo_level)`
+    /// to pure client text).
+    TownDialogue {
+        player_id: PlayerId,
+        town: TownId,
+        speaker: String,
+        pool_idx: u8,
+        mood: TownMood,
+        echo_level: u8,
+        is_signpost: bool,
+    },
+    /// Offering Bowl accepted an offering (`5 wood` or `10 energy`) and pulsed
+    /// the town's thread echo (`09` §1.4).
+    OfferingAccepted {
+        player_id: PlayerId,
+        town: TownId,
+        reward_kind: u8,
     },
 }
 

@@ -135,6 +135,122 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// -- Loop 3 (09 §1.3/§1.4): ambient town dialogue tables -------------------
+// Town display names (crates/protocol TownId::name).
+const TOWN_DISPLAY = {
+  KorenRootMarket: "Koren' Root-Market", MokrayaZvonnitsa: "Mokraya Zvonnitsa",
+  RzhavayaVetka: "Rzhavaya Vetka", GromovoyOutpost: "Gromovoy Outpost",
+  BanyaBeloyBerezy: "Banya Beloy Berezy", KuryachyaKhromushka: "Kuryach'ya Khromushka",
+  SolyanoyDvor: "Solyanoy Dvor", UgolnoyePrilogie: "Ugol'noye Prilogie",
+};
+// Speaker ids travel as snake_case strings (e.g. "grandmother_turnip");
+// display forms follow crates/protocol AmbientNpcKind::name.
+const TOWN_SPEAKER_NAMES = {
+  grandmother_turnip: "Grandmother Turnip", toll_clerk_of_nothing: "Toll-Clerk of Nothing",
+  yagusha_errand_girl: "Yagusha's Errand-Girl", deacon_rzhanoy: "Deacon Rzhanoy",
+  salt_keepers_child: "The Salt-Keeper's Child", miron_defector_brute: "Miron, Defector Brute",
+  widow_of_the_line: "Widow of the Line", sleeping_payroll_clerk: "Sleeping Payroll Clerk",
+  sestra_groma: "Sestra Groma", rod_keeper: "The Rod-Keeper",
+  banya_grandmother: "Banya-Grandmother", quiet_bather: "The Quiet Bather",
+  kabatchikha_ulyana: "Kabatchikha Ulyana", turncoat_gardener: "The Turncoat Gardener",
+  drowned_fiddler: "A Drowned Fiddler", khan_riba_salt_mother: "Khan-riba Salt-Mother",
+  wells_watchman: "The Wells' Watchman", sestra_ugol: "Sestra Ugol'",
+  bowl: "The Offering Bowl",
+};
+// Prettify an unknown snake_case speaker id (future speakers stay readable).
+TOWN_SPEAKER_NAMES.prettify = (id) => String(id ?? "").split("_")
+  .map((w) => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+
+// Murmur pools per mood (NpcDialogueState pool selector, 09 §1.3): the
+// server picks `pool_idx`; the client holds pure folkloric text. Index into
+// the table via `pool_idx % lines.length` so any server index stays in range.
+const MURMUR_POOLS = {
+  Bloom: [
+    "“Turnips came up sweet this moon. Even the roots are listening, little seed.”",
+    "“You hear it too? The stalls creak a lullaby. Trade gently today.”",
+    "“A green day. The moss writes luck on every doorstep — read yours before it dries.”",
+    "“Plant one for me, would you? I'll count the leaves from my window.”",
+  ],
+  Weary: [
+    "“Another tally, another dusk. The smokestacks keep their own books, and we owe.”",    "“Sleep light. The saws sing past the tree-line when the forest forgets to hum.”",    "“Everything here is owed to someone. Even the quiet. Especially the quiet.”",
+    "“We get by. Salt in the pantry, luck in the thatch — don't ask for more.”",
+  ],
+  Bracing: [
+    "“Wind's turning. Smells like iron and rain — sharpen something.”",
+    "“Storm's walking the ridge. Best your roots hold, best your lantern's full.”",
+    "“Cold sharpens honest folk and honest axes alike. Which are you carrying?”",
+    "“The bells will ring before the trouble does. They always have.”",
+  ],
+  Grieving: [
+    "“We counted the stumps at dawn. The ledger read worse than the wood.”",    "“They took the old oak last night. Nobody slept. Nobody said a word either.”",
+    "“Mourn quick, plant quicker. That's how this valley keeps its name.”",    "“The smoke went north. Don't follow it. Don't.”",  ],
+  Silent: [
+    "…",
+    "“…”",
+    "…",
+    "…",
+  ],
+};
+// Deepened murmurs — the town's thread echo has risen (echo ≥ 3): the
+// villager leans closer and the murmur names the conspiracy thread.
+const DEEP_MURMURS = [
+  "“Closer… you've been doing the forest's remembering, haven't you? Then hear this: the debt was never ours.”",  "“The Guild keeps a second ledger. What we pay in wood, someone pays in silence. Follow the salt.”",  "“Ask the signpost what it lost. Ask it twice — the second time it answers.”",];
+// Signpost riddles by echo tier (QuestEcho resonance, 09 §1.4):
+// torn (<3), restored (3..=5), capstone armed (≥6).
+const SIGNPOST_TIERS = {
+  torn: [
+    "— …salt t… the …ell was t…ken —— words chewed by weather ——",
+    "— …o one cr…sses the …ine with……nothing taken, nothing……—",
+    "— DE…THLESS FR…… line or…n. no ……turn ser…ce —— torn ——",
+  ],
+  restored: [
+    "“THE SALT TOLLS THE BELL: WHERE WATER KEEPS A PROMISE, THE THREAD RUNS DEEP.”",
+    "“NONE CROSSES THE LINE UNMARKED. WHAT THE RAIL OWES, THE FOREST REMEMBERS.”",
+    "“SIX DEBTS, SIX ECHOES. STIR THEM ALL AND THE LAST WORD ARMES ITSELF.”",
+  ],
+  armed: [
+    "“THE CAPSTONE IS ARMED: BRING THE SIXTH ECHO TO THE HEARTLAND, AND THE GROVE WILL ANSWER IN KIND.”",
+  ],
+};
+
+/** Compose the dialogue line for a TownDialogue event (client-side text
+ *  only — the server sends indexes, never strings). */
+function townDialogueLine(ev) {
+  const echo = ev.echo_level ?? 0;
+  const idx = ev.pool_idx ?? 0;
+  if (ev.is_signpost) {
+    // Progressive riddle restoration (QuestEcho, 09 §1.4): torn < 3,
+    // restored 3..=5, capstone armed at ≥ 6.
+    const tier = echo >= 6 ? SIGNPOST_TIERS.armed
+      : echo >= 3 ? SIGNPOST_TIERS.restored : SIGNPOST_TIERS.torn;
+    return tier[idx % tier.length];
+  }
+  const pool = MURMUR_POOLS[ev.mood] ?? MURMUR_POOLS.Weary;
+  // Echo ≥ 3 deepens the murmur into the town's conspiracy thread (09 §1.4).
+  if (echo >= 3 && ev.mood !== "Silent") return DEEP_MURMURS[idx % DEEP_MURMURS.length];
+  return pool[idx % pool.length];
+}
+
+/** 24×24 procedural portrait for the town dialogue card (folkloric
+ *  silhouette in the town mood wash — villager hood, signpost post, bowl). */
+function townPortraitSvg(ev) {
+  const acc = ev.is_signpost ? "#c2854a" : "#d9c48a";
+  if (ev.is_signpost) {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+      `<line x1="12" y1="22" x2="12" y2="4" stroke="#5a4a2a" stroke-width="2.2" stroke-linecap="round"/>` +
+      `<rect x="2" y="5" width="16" height="3.4" rx="0.6" fill="#6a5636" stroke="#3a2e1a" transform="rotate(-3 10 6.7)"/>` +
+      `<rect x="4" y="11" width="11" height="3" rx="0.6" fill="#6a5636" stroke="#3a2e1a" transform="rotate(4 9.5 12.5)"/>` +
+      `<g stroke="${acc}" stroke-width="1" opacity="0.85">` +
+      `<line x1="10.5" y1="8" x2="13.5" y2="8"/><line x1="10.5" y1="12" x2="13.5" y2="12"/><line x1="10.5" y1="16" x2="13.5" y2="16"/></g></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+    `<path d="M7 22 C 7 12, 9 6, 12 4 C 15 6, 17 12, 17 22 Z" fill="#3a4a3f" stroke="#2a352c"/>` +
+    `<ellipse cx="12" cy="7.5" rx="4" ry="3.2" fill="#0a120e"/>` +
+    `<rect x="10.4" y="7" width="3.2" height="1.4" fill="#eaffea" opacity="0.6"/>` +
+    `<path d="M6.5 22 Q 12 24.5, 17.5 22" stroke="${acc}" stroke-width="1.6" fill="none" opacity="0.8"/>` +
+    `<rect x="17.2" y="8" width="2.4" height="2.8" fill="#ffdf78" stroke="${acc}" stroke-width="0.7" transform="rotate(8 18.4 9.4)"/></svg>`;
+}
+
 // 14..=30 C -> hue 210 (blue) .. 8 (red).
 function tempToColor(tempC) { const t = Math.max(0, Math.min(1, (tempC - 14) / 16)); return `hsl(${(210 - t * 202).toFixed(0)}, 80%, 45%)`; }
 
@@ -655,6 +771,42 @@ export class HudController {
     if (slot === null || slot === undefined) return;
     const box = document.querySelector(`.inventory-box[data-slot="${slot}"]`);
     if (box) box.classList.toggle("selected", slot === this.selectedSlot); }
+
+  /** Free-form toast line into the event feed (ℹ️ notice styling). */
+  toast(message) { this._showNotice(message); }
+
+  // -- Loop 3 (09 §1.3/§1.4): ambient town dialogue card ----------------
+
+  /** TownDialogue (09 §1.3/§1.4): the #quest-dialogue-box folkloric card
+   *  reused for ambient villagers, Offering-Bowl lore replies and signpost
+   *  riddles. The protocol carries only `(town, speaker, pool_idx, mood,
+   *  echo_level, is_signpost)` — every line below is pure client text
+   *  (NpcDialogueState murmur-pool contract). Signposts are echo-gated:
+   *  torn riddle at echo_level < 3, restored words at 3..=5, capstone armed
+   *  at ≥ 6. Pips show the thread echo_level (0..=6 of 6). */
+  showTownDialogue(ev) {
+    if (!ev) return;
+    const box = document.getElementById("quest-dialogue-box");
+    if (!box) return;
+    const town = TOWN_DISPLAY[ev.town] ?? String(ev.town ?? "");
+    const speaker = TOWN_SPEAKER_NAMES[ev.speaker] ?? TOWN_SPEAKER_NAMES.prettify?.(ev.speaker) ?? String(ev.speaker ?? "");
+    const line = townDialogueLine(ev);
+    box.classList.remove("hidden", "blessed");
+    document.getElementById("quest-dialogue-portrait").innerHTML = townPortraitSvg(ev);
+    document.getElementById("quest-dialogue-title").textContent =
+      ev.is_signpost ? `${town} — Whispering Signpost` : `${speaker} · ${town}`;
+    const riddle = document.getElementById("quest-riddle");
+    riddle.textContent = line;
+    // Torn signpost riddles read weather-chewed: sp letterspacing + fade
+    // (restored tiers read crisp and full-weight).
+    riddle.style.letterSpacing = ev.is_signpost && (ev.echo_level ?? 0) < 3 ? "0.12em" : "";
+    riddle.style.opacity = ev.is_signpost && (ev.echo_level ?? 0) < 3 ? "0.85" : "";
+    const pips = box.querySelectorAll(".quest-pips .pip");
+    pips.forEach((p, i) => p.classList.toggle("lit", i < Math.min(6, ev.echo_level ?? 0)));
+    const hint = box.querySelector(".quest-hint");
+    if (hint) hint.textContent =
+      ev.is_signpost ? "Move to dismiss · [F] to read again" : "Move to dismiss · [F] to listen again";
+  }
 }
 
 export { CLASS_EMOJI, CLASS_ABILITY, CLIMATE_LABEL, tempToColor, SKILL_TIPS, SECONDARY_POWERS };

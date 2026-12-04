@@ -55,6 +55,7 @@ const CRYPTID_INDEX = { ZharPtitsa: 0, BabaYagaHut: 1, Rusalka: 2, KoscheiDuck: 
 const RELIC_CURSED = new Set(["HollowNeedle", "FirebirdFeather", "WitchToll", "ChainsawTooth", "VodyanoyMirror", "HearthDebt", "SilkRibbon", "MidnightFern"]);
 // Quest shrine commune range: TILE_SIZE (64) * 2.5 (06 §1.3).
 const COMMUNE_RANGE = 160;
+const TOWN_COMMUNE_RANGE = 210; // Loop 3 (09 §1.3/§1.4): town NPC/prop commune range (~3.3 tiles)
 const QUEST_DIALOGUE_MS = 12000;
 const QUEST_BANNER_MS = 3000;
 
@@ -426,6 +427,13 @@ class Game {
       case "shrine_discovered":
         if (ev.player_id === this.selfState?.player_id) this._onShrineDiscovered(ev);
         break;
+      // -- Loop 3: ambient town NPCs & props (09 §1.3/§1.4) -------------
+      case "town_dialogue":
+        if (ev.player_id === this.selfState?.player_id) this._showTownDialogue(ev);
+        break;
+      case "offering_accepted":
+        if (ev.player_id === this.selfState?.player_id) this._onOfferingAccepted(ev);
+        break;
       default: break;
     }
   }
@@ -460,7 +468,11 @@ class Game {
     const stage = Math.max(0, Math.min(3, ev.stage ?? 0));
     const line = q.riddles[Math.max(0, stage - 1)] ?? q.riddles[2] ?? "";
     document.getElementById("quest-dialogue-title").textContent = q.name;
-    document.getElementById("quest-riddle").textContent = line;
+    const riddle = document.getElementById("quest-riddle");
+    riddle.textContent = line;
+    // Reset Loop 3 signpost torn-riddle styling (showTownDialogue) so the
+    // quest card always reads crisp.
+    riddle.style.letterSpacing = ""; riddle.style.opacity = "";
     const pips = box.querySelectorAll(".quest-pips .pip");
     pips.forEach((p, i) => p.classList.toggle("lit", i < stage));
     clearTimeout(this._questDialogueTimer);
@@ -495,8 +507,12 @@ class Game {
 
   /** Nearest live interactable (06 §1 / 07 §6.2) within COMMUNE_RANGE of
    *  the local sprout: a QuestShrine, the Mossbound Pilgrim, or the
-   *  (Dormant) Hollowed Watchman. Returns the entity or null. Kind wire
-   *  forms: { QuestShrine: "<Kind>" } / { WorldNpc: "<Kind>" }. */
+   *  (Dormant) Hollowed Watchman. Loop 3 (09 §1.3/§1.4) adds AmbientNpc,
+   *  OfferingBowl and WhisperingSignpost targets at TOWN_COMMUNE_RANGE
+   *  (~3.3 tiles — the prompt-ring render uses 3 tiles / 192px). Returns
+   *  the entity or null. Kind wire forms: { QuestShrine: "<Kind>" } /
+   *  { WorldNpc: "<Kind>" } / { AmbientNpc: "<Kind>" } /
+   *  { OfferingBowl: "<TownId>" } / { WhisperingSignpost: "<TownId>" }. */
   _nearestCommuneTarget() {
     if (this.isDead()) return null;
     const state = this.snapshots.latestSnapshot();
@@ -504,14 +520,20 @@ class Game {
     if (!state?.entities || selfId == null) return null;
     const self = state.entities.find((e) => e.id === selfId);
     if (!self) return null;
-    let best = null, bestD = COMMUNE_RANGE;
+    let best = null, bestD = Infinity;
     for (const e of state.entities) {
       const k = e.kind?.QuestShrine ? "shrine"
         : e.kind?.WorldNpc === "MossboundPilgrim" ? "pilgrim"
-        : e.kind?.WorldNpc === "HollowedWatchman" ? "watchman" : null;
+        : e.kind?.WorldNpc === "HollowedWatchman" ? "watchman"
+        // Loop 3 (09 §1.3/§1.4): ambient villagers + town props commune via
+        // the same Commune { shrine_id } verb (Listen / Offer / Read).
+        : e.kind?.AmbientNpc ? "ambient"
+        : e.kind?.OfferingBowl ? "bowl"
+        : e.kind?.WhisperingSignpost ? "signpost" : null;
       if (!k) continue;
+      const range = k === "ambient" || k === "bowl" || k === "signpost" ? TOWN_COMMUNE_RANGE : COMMUNE_RANGE;
       const d = Math.hypot(e.x - self.x, e.y - self.y);
-      if (d < bestD) { best = e; bestD = d; best._communeKind = k; } }
+      if (d <= range && d < bestD) { best = e; bestD = d; best._communeKind = k; } }
     return best;
   }
 
@@ -530,6 +552,8 @@ class Game {
       shrine_id: target.id,
       quest: target.kind?.QuestShrine,
       npc: target.kind?.WorldNpc ?? null,
+      ambient: target.kind?.AmbientNpc ?? null,
+      town_prop: target.kind?.OfferingBowl ?? target.kind?.WhisperingSignpost ?? null,
     });
     this.net.sendCommune(target.id);
   }
@@ -662,6 +686,34 @@ class Game {
     this.audio.playCue("almanac");
     this.particles.addFloatingText(this.camera.x, this.camera.y - 60,
       "✦ A shrine stirs from the fog", accent);
+  }
+
+  /** Loop 3 of 09 §1.3/§1.4: ambient villagers, Offering Bowls and
+   *  Whispering Signposts all answer one Commune verb; the replies
+   *  (TownDialogue / OfferingAccepted) land here. */
+
+  /** TownDialogue (09 §1.3): folkloric murmur or signpost riddle — the
+   *  card painting (speaker, mood, echo gating) lives in
+   *  HudController.showTownDialogue; this owns timing + dismissal (the
+   *  same 12 s / move-to-dismiss contract as the quest riddle card). */
+  _showTownDialogue(ev) {
+    this.hud.showTownDialogue?.(ev);
+    clearTimeout(this._questDialogueTimer);
+    this._questDialogueTimer = setTimeout(() => this._dismissQuestDialogue(), QUEST_DIALOGUE_MS);
+    this.audio.playCue("almanac");
+  }
+
+  /** OfferingAccepted (09 §1.4): the bowl took the offering — feed toast
+   *  + a warm ember cue + a small spark burst at the listener. */
+  _onOfferingAccepted(ev) {
+    const lines = [
+      "🪵 The bowl accepts your wood — the ember brightens, the town's echo deepens.",
+      "⚡ The bowl drinks your energy — the water shivers, the town's echo deepens.",
+      "✦ The bowl accepts your offering — the town's echo deepens.",
+    ];
+    this.hud.toast?.(lines[ev.reward_kind] ?? lines[2]);
+    this.audio.playCue("upgrade");
+    this.particles.addBurst(this.camera.x, this.camera.y, "spark", 8, "#ffdf78", 180);
   }
 
   /** Boss bark (04 §3.2 B-series): feed line, 1.5 s rate cap, boss_bark cue. */

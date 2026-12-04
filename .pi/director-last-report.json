@@ -47,7 +47,7 @@
         "cryptidOrAlmanacEvent": true
       },
       "screenshot": "/tmp/gt2-director-latest/02-cryptids.png",
-      "durationSecs": 0.2
+      "durationSecs": 0.3
     },
     {
       "name": "relics",
@@ -121,9 +121,9 @@
     "/tmp/gt2-director-latest/07-almanac.png"
   ],
   "issues": [],
-  "sessionSecs": 16.4,
-  "dbPath": "/tmp/gt2-director-64065-1796348731917.db",
-  "port": 44037,
-  "baseUrl": "http://127.0.0.1:44037",
+  "sessionSecs": 16.9,
+  "dbPath": "/tmp/gt2-director-112159-1796354833080.db",
+  "port": 40817,
+  "baseUrl": "http://127.0.0.1:40817",
   "serverLogs": ""
 }

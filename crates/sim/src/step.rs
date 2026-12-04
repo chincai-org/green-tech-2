@@ -19,7 +19,7 @@ use crate::entities::{EntityBody, Knockback, Player, PlayerInputCmd, Projectile,
 use crate::grid::{self, tile_center};
 use crate::World;
 use crate::TargetEntry;
-use crate::{ai_bots, ai_lumberjacks, almanac_buffs, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
+use crate::{ai_bots, ai_lumberjacks, almanac_buffs, ambient_npcs, boss_theatre, chains, combat, cryptids, economy, living_world, momentum,
     pathfind, strains};
 
 /// The 12 cryptid kinds in canonical order (deterministic spawn evaluation).
@@ -404,22 +404,26 @@ impl World {
                 self.accept_hybrid_evo(player_id, accept);
             }
             ClientMsg::Commune { shrine_id } => {
-                // Commune routing by entity kind (`07` §1.1 item 7):
-                // `WorldNpc(_)` → the World NPC director (Pilgrim
-                // dialogue/Tithe, Watchman duel challenge); anything else
-                // falls through to the Quest Shrine path (`06` §1.3).
-                let is_world_npc = self
-                    .entity(shrine_id)
-                    .map(|e| e.kind.world_npc_kind().is_some())
-                    .unwrap_or(false);
-                if is_world_npc {
-                    let mut npcs = std::mem::take(&mut self.world_npcs);
-                    npcs.commune(self, player_id, shrine_id);
-                    self.world_npcs = npcs;
-                } else {
-                    let mut quests = std::mem::take(&mut self.quests);
-                    quests.commune(self, player_id, shrine_id);
-                    self.quests = quests;
+                // Commune routing by entity kind: ambient town entities
+                // (`09` §1.4, Loop 3 — NPC murmur / signpost riddle / bowl
+                // offering) handle the verb first; `WorldNpc(_)` → the World
+                // NPC director (Pilgrim dialogue/Tithe, Watchman duel
+                // challenge); anything else falls through to the Quest
+                // Shrine path (`06` §1.3).
+                if !ambient_npcs::handle_town_commune(self, player_id, shrine_id) {
+                    let is_world_npc = self
+                        .entity(shrine_id)
+                        .map(|e| e.kind.world_npc_kind().is_some())
+                        .unwrap_or(false);
+                    if is_world_npc {
+                        let mut npcs = std::mem::take(&mut self.world_npcs);
+                        npcs.commune(self, player_id, shrine_id);
+                        self.world_npcs = npcs;
+                    } else {
+                        let mut quests = std::mem::take(&mut self.quests);
+                        quests.commune(self, player_id, shrine_id);
+                        self.quests = quests;
+                    }
                 }
             }
         }
@@ -7578,6 +7582,30 @@ impl World {
                     EntityBody::WorldNpc { kind } => {
                         (Some(kind.name().to_string()), None, None, None, false, false, None)
                     }
+                    // Ambient town entities (`09` §1.3, Loop 3): the NPC /
+                    // bowl / signpost display names ride the same `label` +
+                    // `kind` fields.
+                    EntityBody::AmbientNpc { kind } => {
+                        (Some(kind.name().to_string()), None, None, None, false, false, None)
+                    }
+                    EntityBody::OfferingBowl { town } => (
+                        Some(format!("{} Offering Bowl", town.name())),
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        None,
+                    ),
+                    EntityBody::WhisperingSignpost { town } => (
+                        Some(format!("{} Signpost", town.name())),
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        None,
+                    ),
                     EntityBody::PowerCore { kind, .. } => {
                         let l = match kind {
                             green_tech_protocol::PowerCoreKind::Overdrive => {

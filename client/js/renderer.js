@@ -34,7 +34,7 @@ const TREE_SZ = { Sapling: 24, Young: 40, Mature: 56, AncientWorldTree: 76, Gold
 const EMOTE_ICONS = { emote_wave: "👋", emote_laugh: "😂", emote_cry: "😢", emote_salute: "🫡", emote_nature_salute: "🌿🫡" };
 // Fallback dash direction when snapshot velocity is zero: sprite facing.
 const FACING_DIR = { Front: Math.PI / 2, Back: -Math.PI / 2, Left: Math.PI, Right: 0 };
-const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6, QuestShrine: 4, WorldNpc: 5 };
+const ORDER = { Rock: 0, PowerCore: 1, VineWall: 1, PoisonThornWall: 1, OvergrowthPatch: 1, SolarPanel: 2, WindCapacitor: 2, EcoTurret: 2, SeedMortar: 2, PoliceStation: 3, SwatBarracks: 3, EcoRangerOutpost: 3, Tree: 4, PoliceOfficer: 5, Sprout: 6, RegularLumberjack: 6, ChainsawBrute: 6, BulldozerMech: 6, PyroSawyer: 6, ShieldHarvester: 6, CeoPolluterBoss: 7, MegaLumberjack: 8, Cryptid: 6, QuestShrine: 4, WorldNpc: 5, AmbientNpc: 5, OfferingBowl: 4, WhisperingSignpost: 4 };
 // PowerCore pickup palettes: orb/glow/ring per PowerCoreKind (gold / cyan / violet).
 const CORE_STYLE = {
   Overdrive: { orb: "#ffd700", glow: "rgba(255,215,0,0.30)", ring: "#ffd700" },
@@ -107,6 +107,37 @@ const LANDMARKS = [
   { id: "MileZero",       tx: 14,  ty: 300 },
 ];
 // TownMood wash (overlay tint), accent & structure alpha (ClimateStateDto.town_moods).
+// Per-town render accent (Loop 3 props/NPCs), matching each town's identity:
+// market moss-gold, salt-bell cyan, rail rust, storm steel, birch pale,
+// tavern amber, salt-white, hearth ember.
+const TOWN_ACCENT = {
+  KorenRootMarket: "#9acb68", MokrayaZvonnitsa: "#7fd4d9", RzhavayaVetka: "#c2854a",
+  GromovoyOutpost: "#cfe8ff", BanyaBeloyBerezy: "#e8f0e6", KuryachyaKhromushka: "#d9a44a",
+  SolyanoyDvor: "#f0eee4", UgolnoyePrilogie: "#ff9a4a",
+};
+// 09 §1.3 Loop 3: each AmbientNpcKind's home town (crates/protocol
+// AmbientNpcKind::town) for the town-tinted cloak/sash coloring.
+const AMBIENT_NPC_TOWN = {
+  GrandmotherTurnip: "KorenRootMarket", TollClerkOfNothing: "KorenRootMarket", YagushaErrandGirl: "KorenRootMarket",
+  DeaconRzhanoy: "MokrayaZvonnitsa", SaltKeepersChild: "MokrayaZvonnitsa",
+  MironDefectorBrute: "RzhavayaVetka", WidowOfTheLine: "RzhavayaVetka", SleepingPayrollClerk: "RzhavayaVetka",
+  SestraGroma: "GromovoyOutpost", RodKeeper: "GromovoyOutpost",
+  BanyaGrandmother: "BanyaBeloyBerezy", QuietBather: "BanyaBeloyBerezy",
+  KabatchikhaUlyana: "KuryachyaKhromushka", TurncoatGardener: "KuryachyaKhromushka", DrownedFiddler: "KuryachyaKhromushka",
+  KhanRibaSaltMother: "SolyanoyDvor", WellsWatchman: "SolyanoyDvor",
+  SestraUgol: "UgolnoyePrilogie",
+};
+// 09 §1.3 Loop 3 villager display names (crates/protocol AmbientNpcKind::name).
+const AMBIENT_NPC_NAMES = {
+  GrandmotherTurnip: "Grandmother Turnip", TollClerkOfNothing: "Toll-Clerk of Nothing", YagushaErrandGirl: "Yagusha's Errand-Girl",
+  DeaconRzhanoy: "Deacon Rzhanoy", SaltKeepersChild: "The Salt-Keeper's Child",
+  MironDefectorBrute: "Miron, Defector Brute", WidowOfTheLine: "Widow of the Line", SleepingPayrollClerk: "Sleeping Payroll Clerk",
+  SestraGroma: "Sestra Groma", RodKeeper: "The Rod-Keeper",
+  BanyaGrandmother: "Banya-Grandmother", QuietBather: "The Quiet Bather",
+  KabatchikhaUlyana: "Kabatchikha Ulyana", TurncoatGardener: "The Turncoat Gardener", DrownedFiddler: "A Drowned Fiddler",
+  KhanRibaSaltMother: "Khan-riba Salt-Mother", WellsWatchman: "The Wells' Watchman",
+  SestraUgol: "Sestra Ugol'",
+};
 const TOWN_MOOD_STYLE = {
   Bloom:    { wash: "rgba(110,231,183,0.16)", alpha: 1.0 },
   Weary:    { wash: "rgba(201,168,106,0.14)", alpha: 0.85 },
@@ -605,10 +636,16 @@ export class Renderer {
       const core = e.kind?.PowerCore; // EntityKind::PowerCore(k) wire form
       const shrine = e.kind?.QuestShrine; // EntityKind::QuestShrine(k) wire form
       const npc = e.kind?.WorldNpc; // EntityKind::WorldNpc(k) wire form (07 §1.1)
+      const ambient = e.kind?.AmbientNpc; // EntityKind::AmbientNpc(k) wire form (09 §1.3, Loop 3)
+      const bowl = e.kind?.OfferingBowl; // EntityKind::OfferingBowl(t) wire form (09 §1.4)
+      const signpost = e.kind?.WhisperingSignpost; // EntityKind::WhisperingSignpost(t) wire form (09 §1.4)
       if (cryptid) this._cryptid(ctx, e, s, cryptid, now);
       else if (core) this._powerCore(ctx, e, s, core, now);
       else if (shrine) this._questShrine(ctx, e, s, shrine, now, state);
       else if (npc) this._worldNpc(ctx, e, s, npc, now, state);
+      else if (ambient) this._ambientNpc(ctx, e, s, ambient, now, state);
+      else if (bowl) this._offeringBowl(ctx, e, s, bowl, now, state);
+      else if (signpost) this._whisperingSignpost(ctx, e, s, signpost, now, state);
       else switch (e.kind) {
         case "Tree": this._tree(ctx, e, s, state); break;
         case "Sprout": this._sprout(ctx, e, s, state); break;
@@ -629,7 +666,7 @@ export class Renderer {
       if (e.slowed) this._dot(ctx, s, "#40E0D0", 8);
       if (e.stunned) this._stunStars(ctx, s, now); } }
   /** Sort/draw key: Cryptid(k)/PowerCore(k)/QuestShrine(k)/WorldNpc(k) collapse for the ORDER table. */
-  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind?.QuestShrine ? "QuestShrine" : e.kind?.WorldNpc ? "WorldNpc" : e.kind; }
+  _orderKind(e) { return e.kind?.Cryptid ? "Cryptid" : e.kind?.PowerCore ? "PowerCore" : e.kind?.QuestShrine ? "QuestShrine" : e.kind?.WorldNpc ? "WorldNpc" : e.kind?.AmbientNpc ? "AmbientNpc" : e.kind?.OfferingBowl ? "OfferingBowl" : e.kind?.WhisperingSignpost ? "WhisperingSignpost" : e.kind; }
   _dashFx(ctx, e, s, now) { // speed ring ahead + fading afterimages trailing the dash
     const dir = e.vx || e.vy ? Math.atan2(e.vy, e.vx) : (FACING_DIR[e.facing] ?? 0);
     const pulse = 0.55 + 0.45 * Math.abs(Math.sin(now * 0.02));
@@ -1477,6 +1514,196 @@ export class Renderer {
         const a = t * 3.0 + i * 1.047, rr = 30 + 4 * Math.sin(t * 4 + i);
         ctx.fillStyle = `rgba(255,123,37,${(0.35 + 0.4 * Math.abs(Math.sin(t * 5 + i))).toFixed(2)})`;
         ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * rr, s.y - 8 + Math.sin(a) * rr * 0.7, 2, 0, 6.284); ctx.fill(); }
+      ctx.restore(); } }
+
+  /** Ambient town NPC (09 §1.3, Loop 3 — 18 named villagers): procedural
+   *  folkloric villager silhouette with a town-tinted cloak + hood, a warm
+   *  lantern glow and a subtle idle bob. Name label (server label or the
+   *  kind) + "[F] Listen" rune ring while the local sprout is within
+   *  3 tiles (TILE_SIZE * 3 = 192px). */
+  _ambientNpc(ctx, e, s, kind, now, state) {
+    const t = now * 0.001;
+    const town = AMBIENT_NPC_TOWN[kind] ?? "KorenRootMarket";
+    const acc = TOWN_ACCENT[town] ?? "#d9c48a"; // town-tinted cloak accent
+    const bob = Math.sin(t * 1.8 + (e.id ?? 0)) * 1.6; // subtle idle bob
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 18, 17, 6, 0, 0, 6.284); ctx.fill();
+    // Soft warm presence aura
+    this._queueAura(s.x, s.y - 8, 28, this._hexA(acc, 0.12));
+    ctx.save();
+    ctx.translate(s.x, s.y + bob);
+    // Cloaked villager silhouette: hood + tapering robe, town-tinted
+    ctx.fillStyle = "#3a4a3f"; ctx.strokeStyle = "#2a352c"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-13, 16); ctx.quadraticCurveTo(-11, -10, -5, -22);
+    ctx.quadraticCurveTo(0, -29, 5, -22); ctx.quadraticCurveTo(11, -10, 13, 16);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Town tint: hem band + shoulder sash in the town accent
+    ctx.strokeStyle = this._hexA(acc, 0.8); ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(-12, 12); ctx.quadraticCurveTo(0, 15, 12, 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-9, -14); ctx.lineTo(7, -6); ctx.stroke();
+    // Hood: dark shadow + pale face slit
+    ctx.fillStyle = "rgba(10,18,14,0.85)";
+    ctx.beginPath(); ctx.ellipse(0, -23, 7.5, 6.5, 0, 0, 6.284); ctx.fill();
+    ctx.fillStyle = "rgba(234,255,234,0.5)";
+    ctx.fillRect(-2.6, -24, 5.2, 2.2);
+    // Small hands clasped at the front
+    ctx.fillStyle = "#2a4034";
+    ctx.beginPath(); ctx.ellipse(0, 6, 5.5, 4, 0, 0, 6.284); ctx.fill();
+    ctx.restore();
+    // Warm lantern held at the side: soft glow + swinging body
+    const lx = s.x + 16, ly = s.y - 14 + Math.sin(t * 2.0 + (e.id ?? 0)) * 1.5;
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 2.0 + (e.id ?? 0)));
+    this._queueAura(lx, ly, 11 * pulse, `rgba(255,223,120,${(0.26 * pulse).toFixed(2)})`);
+    ctx.save();
+    ctx.strokeStyle = "#5a4a23"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(lx, ly - 5); ctx.lineTo(lx, ly - 8); ctx.stroke(); // lantern hook
+    ctx.fillStyle = "rgba(255,223,120,0.95)"; ctx.strokeStyle = acc; ctx.lineWidth = 1;
+    ctx.shadowColor = "#ffdf78"; ctx.shadowBlur = 7 * pulse;
+    ctx.beginPath();
+    ctx.moveTo(lx - 3.4, ly - 4); ctx.lineTo(lx + 3.4, ly - 4); ctx.lineTo(lx + 2.8, ly + 4); ctx.lineTo(lx - 2.8, ly + 4);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    // Name label (server label or the 09 §1.3 villager name).
+    const name = e.label || AMBIENT_NPC_NAMES[kind] || kind;
+    ctx.save(); ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+    ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+    ctx.strokeText(name, s.x, s.y - 40);
+    ctx.fillStyle = "#eaffea"; ctx.fillText(name, s.x, s.y - 40); ctx.restore();
+    // "[F] Listen" rune ring: only while the LOCAL sprout is within 3 tiles.
+    const self = state?.entities?.find?.((en) => en.id === state?.self_state?.entity_id);
+    if (self && Math.hypot(self.x - e.x, self.y - e.y) <= TILE * 3) {
+      const pulse2 = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+      ctx.save(); ctx.strokeStyle = acc; ctx.shadowColor = acc; ctx.shadowBlur = 10 * pulse2;
+      ctx.lineWidth = 2.5; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -(now * 0.02) % 17;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 30, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.shadowBlur = 0; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText("[F] Listen", s.x, s.y + 38); ctx.fillStyle = acc; ctx.fillText("[F] Listen", s.x, s.y + 38);
+      ctx.restore(); } }
+
+  /** Town Offering Bowl (09 §1.4, Loop 3): carved stone basin on a low
+   *  plinth with a glowing ember / water / salt shimmer inside. Label +
+   *  "[F] Offer" rune ring while the local sprout is within 3 tiles. */
+  _offeringBowl(ctx, e, s, town, now, state) {
+    const t = now * 0.001;
+    const acc = TOWN_ACCENT[town] ?? "#d9c48a";
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 14, 20, 7, 0, 0, 6.284); ctx.fill();
+    // Warm bowl aura
+    this._queueAura(s.x, s.y - 6, 24, this._hexA(acc, 0.14));
+    ctx.save();
+    // Low stone plinth
+    ctx.fillStyle = "#5a5a52"; ctx.strokeStyle = "#3a3a34"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-14, 14); ctx.lineTo(-11, 2); ctx.lineTo(11, 2); ctx.lineTo(14, 14); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Carved stone basin: rim ellipse + inner bowl
+    ctx.fillStyle = "#6a6a5e"; ctx.strokeStyle = "#3a3a34"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, -2, 17, 8.5, 0, 0, 6.284); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#2e2e28";
+    ctx.beginPath(); ctx.ellipse(0, -2, 12.5, 6, 0, 0, 6.284); ctx.fill(); // basin hollow
+    // Rim notch carvings (folkloric chip marks)
+    ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.lineWidth = 1.2;
+    for (const a of [0.5, 2.1, 3.6, 5.2]) {
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * 13, -2 + Math.sin(a) * 6.5);
+      ctx.lineTo(Math.cos(a) * 16.5, -2 + Math.sin(a) * 8); ctx.stroke(); }
+    ctx.restore();
+    // Glowing ember / water / salt shimmer inside (additive): slow swirl
+    // motes + a 1 Hz breath ring on the hollow surface.
+    const pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 3.14));
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = this._hexA(acc, 0.30 * pulse);
+    ctx.beginPath(); ctx.ellipse(s.x, s.y - 2, 12.5, 6, 0, 0, 6.284); ctx.fill();
+    for (let i = 0; i < 4; i++) {
+      const a = t * 1.6 + i * 1.57;
+      ctx.fillStyle = `rgba(255,223,120,${(0.30 + 0.35 * Math.abs(Math.sin(t * 2.5 + i))).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * 8, s.y - 2 + Math.sin(a) * 3.5, 1.5, 0, 6.284); ctx.fill(); }
+    const q = (t * 1.0) % 1; // 1 Hz shimmer ring
+    ctx.strokeStyle = this._hexA(acc, 0.5 * (1 - q)); ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(s.x, s.y - 2, 3 + q * 10, 1.5 + q * 4.5, 0, 0, 6.284); ctx.stroke();
+    ctx.restore();
+    // Label (server sets label = town name or bowl name).
+    if (e.label) {
+      ctx.save(); ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(e.label, s.x, s.y - 30);
+      ctx.fillStyle = "#eaffea"; ctx.fillText(e.label, s.x, s.y - 30); ctx.restore(); }
+    // "[F] Offer" rune ring: only while the LOCAL sprout is within 3 tiles.
+    const self = state?.entities?.find?.((en) => en.id === state?.self_state?.entity_id);
+    if (self && Math.hypot(self.x - e.x, self.y - e.y) <= TILE * 3) {
+      const pulse2 = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+      ctx.save(); ctx.strokeStyle = acc; ctx.shadowColor = acc; ctx.shadowBlur = 10 * pulse2;
+      ctx.lineWidth = 2.5; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -(now * 0.02) % 17;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 26, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.shadowBlur = 0; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText("[F] Offer", s.x, s.y + 36); ctx.fillStyle = acc; ctx.fillText("[F] Offer", s.x, s.y + 36);
+      ctx.restore(); } }
+
+  /** Whispering Signpost (09 §1.4, Loop 3): weathered wooden post with
+   *  carved rune notches and a faint whisper shimmer when approached.
+   *  Label + "[F] Read" rune ring while the local sprout is within 3 tiles. */
+  _whisperingSignpost(ctx, e, s, town, now, state) {
+    const t = now * 0.001;
+    const acc = TOWN_ACCENT[town] ?? "#d9c48a";
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(s.x, s.y + 16, 16, 6, 0, 0, 6.284); ctx.fill();
+    // Faint whisper aura
+    this._queueAura(s.x, s.y - 16, 26, this._hexA(acc, 0.10));
+    ctx.save();
+    // Weathered post: leaning split grain silhouette
+    ctx.strokeStyle = "#5a4a2a"; ctx.lineWidth = 5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-2, 16); ctx.lineTo(2, -30); ctx.stroke();
+    // Cross-arm board (two boards — the "whisper" read: second is torn)
+    ctx.fillStyle = "#6a5636"; ctx.strokeStyle = "#3a2e1a"; ctx.lineWidth = 1.5;
+    ctx.save(); ctx.translate(1, -24); ctx.rotate(-0.08);
+    ctx.fillRect(-20, -3, 40, 6); ctx.strokeRect(-20, -3, 40, 6);
+    ctx.restore();
+    ctx.save(); ctx.translate(1, -14); ctx.rotate(0.12); // torn second board
+    ctx.beginPath(); ctx.moveTo(-16, -3); ctx.lineTo(10, -3); ctx.lineTo(8, 3); ctx.lineTo(-16, 3);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    // Wood grain streaks
+    ctx.strokeStyle = "rgba(58,46,26,0.6)"; ctx.lineWidth = 0.9;
+    for (const [gx, gy] of [[-1, 12], [0, 0], [1, -12]]) {
+      ctx.beginPath(); ctx.moveTo(gx, gy - 6); ctx.lineTo(gx + 1, gy + 6); ctx.stroke(); }
+    // Carved rune notches up the post (glowing town accent, 0.5 Hz breath)
+    const glow = 0.45 + 0.35 * Math.abs(Math.sin(t * 3.14));
+    ctx.strokeStyle = this._hexA(acc, glow); ctx.lineWidth = 1.6;
+    ctx.shadowColor = acc; ctx.shadowBlur = 5 * glow;
+    for (let i = 0; i < 4; i++) {
+      const ny = 8 - i * 7;
+      ctx.beginPath(); ctx.moveTo(-4, ny); ctx.lineTo(4, ny); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-2, ny + 3); ctx.lineTo(0, ny - 3); ctx.stroke(); }
+    ctx.shadowBlur = 0;
+    ctx.restore();
+    // Whisper motes drifting off the boards (additive, only 3, subtle)
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 0.6 + i * 0.33) % 1;
+      ctx.fillStyle = this._hexA(acc, 0.4 * (1 - ph));
+      ctx.beginPath();
+      ctx.arc(s.x - 14 + i * 12 + Math.sin(t * 3 + i) * 4, s.y - 24 - ph * 18, 1.4, 0, 6.284); ctx.fill(); }
+    ctx.restore();
+    // Label (server sets label = town name or signpost name).
+    if (e.label) {
+      ctx.save(); ctx.font = "bold 11px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText(e.label, s.x, s.y - 42);
+      ctx.fillStyle = "#eaffea"; ctx.fillText(e.label, s.x, s.y - 42); ctx.restore(); }
+    // "[F] Read" rune ring: only while the LOCAL sprout is within 3 tiles.
+    const self = state?.entities?.find?.((en) => en.id === state?.self_state?.entity_id);
+    if (self && Math.hypot(self.x - e.x, self.y - e.y) <= TILE * 3) {
+      const pulse2 = 0.6 + 0.4 * Math.abs(Math.sin(now * 0.005));
+      ctx.save(); ctx.strokeStyle = acc; ctx.shadowColor = acc; ctx.shadowBlur = 10 * pulse2;
+      ctx.lineWidth = 2.5; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -(now * 0.02) % 17;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 28, 0, 6.284); ctx.stroke(); ctx.setLineDash([]);
+      ctx.shadowBlur = 0; ctx.font = "bold 12px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.strokeStyle = "rgba(0,0,0,0.85)"; ctx.lineWidth = 3;
+      ctx.strokeText("[F] Read", s.x, s.y + 36); ctx.fillStyle = acc; ctx.fillText("[F] Read", s.x, s.y + 36);
       ctx.restore(); } }
 
   /** Grove Resonance (07 §4): subtle 1.4 Hz breathing golden-emerald

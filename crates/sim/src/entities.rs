@@ -365,6 +365,21 @@ pub enum EntityBody {
     WorldNpc {
         kind: green_tech_protocol::WorldNpcKind,
     },
+    /// Ambient town villager (`09` §1.3, Loop 3): neutral, non-blocking,
+    /// non-targetable. HP `9999/9999` so no stray damage path can remove it.
+    AmbientNpc {
+        kind: green_tech_protocol::AmbientNpcKind,
+    },
+    /// Town Offering Bowl (`09` §1.4, Loop 3): `[F]` = Offer (5 wood /
+    /// 10 energy, pulsing the town's thread echo).
+    OfferingBowl {
+        town: green_tech_protocol::TownId,
+    },
+    /// Town Whispering Signpost (`09` §1.4, Loop 3): `[F]` = Read
+    /// (progressive riddle fragments as `QuestEcho` rises).
+    WhisperingSignpost {
+        town: green_tech_protocol::TownId,
+    },
 }
 
 /// Legacy `moveBy` knockback: an impulse vector applied over 6 ticks
@@ -459,6 +474,9 @@ pub(crate) fn kind_hash(kind: EntityKind) -> u64 {
         EntityKind::PowerCore(k) => 1100 + (k as u64),
         EntityKind::QuestShrine(k) => 1200 + (k as u64),
         EntityKind::WorldNpc(k) => 1300 + (k as u64),
+        EntityKind::AmbientNpc(k) => 1400 + (k as u64),
+        EntityKind::OfferingBowl(t) => 1500 + (t as u64),
+        EntityKind::WhisperingSignpost(t) => 1600 + (t as u64),
     }
 }
 

@@ -22,6 +22,7 @@
 pub mod ai_bots;
 pub mod ai_lumberjacks;
 pub mod almanac_buffs;
+pub mod ambient_npcs;
 pub mod boss_theatre;
 pub mod chains;
 pub mod climate;
@@ -369,6 +370,10 @@ impl World {
         // shrines and World NPCs so every prior RNG stream is byte-untouched
         // (zero impact on the legacy scatter order).
         w.towns = towns::TownDirector::new(seed);
+        // The 18 ambient town NPCs + 8 Offering Bowls + 8 Whispering
+        // Signposts (`09` §1.3–§1.4, Loop 3): placed from the already-placed
+        // town centers (zero RNG draws, non-blocking neutral bodies).
+        ambient_npcs::spawn_town_entities(&mut w);
         w
     }
 
@@ -1939,6 +1944,18 @@ impl World {
                 EntityBody::WorldNpc { kind } => {
                     h.write_u64(10);
                     h.write_u64(*kind as u64);
+                }
+                EntityBody::AmbientNpc { kind } => {
+                    h.write_u64(11);
+                    h.write_u64(*kind as u64);
+                }
+                EntityBody::OfferingBowl { town } => {
+                    h.write_u64(12);
+                    h.write_u64(*town as u64);
+                }
+                EntityBody::WhisperingSignpost { town } => {
+                    h.write_u64(13);
+                    h.write_u64(*town as u64);
                 }
             }
             // Boss phase machine (04 Part 2): phase + channel + stagger.
