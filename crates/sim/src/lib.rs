@@ -39,6 +39,7 @@ pub mod quest_shrines;
 pub mod relics;
 pub mod rng;
 pub mod strains;
+pub mod towns;
 pub mod world_memory;
 pub mod world_npcs;
 
@@ -196,6 +197,9 @@ pub struct World {
     pub world_memory: world_memory::WorldMemory,
     /// Per-thread match-wide resonance meters (`09` §1.4, Loop 1).
     pub quest_echo: world_memory::QuestEcho,
+    /// The Town Director (`09` §1.3, Loop 2) — 8 towns + 5 landmarks +
+    /// per-town `TownMood` state (moods evaluated at 1 Hz in `step`).
+    pub towns: towns::TownDirector,
 }
 
 impl pathfind::PathEnv for World {
@@ -281,6 +285,7 @@ impl World {
             mega_relic_dropped: false,
             world_memory: world_memory::WorldMemory::default(),
             quest_echo: world_memory::QuestEcho::default(),
+            towns: towns::TownDirector::new(seed),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -359,6 +364,11 @@ impl World {
         let mut npcs = std::mem::take(&mut w.world_npcs);
         npcs.place_npcs(&mut w);
         w.world_npcs = npcs;
+        // The 8 towns + 5 landmarks (`09` §1.3, Loop 2): town centers draw
+        // from the dedicated stream `seed ^ 0x70E7_0002`, placed after the
+        // shrines and World NPCs so every prior RNG stream is byte-untouched
+        // (zero impact on the legacy scatter order).
+        w.towns = towns::TownDirector::new(seed);
         w
     }
 
@@ -2051,6 +2061,9 @@ impl World {
         // and per-thread resonance, hashed as part of the input state.
         self.world_memory.state_hash(&mut h);
         self.quest_echo.state_hash(&mut h);
+        // The Town Director (`09` §1.3, Loop 2) — town/landmark placement
+        // and per-town mood state.
+        self.towns.state_hash(&mut h);
         // RNG stream position + id allocators: two worlds that diverged only
         // through RNG consumption or entity/projectile id allocation must
         // hash differently (covers late-tick divergence).

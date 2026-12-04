@@ -3,6 +3,8 @@
 // 200px canvas ((tile / gridWidth) * MINIMAP_SIZE); gridWidth re-binds from the
 // Welcome handshake and defaults to 320 (Loop 1 world size).
 
+import { TOWNS } from "./renderer.js?v=5";
+
 const MINIMAP_SIZE = 200; // canvas pixels; world scales onto it via gridWidth
 const DEFAULT_GRID_WIDTH = 320; // Loop 1 world (320×320 tiles); re-bound on Welcome
 const TILE_WORLD = 64; // world units per tile (must match crates/sim TILE_SIZE)
@@ -19,6 +21,13 @@ const SHRINE_ACCENTS = { DrownedBell: "#7fd4d9", AntlerGate: "#4a7c2f", AshKiln:
 // Tooltip for the minimap legend (hover).
 const MINIMAP_TITLE =
   "Minimap — Yellow: You · Cyan: Structures · Gold: Ancient/Shrine · Red: Lumberjacks/Bosses · ◆ Accent: Discovered Shrine";
+// Subtle minimap mood tints at the heart of each town diamond (09 §1.3).
+const TOWN_MOOD_TINTS = {
+  Weary: "rgba(201,168,106,0.6)",
+  Bracing: "rgba(160,216,234,0.6)",
+  Grieving: "rgba(123,47,191,0.5)",
+  Silent: "rgba(150,150,150,0.5)",
+};;
 
 export class Minimap {
   constructor(canvasId = "minimap-canvas") {
@@ -140,6 +149,28 @@ export class Minimap {
     ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, r + 1.5, 0, 6.284); ctx.stroke();
     ctx.restore(); }
 
+  /** Amber/ivory town diamonds (09 §1.3, Loop 2): static town centers from
+   *  the renderer's TOWNS table, subtly tinted by the live TownMood. */
+  _townMarkers(ctx, climateState) {
+    for (let i = 0; i < TOWNS.length; i++) {
+      const t = TOWNS[i];
+      if (t.tx < 0 || t.tx >= this.gridWidth || t.ty < 0 || t.ty >= this.gridWidth) continue;
+      const x = this._mapPx(t.tx), y = this._mapPx(t.ty);
+      const mood = climateState?.town_moods?.[i];
+      ctx.save();
+      ctx.fillStyle = "rgba(240,238,228,0.55)"; // ivory base diamond
+      this._diamond(ctx, x, y, 2.5);
+      ctx.strokeStyle = "rgba(201,168,106,0.85)"; ctx.lineWidth = 1; // amber outline
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, y - 3.5); ctx.lineTo(x + 3.5, y + 0.5);
+      ctx.lineTo(x + 0.5, y + 3.5); ctx.lineTo(x - 2.5, y + 0.5);
+      ctx.closePath(); ctx.stroke();
+      if (mood && mood !== "Bloom") { // subtle mood tint at the heart
+        ctx.fillStyle = TOWN_MOOD_TINTS[mood] ?? "rgba(201,168,106,0.5)";
+        ctx.fillRect(x, y - 0.5, 1.5, 1.5); }
+      ctx.restore(); }
+  }
+
   update(minimapPoints, selfState, climateState, selfPos = null) {
     if (!this.cacheCtx) return;
     const ctx = this.cacheCtx;
@@ -171,6 +202,11 @@ export class Minimap {
     }
     ctx.stroke();
     ctx.restore();
+
+    // Subtle amber/ivory diamond markers for the 8 regional towns (09 §1.3,
+    // Loop 2), tinted by live TownMood. Painted before every radar point so
+    // player/boss/shrine pins always read on top.
+    this._townMarkers(ctx, climateState);
 
     // Local player marker: gold/white 3×3 dot (pulse ring animates in _loop).
     if (selfPos) {

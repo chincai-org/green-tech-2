@@ -84,6 +84,36 @@ const HYBRID_STYLE = {
   BlightRoot: { tint: "#2a0a3a", aura: "#7b2fbf", glyph: "🌑" },
 };
 const COMBO_RANK_COLORS = { B: "#cd7f32", A: "#d9dde6", S: "#ffd700", Sss: "#ff7b25" };
+// -- Towns & Landmarks (09 §1.3; Loop 2) --------------------------------------
+// The eight regional towns (tile-band centers, matching crates/protocol
+// TownId::tile_band midpoints) + five landmarks (canonical anchor tiles).
+// Pure procedural Canvas2D art (C8: zero binary assets). Exported for the
+// minimap's town diamond markers (single source of truth).
+export const TOWNS = [
+  { id: "KorenRootMarket",     tx: 135, ty: 94,  name: "Koren' Root-Market",    apron: "rgba(46,139,87,0.25)" },
+  { id: "MokrayaZvonnitsa",    tx: 269, ty: 77,  name: "Mokraya Zvonnitsa",     apron: "rgba(127,212,217,0.20)" },
+  { id: "RzhavayaVetka",       tx: 103, ty: 288, name: "Rzhavaya Vetka",        apron: "rgba(120,70,40,0.22)" },
+  { id: "GromovoyOutpost",     tx: 35,  ty: 91,  name: "Gromovoy Outpost",      apron: "rgba(90,100,110,0.22)" },
+  { id: "BanyaBeloyBerezy",    tx: 70,  ty: 70,  name: "Banya Beloy Berezy",    apron: "rgba(232,240,230,0.16)" },
+  { id: "KuryachyaKhromushka", tx: 138, ty: 174, name: "Kuryach'ya Khromushka", apron: "rgba(62,80,50,0.25)" },
+  { id: "SolyanoyDvor",        tx: 276, ty: 122, name: "Solyanoy Dvor",         apron: "rgba(240,238,228,0.28)" },
+  { id: "UgolnoyePrilogie",    tx: 102, ty: 146, name: "Ugol'noye Prilogie",    apron: "rgba(58,42,26,0.26)" },
+];
+const LANDMARKS = [
+  { id: "LanternCape",    tx: 19,  ty: 19 },
+  { id: "QuietCommons",   tx: 176, ty: 114 },
+  { id: "OakChainStump",  tx: 300, ty: 160 },
+  { id: "DucksSecondPond", tx: 150, ty: 270 },
+  { id: "MileZero",       tx: 14,  ty: 300 },
+];
+// TownMood wash (overlay tint), accent & structure alpha (ClimateStateDto.town_moods).
+const TOWN_MOOD_STYLE = {
+  Bloom:    { wash: "rgba(110,231,183,0.16)", alpha: 1.0 },
+  Weary:    { wash: "rgba(201,168,106,0.14)", alpha: 0.85 },
+  Bracing:  { wash: "rgba(160,216,234,0.14)", alpha: 0.95 },
+  Grieving: { wash: "rgba(123,47,191,0.12)",  alpha: 0.75 },
+  Silent:   { wash: "rgba(120,120,120,0.12)", alpha: 0.6 },
+};
 
 function now0() { return performance.now(); }
 
@@ -181,6 +211,9 @@ export class Renderer {
     if (!state) return;
     this._gridLines(shake);
     this._groundFlora(ctx, shake, state);
+    // Ground layer: procedural towns & landmarks (09 §1.3) — above the biome
+    // pass, beneath every entity silhouette.
+    this.drawTownsAndLandmarks(ctx, this.camera.x + shake.x, this.camera.y + shake.y, this.w, this.h, state?.climate);
     // Ground layer: ley arcs + vine snares (shimmering stealth, Erratum #2) + domino shadows.
     this._leyArcs(ctx, shake, now);
     this._snareDecals(ctx, shake, now);
@@ -316,6 +349,238 @@ export class Renderer {
       }
     }
     ctx.restore(); }
+
+  /** Loop 2 (09 §1.3): viewport-culled procedural towns & landmarks,
+   *  painted after the ground/biome pass and before entities. Each town gets
+   *  a mood-tinted ground apron + distinct architectural silhouette; each
+   *  landmark a distinct decal. A regional title label fades in when the
+   *  camera center is within 12 tiles of the town. Pure Canvas2D (C8). */
+  drawTownsAndLandmarks(ctx, camX, camY, viewW, viewH, climate) {
+    const camLeft = camX - viewW / 2, camTop = camY - viewH / 2;
+    const margin = 560; // world units (≈ 8.75 tiles) of pre-cull padding
+    for (let i = 0; i < TOWNS.length; i++) {
+      const t = TOWNS[i];
+      const wx = t.tx * TILE, wy = t.ty * TILE;
+      if (wx < camLeft - margin || wx > camLeft + viewW + margin ||
+          wy < camTop - margin || wy > camTop + viewH + margin) continue;
+      const sx = wx - camLeft, sy = wy - camTop;
+      const mood = climate?.town_moods?.[i] ?? "Bloom";
+      const style = TOWN_MOOD_STYLE[mood] ?? TOWN_MOOD_STYLE.Bloom;
+      // Ground apron (town footprint hint) + mood wash.
+      ctx.save();
+      ctx.fillStyle = t.apron;
+      ctx.beginPath(); ctx.ellipse(sx, sy, 360, 300, 0, 0, 6.284); ctx.fill();
+      ctx.fillStyle = style.wash;
+      ctx.beginPath(); ctx.ellipse(sx, sy, 360, 300, 0, 0, 6.284); ctx.fill();
+      ctx.globalAlpha = style.alpha;
+      this._townArt(ctx, t.id, sx, sy);
+      ctx.restore();
+      // Regional title label: only when the camera center is within 12 tiles.
+      if (Math.hypot(camX - wx, camY - wy) <= 12 * TILE) {
+        ctx.save();
+        ctx.font = "600 15px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center"; ctx.textBaseline = "top";
+        const label = t.name;
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(10, 24, 16, 0.72)";
+        ctx.fillRect(sx - tw / 2 - 10, sy + 40, tw + 20, 24);
+        ctx.fillStyle = "rgba(240, 250, 240, 0.92)";
+        ctx.fillText(label, sx, sy + 44);
+        ctx.strokeStyle = "rgba(255,215,0,0.4)"; ctx.lineWidth = 1;
+        ctx.strokeRect(sx - tw / 2 - 10, sy + 40, tw + 20, 24);
+        ctx.restore(); }
+    }
+    for (const l of LANDMARKS) {
+      const wx = l.tx * TILE, wy = l.ty * TILE;
+      if (wx < camLeft - margin || wx > camLeft + viewW + margin ||
+          wy < camTop - margin || wy > camTop + viewH + margin) continue;
+      const sx = wx - camLeft, sy = wy - camTop;
+      ctx.save();
+      this._landmarkArt(ctx, l.id, sx, sy);
+      ctx.restore(); }
+  }
+
+  /** Distinct per-town architectural silhouette (09 §1.3), drawn at (0,0). */
+  _townArt(ctx, id, x, y) {
+    switch (id) {
+      case "KorenRootMarket": { // Nine living root-arches + lantern gourds.
+        for (let i = 0; i < 9; i++) {
+          const ax = x - 240 + i * 60, ay = y + 40;
+          ctx.strokeStyle = "#3a5f4a"; ctx.lineWidth = 7; ctx.lineCap = "round";
+          ctx.beginPath(); ctx.moveTo(ax - 26, ay); ctx.quadraticCurveTo(ax, ay - 110, ax + 26, ay); ctx.stroke();
+          ctx.strokeStyle = "#2e8b57"; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(ax - 26, ay); ctx.quadraticCurveTo(ax, ay - 108, ax + 26, ay); ctx.stroke();
+          ctx.fillStyle = i % 3 === 0 ? "#ffb347" : "#ffd9b3"; // lantern gourds
+          ctx.beginPath(); ctx.arc(ax, ay - 70, 7, 0, 6.284); ctx.fill();
+        }
+        break; }
+      case "MokrayaZvonnitsa": { // Stilt pier + submerged bell.
+        ctx.fillStyle = "rgba(127,212,217,0.35)"; // mirror lagoon
+        ctx.beginPath(); ctx.ellipse(x, y + 60, 220, 90, 0, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 5;
+        for (let i = 0; i < 6; i++) { // leaning stilt houses
+          const hx = x - 180 + i * 72, lean = (i % 2 ? 0.17 : -0.14);
+          ctx.save(); ctx.translate(hx, y); ctx.rotate(lean);
+          ctx.strokeRect(-26, -110, 52, 70); // stilted cabin
+          ctx.beginPath(); ctx.moveTo(-32, -110); ctx.lineTo(0, -150); ctx.lineTo(32, -110); ctx.closePath();
+          ctx.fillStyle = "#a0522d"; ctx.fill();
+          ctx.beginPath(); ctx.moveTo(-20, -40); ctx.lineTo(-16, 0); ctx.moveTo(20, -40); ctx.lineTo(16, 0); ctx.stroke();
+          ctx.restore();
+        }
+        ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 6; // half-sunk bell
+        ctx.beginPath(); ctx.moveTo(x, y + 20); ctx.lineTo(x, y + 70); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, y + 78, 22, Math.PI, 0); ctx.stroke();
+        break; }
+      case "RzhavayaVetka": { // Rail ties + rusted flatcars.
+        ctx.strokeStyle = "#5a4a3a"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(x - 260, y); ctx.lineTo(x + 260, y); ctx.stroke(); // dead-straight spur
+        ctx.strokeStyle = "#6e5539"; ctx.lineWidth = 3;
+        for (let i = 0; i < 13; i++) { // ties
+          const tx2 = x - 250 + i * 42;
+          ctx.beginPath(); ctx.moveTo(tx2, y - 12); ctx.lineTo(tx2, y + 12); ctx.stroke(); }
+        for (let c = 0; c < 3; c++) { // moss-sunk flatcars
+          const cx2 = x - 150 + c * 160, cy2 = y - 58;
+          ctx.fillStyle = "rgba(120,70,40,0.85)";
+          ctx.fillRect(cx2 - 52, cy2, 104, 26);
+          ctx.fillStyle = "rgba(46,139,87,0.5)"; // moss overgrowth
+          ctx.fillRect(cx2 - 52, cy2 - 4, 104, 7);
+          ctx.fillStyle = "#2a1a0a";
+          ctx.beginPath(); ctx.arc(cx2 - 34, cy2 + 26, 7, 0, 6.284); ctx.arc(cx2 + 34, cy2 + 26, 7, 0, 6.284); ctx.fill(); }
+        break; }
+      case "GromovoyOutpost": { // 9-rod bronze ring + turf bothy.
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * 6.284;
+          const rx = x + Math.cos(a) * 150, ry = y + Math.sin(a) * 120;
+          ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 4; ctx.lineCap = "round";
+          ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx, ry - 60); ctx.stroke();
+          ctx.fillStyle = "#ffd700";
+          ctx.beginPath(); ctx.arc(rx, ry - 62, 4, 0, 6.284); ctx.fill(); }
+        ctx.fillStyle = "#5a6a5a"; // stone bothy
+        ctx.fillRect(x - 60, y - 45, 120, 70);
+        ctx.fillStyle = "#2e8b57"; // turf roof
+        ctx.beginPath(); ctx.moveTo(x - 70, y - 45); ctx.quadraticCurveTo(x, y - 85, x + 70, y - 45); ctx.closePath(); ctx.fill();
+        break; }
+      case "BanyaBeloyBerezy": { // White-birch bathhouse + brook + steam.
+        ctx.strokeStyle = "rgba(127,212,217,0.7)"; ctx.lineWidth = 14; // brook
+        ctx.beginPath(); ctx.moveTo(x - 220, y - 60); ctx.quadraticCurveTo(x, y + 20, x + 220, y + 70); ctx.stroke();
+        ctx.strokeStyle = "#e8f0e6"; ctx.lineWidth = 3; // birch trunks
+        for (let i = 0; i < 4; i++) {
+          const bx = x - 70 + i * 46;
+          ctx.beginPath(); ctx.moveTo(bx, y); ctx.quadraticCurveTo(bx + 8, y - 60, bx + 2, y - 110); ctx.stroke();
+          ctx.fillStyle = "#3a3a3a"; // birch marks
+          ctx.fillRect(bx + 2, y - 40, 3, 6); ctx.fillRect(bx + 4, y - 70, 3, 5); }
+        ctx.fillStyle = "#e8f0e6"; // bent bathhouse roof
+        ctx.beginPath(); ctx.moveTo(x - 90, y + 10); ctx.quadraticCurveTo(x, y - 70, x + 90, y + 10); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "rgba(232,240,230,0.25)"; // soft steam
+        ctx.beginPath(); ctx.arc(x, y - 90, 26, 0, 6.284); ctx.fill();
+        ctx.beginPath(); ctx.arc(x + 20, y - 112, 17, 0, 6.284); ctx.fill();
+        break; }
+      case "KuryachyaKhromushka": { // Crooked chicken-leg tavern.
+        ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 5; // lame legs
+        ctx.beginPath(); ctx.moveTo(x - 30, y + 30); ctx.lineTo(x - 44, y + 80); ctx.moveTo(x + 30, y + 30); ctx.lineTo(x + 38, y + 84); ctx.stroke();
+        ctx.fillStyle = "#5a3a1a"; // two-story crooked body
+        ctx.save(); ctx.translate(x, y); ctx.rotate(-0.08);
+        ctx.fillRect(-55, -70, 110, 100);
+        ctx.fillStyle = "#8a5a2b";
+        ctx.beginPath(); ctx.moveTo(-62, -70); ctx.lineTo(0, -118); ctx.lineTo(62, -70); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#ffb347"; // glowing windows
+        ctx.fillRect(-38, -50, 16, 20); ctx.fillRect(20, -50, 16, 20);
+        ctx.restore();
+        break; }
+      case "SolyanoyDvor": { // Salt-block courtyard + black brine-well.
+        ctx.strokeStyle = "rgba(240,238,228,0.7)"; ctx.lineWidth = 6; // courtyard wall
+        ctx.strokeRect(x - 180, y - 130, 360, 240);
+        ctx.fillStyle = "rgba(250,248,240,0.4)"; // salt-block glimmer
+        for (let i = 0; i < 8; i++) ctx.fillRect(x - 170 + (i % 4) * 88, y - 120 + Math.floor(i / 4) * 110, 70, 80);
+        ctx.fillStyle = "#1a1a1a"; // black brine-well
+        ctx.beginPath(); ctx.arc(x, y + 20, 30, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "rgba(240,238,228,0.85)"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(x, y + 20, 30, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = "#2f6d4f"; ctx.lineWidth = 3; // windlass frame
+        ctx.beginPath(); ctx.moveTo(x - 26, y + 20); ctx.lineTo(x, y - 26); ctx.lineTo(x + 26, y + 20); ctx.stroke();
+        break; }
+      case "UgolnoyePrilogie": { // Clay hearth-kiln + ember spiral.
+        ctx.fillStyle = "#7a4a2a"; // clay walls
+        ctx.fillRect(x - 120, y - 60, 240, 120);
+        ctx.fillStyle = "#5a3418";
+        ctx.fillRect(x - 120, y - 60, 240, 16);
+        ctx.fillStyle = "#1a1a1a"; // kiln mouth
+        ctx.beginPath(); ctx.arc(x, y + 30, 26, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#ff7b25"; ctx.lineWidth = 3; // ember spiral smoke
+        ctx.beginPath();
+        for (let s = 0; s <= 28; s++) {
+          const th = s * 0.5, r = 4 + s * 1.5;
+          const px = x + Math.cos(th) * r, py = y - 84 - s * 5;
+          if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+        ctx.stroke();
+        break; }
+    }
+  }
+
+  /** Distinct per-landmark procedural decal (09 §1.3), drawn at (x, y). */
+  _landmarkArt(ctx, id, x, y) {
+    switch (id) {
+      case "LanternCape": { // Dead lighthouse: tall ring-banded tower.
+        ctx.strokeStyle = "#b0a494"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x - 24, y + 80); ctx.lineTo(x - 12, y - 100); ctx.moveTo(x + 24, y + 80); ctx.lineTo(x + 12, y - 100); ctx.stroke();
+        for (let i = 0; i < 4; i++) { // ring bands
+          const by = y + 60 - i * 45, bw = 22 - i * 3;
+          ctx.beginPath(); ctx.moveTo(x - bw, by); ctx.lineTo(x + bw, by); ctx.stroke(); }
+        ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3; // lens ring
+        ctx.beginPath(); ctx.arc(x, y - 108, 15, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,215,0,0.5)"; ctx.lineWidth = 2; // beacon halo
+        ctx.beginPath(); ctx.arc(x, y - 108, 24, 0, 6.284); ctx.stroke();
+        break; }
+      case "QuietCommons": { // Moss chapel ring + bell-post.
+        ctx.strokeStyle = "rgba(46,139,87,0.55)"; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.arc(x, y, 110, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = "rgba(46,139,87,0.3)"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, 82, 0, 6.284); ctx.stroke();
+        ctx.strokeStyle = "#5a4a3a"; ctx.lineWidth = 6; // bell-post
+        ctx.beginPath(); ctx.moveTo(x, y + 20); ctx.lineTo(x, y - 90); ctx.moveTo(x - 26, y - 84); ctx.lineTo(x + 26, y - 84); ctx.stroke();
+        ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 4; // small bell
+        ctx.beginPath(); ctx.moveTo(x, y - 84); ctx.lineTo(x, y - 70); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, y - 62, 9, Math.PI, 0); ctx.stroke();
+        break; }
+      case "OakChainStump": { // Colossal stump + golden chain into the sea.
+        ctx.fillStyle = "#5a3a1a";
+        ctx.beginPath(); ctx.arc(x, y, 64, 0, 6.284); ctx.fill();
+        ctx.fillStyle = "#3a2a12"; // heartwood
+        ctx.beginPath(); ctx.arc(x, y, 40, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3.5; // golden chain
+        ctx.beginPath();
+        for (let i = 0; i <= 16; i++) {
+          const cy = y + 30 + i * 16, cx = x + Math.sin(i * 0.9) * 10;
+          if (i === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy); }
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255,215,0,0.6)"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 74, 0, 6.284); ctx.stroke();
+        break; }
+      case "DucksSecondPond": { // Counterclockwise ripples.
+        ctx.fillStyle = "rgba(127,212,217,0.30)";
+        ctx.beginPath(); ctx.ellipse(x, y, 84, 62, 0, 0, 6.284); ctx.fill();
+        ctx.strokeStyle = "rgba(232,240,230,0.55)"; ctx.lineWidth = 2;
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath(); ctx.ellipse(x, y, 60 - i * 18, 44 - i * 13, 0, Math.PI * 0.4, Math.PI * 1.6); ctx.stroke(); }
+        break; }
+      case "MileZero": { // Rail bumper & plaque at the Fiery River Line origin.
+        ctx.strokeStyle = "#5a4a3a"; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(x - 110, y); ctx.lineTo(x - 8, y); ctx.moveTo(x - 110, y - 10); ctx.lineTo(x - 8, y - 10); ctx.stroke();
+        ctx.strokeStyle = "#6e5539"; ctx.lineWidth = 3;
+        for (let i = 0; i < 6; i++) {
+          const tx2 = x - 100 + i * 20;
+          ctx.beginPath(); ctx.moveTo(tx2, y - 16); ctx.lineTo(tx2, y + 6); ctx.stroke(); }
+        ctx.fillStyle = "#8a5a2b"; // bumper
+        ctx.fillRect(x - 10, y - 26, 14, 28);
+        ctx.fillStyle = "#b8a888"; ctx.fillRect(x - 14, y - 32, 22, 8);
+        ctx.fillStyle = "#d9c48a"; // plaque
+        ctx.fillRect(x + 16, y - 30, 54, 26);
+        ctx.strokeStyle = "#5a4a3a"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(x + 16, y - 30, 54, 26);
+        break; }
+    }
+  }
+
   _entities(ctx, entities, shake, state, now) {
     const sorted = [...entities].sort((a, b) => (ORDER[this._orderKind(a)] ?? 5) - (ORDER[this._orderKind(b)] ?? 5) || a.y - b.y);
     for (const e of sorted) {

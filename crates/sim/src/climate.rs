@@ -1,7 +1,7 @@
 //! Global carbon / temperature / climate event state machine
 //! (`DESIGN.md` §2.4 & §2.5).
 
-use green_tech_protocol::{ClimateEvent, ClimateStateDto};
+use green_tech_protocol::{ClimateEvent, ClimateStateDto, TownMood};
 
 use crate::config::*;
 use crate::rng::Fnv1a;
@@ -161,6 +161,11 @@ impl Climate {
             active_event: self.active_event,
             catastrophe_timer: self.catastrophe_timer.map(|t| (t * 10.0).round() / 10.0),
             net_carbon_rate: (self.net_rate * 100.0).round() / 100.0,
+            // Loop 2 (`09` §1.3): `World::snapshot_for` overwrites this with
+            // the live per-town moods from the TownDirector; the neutral
+            // default covers direct `to_dto` calls (tests, non-snapshot
+            // telemetry).
+            town_moods: [TownMood::Bloom; 8],
         }
     }
 }

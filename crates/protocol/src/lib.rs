@@ -1006,6 +1006,135 @@ impl QuestShrineKind {
 }
 
 // ---------------------------------------------------------------------------
+// Eight Towns, Five Landmarks & TownMood (09 §1.3, 09-LOOP-WORKFLOW Loop 2)
+// ---------------------------------------------------------------------------
+
+/// The eight fixed regional towns (`09` §1.3). Coordinates live inside the
+/// exact tile bands specified in `09` §1.3 across the 320×320 world.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum TownId {
+    KorenRootMarket,
+    MokrayaZvonnitsa,
+    RzhavayaVetka,
+    GromovoyOutpost,
+    BanyaBeloyBerezy,
+    KuryachyaKhromushka,
+    SolyanoyDvor,
+    UgolnoyePrilogie,
+}
+
+impl TownId {
+    pub const ALL: [TownId; 8] = [
+        TownId::KorenRootMarket,
+        TownId::MokrayaZvonnitsa,
+        TownId::RzhavayaVetka,
+        TownId::GromovoyOutpost,
+        TownId::BanyaBeloyBerezy,
+        TownId::KuryachyaKhromushka,
+        TownId::SolyanoyDvor,
+        TownId::UgolnoyePrilogie,
+    ];
+
+    pub const fn index(self) -> usize {
+        match self {
+            TownId::KorenRootMarket => 0,
+            TownId::MokrayaZvonnitsa => 1,
+            TownId::RzhavayaVetka => 2,
+            TownId::GromovoyOutpost => 3,
+            TownId::BanyaBeloyBerezy => 4,
+            TownId::KuryachyaKhromushka => 5,
+            TownId::SolyanoyDvor => 6,
+            TownId::UgolnoyePrilogie => 7,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            TownId::KorenRootMarket => "Koren' Root-Market",
+            TownId::MokrayaZvonnitsa => "Mokraya Zvonnitsa",
+            TownId::RzhavayaVetka => "Rzhavaya Vetka",
+            TownId::GromovoyOutpost => "Gromovoy Outpost",
+            TownId::BanyaBeloyBerezy => "Banya Beloy Berezy",
+            TownId::KuryachyaKhromushka => "Kuryach'ya Khromushka",
+            TownId::SolyanoyDvor => "Solyanoy Dvor",
+            TownId::UgolnoyePrilogie => "Ugol'noye Prilogie",
+        }
+    }
+
+    /// Inclusive `(tx_min, tx_max, ty_min, ty_max)` tile band (`09` §1.3).
+    pub const fn tile_band(self) -> (u16, u16, u16, u16) {
+        match self {
+            TownId::KorenRootMarket => (128, 142, 88, 100),
+            TownId::MokrayaZvonnitsa => (262, 276, 70, 84),
+            TownId::RzhavayaVetka => (96, 110, 282, 294),
+            TownId::GromovoyOutpost => (28, 42, 84, 98),
+            TownId::BanyaBeloyBerezy => (64, 76, 64, 76),
+            TownId::KuryachyaKhromushka => (132, 144, 168, 180),
+            TownId::SolyanoyDvor => (270, 282, 116, 128),
+            TownId::UgolnoyePrilogie => (96, 108, 140, 152),
+        }
+    }
+}
+
+/// The five named world landmarks (`09` §1.3).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub enum LandmarkId {
+    LanternCape,
+    QuietCommons,
+    OakChainStump,
+    DucksSecondPond,
+    MileZero,
+}
+
+impl LandmarkId {
+    pub const ALL: [LandmarkId; 5] = [
+        LandmarkId::LanternCape,
+        LandmarkId::QuietCommons,
+        LandmarkId::OakChainStump,
+        LandmarkId::DucksSecondPond,
+        LandmarkId::MileZero,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            LandmarkId::LanternCape => "The Lantern Cape",
+            LandmarkId::QuietCommons => "The Quiet Commons",
+            LandmarkId::OakChainStump => "The Oak-Chain Stump",
+            LandmarkId::DucksSecondPond => "The Duck's Second Pond",
+            LandmarkId::MileZero => "Mile-Zero",
+        }
+    }
+
+    /// Canonical `(tx, ty)` anchor tile (`09` §1.3).
+    pub const fn anchor_tile(self) -> (u16, u16) {
+        match self {
+            LandmarkId::LanternCape => (19, 19),
+            LandmarkId::QuietCommons => (176, 114),
+            LandmarkId::OakChainStump => (300, 160),
+            LandmarkId::DucksSecondPond => (150, 270),
+            LandmarkId::MileZero => (14, 300),
+        }
+    }
+}
+
+/// Dynamic regional mood per town (`09` §1.3), evaluated at 1 Hz.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize,
+)]
+pub enum TownMood {
+    #[default]
+    Bloom,
+    Weary,
+    Bracing,
+    Grieving,
+    Silent,
+}
+
+// ---------------------------------------------------------------------------
 // Wandering world NPCs — the 2 kinds (07 §1.1)
 // ---------------------------------------------------------------------------
 
@@ -1639,6 +1768,9 @@ pub struct ClimateStateDto {
     pub catastrophe_timer: Option<f32>,
     /// Net carbon rate (emissions minus sequestration) per second.
     pub net_carbon_rate: f32,
+    /// Dynamic regional mood of each of the 8 towns (`09` §1.3), evaluated at 1 Hz.
+    #[serde(default)]
+    pub town_moods: [TownMood; 8],
 }
 
 /// One viewport-culled entity in a 30 TPS `Snapshot`.
@@ -2610,6 +2742,7 @@ mod tests {
             active_event: ClimateEvent::AcidRain,
             catastrophe_timer: None,
             net_carbon_rate: -1.25,
+            town_moods: [TownMood::Bloom; 8],
         }
     }
 

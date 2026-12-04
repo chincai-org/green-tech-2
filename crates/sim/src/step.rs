@@ -7425,6 +7425,10 @@ impl World {
                 let (x, y) = ai_lumberjacks::spawn_position(&mut self.rng);
                 self.spawn_lumberjack(kind, x, y);
             }
+            // Loop 2 (`09` §1.3): per-town `TownMood` evaluation at 1 Hz — a
+            // pure function of the active climate event + world memory.
+            self.towns
+                .evaluate_moods(self.climate.active_event, &self.world_memory);
             // Catastrophe justice ledger (Erratum #3): accumulate each
             // player's standing structure emission share (Mortars count
             // double; walls/stations count their base share).
@@ -7812,6 +7816,11 @@ impl World {
                 .copied()
                 .unwrap_or(0) as u16);
 
+        let mut climate = self.climate.to_dto();
+        // Loop 2 (`09` §1.3): live per-town moods from the TownDirector
+        // (evaluated at 1 Hz in `step`).
+        climate.town_moods = self.towns.moods_array();
+
         Some(ServerMsg::Snapshot {
             tick: self.tick,
             last_input_seq: p.input_seq,
@@ -7853,7 +7862,7 @@ impl World {
                 discovered_shrines: p.discovered_shrines,
                 grove_resonance: self.grove_resonance_active(player_id),
             },
-            climate: self.climate.to_dto(),
+            climate,
             entities,
             projectiles,
             events: events.to_vec(),
