@@ -127,8 +127,8 @@ pub enum DirectorCommand {
     /// 0..=6 capstone band) for scripted audits of the six interlocking
     /// threads (`09` Part II, Loop 4).
     RaiseThread { thread: u8, level: u8 },
-    /// Advances a player's Loop-5/6 relic quest (`09` Part III,
-    /// relic_01..08) to a target stage (the final advance performs the
+    /// Advances a player's Loop-5/6/7 relic quest (`09` Part III,
+    /// relic_01..12) to a target stage (the final advance performs the
     /// full awakening: relic equip + `AlmanacDiscovery` + `RelicProc`).
     AdvanceRelicQuest {
         player_id: PlayerId,
@@ -1221,5 +1221,57 @@ mod tests {
                 stage: 1,
             })
             .is_err());
+    }
+
+    /// Loop 7 (`09` Part III): `AdvanceRelicQuest` stages and awakens the
+    /// Loop-7 relics (relic_09..12) through the same path.
+    #[test]
+    fn director_advance_relic_quest_loop7() {
+        let (mut w, pid) = world_with_human();
+        // Stage advance: the per-player stage machine (stage 1 writes
+        // without awakening).
+        for relic in [
+            RelicId::SingingBirchBark,
+            RelicId::UpsideDownAcorn,
+            RelicId::LightningJar,
+            RelicId::VodyanoyMirror,
+        ] {
+            w.apply_director(DirectorCommand::AdvanceRelicQuest {
+                player_id: pid,
+                relic,
+                stage: 1,
+            })
+            .unwrap();
+            assert!(!w.relic_quests.per_player[&pid].awakened(relic));
+        }
+        // The terminal awakenings: relic equip + events.
+        for relic in [
+            RelicId::SingingBirchBark,
+            RelicId::UpsideDownAcorn,
+            RelicId::LightningJar,
+            RelicId::VodyanoyMirror,
+        ] {
+            w.apply_director(DirectorCommand::AdvanceRelicQuest {
+                player_id: pid,
+                relic,
+                stage: 255,
+            })
+            .unwrap();
+            assert!(w.relic_quests.per_player[&pid].awakened(relic));
+        }
+        let events = w.step(&[]).events;
+        for entry in ["relic_09", "relic_10", "relic_11", "relic_12"] {
+            assert!(events.iter().any(|e| matches!(e,
+                GameEventDto::AlmanacDiscovery { entry_id, .. } if entry_id == entry)));
+        }
+        // Awakening swaps the 1-slot: the last awakened relic is held.
+        let eid = w.player(pid).unwrap().entity_id.unwrap();
+        let held = w
+            .entity(eid)
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { relic_frame, .. } => relic_frame.relic,
+                _ => None,
+            });
+        assert!(held.is_some());
     }
 }

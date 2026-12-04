@@ -413,6 +413,7 @@ impl World {
                 // else falls through to the Quest Shrine path (`06` §1.3).
                 if !ambient_npcs::handle_town_commune(self, player_id, shrine_id)
                     && !self.relic_quests_loop6_commune(player_id)
+                    && !self.relic_quests_loop7_commune(player_id)
                 {
                     let is_world_npc = self
                         .entity(shrine_id)
@@ -941,6 +942,9 @@ impl World {
                 // feeds the Stolen Lightning's echo (bot-inert, Q9-7; the
                 // raiser checks).
                 threads::raise_thread_for_human(self, player_id, threads::THREAD_LIGHTNING);
+                // Loop 7 (`09` Part III relic_09): a Gaia-Bloom parry on
+                // the beat at the triangle center awakens the choir.
+                self.relic_quests_on_parry(player_id, px, py);
                 // Q-4 Storm Stone hook (`06` §4.2): parries within 6 tiles
                 // of the stone count toward stage II.
                 let mut quests = std::mem::take(&mut self.quests);
@@ -1167,6 +1171,19 @@ impl World {
             TreeStage::Mature | TreeStage::AncientWorldTree | TreeStage::GoldenEcoShrine
         ) {
             self.emit_combo_discovery(player.player_id, 4);
+            // Loop 7 (`09` Part III relic_10): the domino-fell trunk's
+            // weather-matched shadow crossing the Lucky Stump disc
+            // claims the crossing (the fall direction is the trunk
+            // offset from the chopper).
+            if let Some(pe) = self
+                .players
+                .get(&player.player_id)
+                .and_then(|p| p.entity_id)
+                .and_then(|eid| self.entity(eid))
+            {
+                let (dx, dy) = (x - pe.x, y - pe.y);
+                self.relic_quests_on_domino_fell(player.player_id, x, y, dx, dy);
+            }
         }
         if stage == TreeStage::AncientWorldTree {
             if let Some(e) = self.entity_mut(tree_id) {
@@ -1371,6 +1388,9 @@ impl World {
         if let Some(p) = self.players.get_mut(&player_id) {
             p.energy -= ABILITY_ENERGY_COST as f32;
         }
+        // Loop 7 (`09` Part III relic_09): the cast is recorded for the
+        // Volt-Birch choir (beat window + phrase order + the duet).
+        self.relic_quests_on_ability_cast(player_id);
         // relic_04 (Echoing Acorn, 08 §2.1): ability cooldowns −2%.
         let relic04_cd_reduction = self
             .almanac_bonuses(player_id)
@@ -3076,6 +3096,10 @@ impl World {
                     // a toll payer within 3 tiles of the Ferryman's Post
                     // completes the delivery (the Witch's Toll awakening).
                     self.relic_quests_deliver_power_core(owner);
+                    // Loop 7 (`09` Part III relic_11): a core collected
+                    // within the StormStone 12-tile radius during Smog Haze
+                    // counts toward the tithe ledger.
+                    self.relic_quests_deliver_power_core_loop7(owner);
                     picked_up = true;
                     break;
                 }

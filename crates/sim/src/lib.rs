@@ -380,6 +380,10 @@ impl World {
         // Ferryman's Post and the defector Brute (entity allocations only;
         // every RNG stream stays byte-untouched).
         w.relic_quests_place_loop6_props();
+        // Loop 7 (`09` Part III relic_09..12): place the Volt-Birch
+        // triangle (entity allocations only; every RNG stream stays
+        // byte-untouched).
+        w.relic_quests_place_loop7_props();
         // The 18 ambient town NPCs + 8 Offering Bowls + 8 Whispering
         // Signposts (`09` §1.3–§1.4, Loop 3): placed from the already-placed
         // town centers (zero RNG draws, non-blocking neutral bodies).
@@ -778,6 +782,11 @@ impl World {
         // Yava-Tree's tile during its Seed-moment catches the seed.
         if let Some(pid) = owner {
             self.relic_quests_on_sapling_planted_loop6(pid, tx, ty, id);
+        }
+        // Loop 7 (`09` Part III relic_10): a human sapling planted on the
+        // cleared crossing tile pops the Upside-Down Acorn.
+        if let Some(pid) = owner {
+            self.relic_quests_on_sapling_planted_loop7(pid, tx, ty);
         }
         Some(id)
     }
@@ -1532,6 +1541,13 @@ impl World {
                 x,
                 y,
             });
+            // Loop 7 (`09` Part III relic_12): a drop within 8 tiles of
+            // the Whirlpool sinks into the pool instead of landing.
+            self.relic_quests_on_relic_dropped(x, y, relic);
+            // Loop 7 (`09` Part III relic_12 climax): a voluntary drop
+            // after standing still on the reflection 10 beats awakens
+            // the Mirror.
+            self.relic_quests_on_voluntary_drop(player_id, Some(relic));
             Some(relic)
         } else if let Some(e) = self.entity(eid) {
             if let EntityBody::Sprout { relic_frame, .. } = &e.body {

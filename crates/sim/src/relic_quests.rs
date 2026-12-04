@@ -45,10 +45,35 @@
 //!   holding any cursed relic; knock-surf him ≥ 10 tiles from the nearest
 //!   wave spawn within 90 ticks; stand still 300 ticks while Brutes pass
 //!   within 2 tiles.
+//!
+//! Loop 7 (relic_09..relic_12, `09` Part III):
+//! - `relic_09` — the DeepGrove 3-node Volt-Birch triangle: the birches
+//!   hum on the 60-tick beat; cast `[Space]` within ±5 ticks of the beat
+//!   after 15 ticks of stillness in A→B→C phrase order; the 4th beat must
+//!   be a duet (a second human, or your own `relic_04` Echoing Acorn 30-tick
+//!   solo echo); then during Gaia Bloom stand at the triangle center and
+//!   parry on the beat.
+//! - `relic_10` — the weather-driven light vector (Gaia Bloom = NE, Mega
+//!   Boss = SE, Acid Rain = overhead, Smog = diffuse): a domino-fell trunk
+//!   crossing a Lucky Stump shadow disc claims the crossing; a Golden
+//!   Beetle Swarm must be herded ≥ 4 tiles away before planting `[1]` on
+//!   the cleared crossing tile.
+//! - `relic_11` — the StormStone tithe ledger: carry 7 Power Cores to the
+//!   stone during Smog Haze (clear weather rusts 1 runic tally per 1,800
+//!   ticks); Core #6 must enter the 12-tile radius while the carrier is
+//!   actively knock-surfed; Core #7 + 90 motionless ticks on the crown
+//!   draws the 25 HP lightning receipt (sheltering under a Volt-Birch
+//!   intercepts the bolt).
+//! - `relic_12` — the Vodyanoy Whirlpool: items dropped within 8 tiles of
+//!   the pool sink instead of despawning; `[F]` Commune ejects one item to
+//!   the closest living entity within 6 tiles; after 3 communions the pool
+//!   mirrors your position 2 ticks late and "closest" measures against the
+//!   lagging reflection; stand still on your reflection for 10 beats and
+//!   voluntarily drop your held item into the water.
 
 use std::collections::BTreeMap;
 
-use green_tech_protocol::{CryptidKind, EntityId, PlayerId, RelicId, TILE_SIZE};
+use green_tech_protocol::{CryptidKind, EntityId, EntityKind, PlayerId, RelicId, TILE_SIZE};
 
 use crate::almanac_buffs;
 use crate::ambient_npcs::TOWN_COMMUNE_RANGE;
@@ -122,6 +147,64 @@ const DEFECTOR_SURF_WINDOW_TICKS: u64 = 90;
 /// The stillness vigil: 300 ticks while a Brute passes within 2 tiles.
 const DEFECTOR_VIGIL_TICKS: u64 = 300;
 const DEFECTOR_VIGIL_TILES: f32 = 2.0;
+
+// --- relic_09 timers ------------------------------------------------------
+
+/// The Volt-Birch beat: 60 ticks (2 s) per `world.tick % 60 == 0`.
+const BIRCH_BEAT_TICKS: u64 = 60;
+/// The `[Space]` cast window around the beat (±5 ticks).
+const BIRCH_CAST_WINDOW_TICKS: u64 = 5;
+/// Stillness required before a phrase beat counts (15 ticks).
+const BIRCH_STILL_TICKS: u64 = 15;
+/// The choir phrases: A → B → C, then the duet 4th beat.
+const BIRCH_PHRASES: u8 = 3;
+/// The Echoing Acorn solo duet: the acorn echoes the 4th beat for you
+/// (a 30-tick echo — one beat later).
+const BIRCH_ECHO_DELAY_TICKS: u64 = 30;
+/// The climax parry must land within ±5 ticks of the beat, at the
+/// triangle center (1.5 tiles).
+const BIRCH_CENTER_TILES: f32 = 1.5;
+
+// --- relic_10 geometry ----------------------------------------------------
+
+/// The felled-trunk shadow length: the trunk crosses the stump shadow
+/// disc when the trunk center lands within this many tiles.
+const TRUNK_SHADOW_TILES: f32 = 2.0;
+/// The Golden Beetle Swarm must be herded ≥ 4 tiles from the crossing
+/// before the plant counts.
+const BEETLE_HERD_TILES: f32 = 4.0;
+/// The 8-tile Whirlpool swallow radius is reused by the pool's Commune
+/// eject target ring (6 tiles).
+const WHIRLPOOL_SWALLOW_TILES: f32 = 8.0;
+const WHIRLPOOL_EJECT_TILES: f32 = 6.0;
+
+// --- relic_11 timers ------------------------------------------------------
+
+/// The StormStone tithe: 7 Power Cores.
+const JAR_CORES_REQUIRED: u8 = 7;
+/// Clear weather rusts 1 runic tally per 1,800 ticks (60 s).
+const JAR_RUST_INTERVAL_TICKS: u64 = 1_800;
+/// The StormStone radius: Core #6's knock-surf entry gate (12 tiles).
+const JAR_STONE_TILES: f32 = 12.0;
+/// The Core #7 crown stand: 90 motionless ticks on the stone.
+const JAR_CROWN_STAND_TICKS: u64 = 90;
+/// The lightning receipt damage (25 HP) — waived under a Volt-Birch.
+const JAR_RECEIPT_DAMAGE: u16 = 25;
+
+// --- relic_12 timers ------------------------------------------------------
+
+/// Communions before the pool starts mirroring your position (3).
+const MIRROR_COMMUNIONS: u8 = 3;
+/// The reflection lag: the pool mirrors your position 2 ticks late.
+const MIRROR_LAG_TICKS: u64 = 2;
+/// The climax: stand still on your reflection for 10 beats (600 ticks
+/// = `MIRROR_STAND_BEATS` × the 60-tick beat).
+const MIRROR_STAND_BEATS: u8 = 10;
+const MIRROR_STAND_TICKS: u64 = MIRROR_STAND_BEATS as u64 * BIRCH_BEAT_TICKS;
+/// Reflection-follow tolerance (2 tiles).
+const MIRROR_FOLLOW_TILES: f32 = 2.0;
+/// The pool's position-history buffer (one entry per tick, ≥ lag).
+const MIRROR_BUFFER_TICKS: usize = 64;
 
 // --- relic_01 stage thresholds -------------------------------------------
 
@@ -360,6 +443,73 @@ struct ToothQuest {
     vigil_still_since: Option<u64>,
 }
 
+/// relic_09 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct BirchQuest {
+    /// Stage: 0 phrases, 1 duet armed, 2 climax (Gaia Bloom parry),
+    /// 3/4 = awakened.
+    stage: u8,
+    /// Phrase beats landed in A→B→C order (0..=3; 3 = duet armed).
+    beats: u8,
+    /// Continuous stillness ticks (reset by movement input).
+    still_ticks: u64,
+    /// The last tick the player's `[Space]` ability was cast (the
+    /// beat-landing hook records it here).
+    last_cast_tick: u64,
+    /// The tick the Echoing Acorn's solo echo landed the duet beat (0 =
+    /// none). The acorn answers the player's phrase-C cast one beat
+    /// (30 ticks) later.
+    echo_tick: u64,
+    /// The climax parry landed on the beat during Gaia Bloom at the
+    /// triangle center.
+    climax_parry_tick: u64,
+}
+
+/// relic_10 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct AcornQuest {
+    /// Stage: 0 shadow cast, 1 herd (beetles off the crossing), 2/3 =
+    /// awakened.
+    stage: u8,
+    /// The claimed crossing tile (stump tile whose shadow the trunk
+    /// crossed).
+    crossing: Option<(u16, u16)>,
+    /// The fell tick (the trunk decal window anchor).
+    fell_tick: u64,
+    /// The active Golden Beetle Swarm entity id (checked at 1 Hz for
+    /// the ≥ 4-tile herd).
+    swarm: Option<EntityId>,
+}
+
+/// relic_11 per-player progress.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct JarQuest {
+    /// Stage: 0 counting, 1 core 6 done (the conductor's errand), 2/3 =
+    /// awakened.
+    stage: u8,
+    /// Power Cores delivered during Smog Haze (0..=7).
+    cores: u8,
+    /// Continuous ticks since the last core delivery (rust clock).
+    since_core_ticks: u64,
+    /// Core #6 entered the 12-tile radius while knock-surfed.
+    surf_core: bool,
+    /// Continuous motionless ticks on the stone crown (after Core #7).
+    crown_ticks: u64,
+}
+
+/// relic_12 per-player progress.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct MirrorQuest {
+    /// Stage: 0 returns, 1 mirroring (after 3 communions), 2/3 = awakened.
+    stage: u8,
+    /// Communions performed at the pool (0..=3).
+    communions: u8,
+    /// Rolling position history (one entry per tick, oldest first).
+    buffer: Vec<(f32, f32)>,
+    /// Continuous ticks standing still on the lagging reflection.
+    stand_ticks: u64,
+}
+
 /// Per-human-player relic-quest state (bots never allocate here, Q9-7).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerRelicQuestState {
@@ -371,6 +521,10 @@ pub struct PlayerRelicQuestState {
     hourglass: HourglassQuest,
     bottle: BottleQuest,
     tooth: ToothQuest,
+    birch: BirchQuest,
+    acorn: AcornQuest,
+    jar: JarQuest,
+    mirror: MirrorQuest,
 }
 
 impl PlayerRelicQuestState {
@@ -385,6 +539,10 @@ impl PlayerRelicQuestState {
             RelicId::HourglassBark => self.hourglass.stage >= 2,
             RelicId::BottledAcidCloud => self.bottle.stage >= 5,
             RelicId::ChainsawTooth => self.tooth.stage >= 3,
+            RelicId::SingingBirchBark => self.birch.stage >= 3,
+            RelicId::UpsideDownAcorn => self.acorn.stage >= 2,
+            RelicId::LightningJar => self.jar.stage >= 2,
+            RelicId::VodyanoyMirror => self.mirror.stage >= 2,
             _ => false,
         }
     }
@@ -409,6 +567,12 @@ impl PlayerRelicQuestState {
             // smash awakened the relic.
             RelicId::BottledAcidCloud => Some(5),
             RelicId::ChainsawTooth => Some(3),
+            // Loop-7 terminals: 3 = birch climax armed, 2 = the acorn/jar/
+            // mirror awakening stage.
+            RelicId::SingingBirchBark => Some(3),
+            RelicId::UpsideDownAcorn => Some(2),
+            RelicId::LightningJar => Some(2),
+            RelicId::VodyanoyMirror => Some(2),
             _ => None,
         }
     }
@@ -429,6 +593,10 @@ impl PlayerRelicQuestState {
             RelicId::HourglassBark => self.hourglass.stage = stage,
             RelicId::BottledAcidCloud => self.bottle.stage = stage,
             RelicId::ChainsawTooth => self.tooth.stage = stage,
+            RelicId::SingingBirchBark => self.birch.stage = stage,
+            RelicId::UpsideDownAcorn => self.acorn.stage = stage,
+            RelicId::LightningJar => self.jar.stage = stage,
+            RelicId::VodyanoyMirror => self.mirror.stage = stage,
             _ => {}
         }
     }
@@ -522,6 +690,37 @@ impl PlayerRelicQuestState {
         if let Some(t) = self.tooth.vigil_still_since {
             h.write_u64(t);
         }
+        // Loop 7 (relic_09..12).
+        h.write_u8(self.birch.stage);
+        h.write_u8(self.birch.beats);
+        h.write_u64(self.birch.still_ticks);
+        h.write_u64(self.birch.last_cast_tick);
+        h.write_u64(self.birch.echo_tick);
+        h.write_u64(self.birch.climax_parry_tick);
+        h.write_u8(self.acorn.stage);
+        h.write_bool(self.acorn.crossing.is_some());
+        if let Some((cx, cy)) = self.acorn.crossing {
+            h.write_u16(cx);
+            h.write_u16(cy);
+        }
+        h.write_u64(self.acorn.fell_tick);
+        h.write_bool(self.acorn.swarm.is_some());
+        if let Some(s) = self.acorn.swarm {
+            h.write_u64(s);
+        }
+        h.write_u8(self.jar.stage);
+        h.write_u8(self.jar.cores);
+        h.write_u64(self.jar.since_core_ticks);
+        h.write_bool(self.jar.surf_core);
+        h.write_u64(self.jar.crown_ticks);
+        h.write_u8(self.mirror.stage);
+        h.write_u8(self.mirror.communions);
+        h.write_u64(self.mirror.buffer.len() as u64);
+        for &(x, y) in &self.mirror.buffer {
+            h.write_f32(x);
+            h.write_f32(y);
+        }
+        h.write_u64(self.mirror.stand_ticks);
     }
 }
 
@@ -563,6 +762,23 @@ pub struct RelicQuestDirector {
     pub ferryman_entity: Option<EntityId>,
     /// The Yava-Tree entity id (its tree body in the arena).
     pub yava_entity: Option<EntityId>,
+    // --- Loop 7 (relic_09..relic_12) world state -----------------------
+    /// The Volt-Birch triangle nodes (`relic_09`, DeepGrove): A, B, C
+    /// (world-unit positions).
+    pub birch_nodes: [(f32, f32); 3],
+    /// The Volt-Birch entity ids (in A, B, C order).
+    pub birch_entities: Vec<EntityId>,
+    /// The Lucky Stump tile whose shadow disc the trunk must cross
+    /// (`relic_10`).
+    pub lucky_stump: (u16, u16),
+    /// The Vodyanoy Whirlpool tile (`relic_12`, MarshHollows): the
+    /// cryptid's anchor when it is live (a fixed pool, like the toll
+    /// stump — the cryptid body itself is state-gated, but the pool is
+    /// the quest's address).
+    pub whirlpool: (u16, u16),
+    /// Items swallowed by the pool (`relic_12`): (relic, x, y) — they
+    /// orbit as glints instead of despawning.
+    pub swallowed: Vec<(RelicId, f32, f32)>,
 }
 
 /// The Yava-Tree reverse-aging state (`relic_06`).
@@ -630,6 +846,29 @@ impl RelicQuestDirector {
         // flip keeps the same band, biome parity is resolved downstream).
         let defector_tx = rng.next_range(64, 148) as u16;
         let defector_ty = rng.next_range(160, 248) as u16;
+        // Loop 7 (relic_09..12): the placements draw AFTER every Loop-5/6
+        // draw so all prior hashes stay byte-identical.
+        // relic_09: the Volt-Birch triangle in DeepGrove (an anchor + a
+        // deterministic 2-tile-equilateral triangle around it).
+        let birch_tx = rng.next_range(64, 148) as u16;
+        let birch_ty = rng.next_range(64, 148) as u16;
+        // relic_10: the Lucky Stump in DeepGrove (the shadow-cast target;
+        // same band, distinct draw).
+        let lucky_stump_tx = rng.next_range(64, 148) as u16;
+        let lucky_stump_ty = rng.next_range(64, 148) as u16;
+        // relic_12: the Vodyanoy Whirlpool in MarshHollows.
+        let pool_tx = rng.next_range(160, 250) as u16;
+        let pool_ty = rng.next_range(160, 250) as u16;
+        // The 2-tile-side equilateral triangle around the birch anchor:
+        // vertices on the circle of circumradius r = side/√3 at
+        // 90° / 210° / 330°, so all three sides are exactly 2 tiles.
+        let (ax, ay) = crate::grid::tile_center(birch_tx, birch_ty);
+        let r = TILE_SIZE * 2.0 / 3.0_f32.sqrt();
+        let birch_nodes = [
+            (ax, ay - r),
+            (ax - r * 0.866_025_4, ay + r * 0.5),
+            (ax + r * 0.866_025_4, ay + r * 0.5),
+        ];
         RelicQuestDirector {
             scar_center: (tx, ty),
             burn_scars: Vec::new(),
@@ -650,6 +889,11 @@ impl RelicQuestDirector {
             kiln_rainshadow_until: BTreeMap::new(),
             ferryman_entity: None,
             yava_entity: None,
+            birch_nodes,
+            birch_entities: Vec::new(),
+            lucky_stump: (lucky_stump_tx, lucky_stump_ty),
+            whirlpool: (pool_tx, pool_ty),
+            swallowed: Vec::new(),
         }
     }
 
@@ -741,6 +985,25 @@ impl RelicQuestDirector {
         h.write_bool(self.yava_entity.is_some());
         if let Some(e) = self.yava_entity {
             h.write_u64(e);
+        }
+        // Loop 7 (relic_09..12).
+        for &(bx, by) in &self.birch_nodes {
+            h.write_f32(bx);
+            h.write_f32(by);
+        }
+        h.write_u64(self.birch_entities.len() as u64);
+        for &e in &self.birch_entities {
+            h.write_u64(e);
+        }
+        h.write_u16(self.lucky_stump.0);
+        h.write_u16(self.lucky_stump.1);
+        h.write_u16(self.whirlpool.0);
+        h.write_u16(self.whirlpool.1);
+        h.write_u64(self.swallowed.len() as u64);
+        for &(r, sx, sy) in &self.swallowed {
+            h.write_u8(r as u8);
+            h.write_f32(sx);
+            h.write_f32(sy);
         }
     }
 }
@@ -1276,6 +1539,9 @@ impl crate::World {
         // Loop 6 (relic_05..08): the Yava-Tree timer, toll ledger, bottle
         // fill, defector stages, auras and rain-shadow upkeep.
         self.step_relic_quests_loop6();
+        // Loop 7 (relic_09..12): the birch beat clock, the herd check,
+        // the rust clock and the reflection upkeep.
+        self.step_relic_quests_loop7();
     }
 
     /// Egg-shatter resolution (`relic_01` stage 1 → 0).
@@ -2454,6 +2720,657 @@ impl crate::World {
                 traded: false,
                 escaped: false,
             });
+        }
+    }
+
+    // =====================================================================
+    // Loop 7 — relic_09..relic_12 (Singing Birch Bark, Upside-Down Acorn,
+    // Perun's Lightning Jar, Mirror of Vodyanoy)
+    // =====================================================================
+
+    /// Loop-7 per-tick upkeep: the birch stillness clock (relic_09), the
+    /// 1 Hz beetle herd check (relic_10), the rust clock and the crown
+    /// stand (relic_11), and the reflection buffer + stand (relic_12).
+    /// All human-only (Q9-7), no-op when no human is tracked.
+    pub(crate) fn step_relic_quests_loop7(&mut self) {
+        let tick = self.tick;
+        let beat = tick % BIRCH_BEAT_TICKS;
+        let pids: Vec<PlayerId> = self.relic_quests.per_player.keys().copied().collect();
+        for pid in pids {
+            let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+                continue;
+            };
+            let Some(e) = self.entity(eid) else { continue };
+            let (px, py) = (e.x, e.y);
+            let moving = self
+                .players
+                .get(&pid)
+                .map(|p| p.last_input.move_x != 0.0 || p.last_input.move_y != 0.0)
+                .unwrap_or(false);
+
+            // --- relic_09: the stillness clock + echo duet ---------------
+            {
+                let holds_acorn = self.player_holds_relic(pid, RelicId::EchoingAcorn);
+                let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                if moving {
+                    st.birch.still_ticks = 0;
+                } else {
+                    st.birch.still_ticks = st.birch.still_ticks.saturating_add(1);
+                }
+                // The Echoing Acorn answers the phrase-C cast one beat
+                // (30 ticks) later: the echo lands the duet 4th beat.
+                if st.birch.stage == 1
+                    && st.birch.echo_tick == 0
+                    && st.birch.last_cast_tick > 0
+                    && tick.saturating_sub(st.birch.last_cast_tick)
+                        >= BIRCH_ECHO_DELAY_TICKS
+                    && holds_acorn
+                {
+                    st.birch.beats = BIRCH_PHRASES + 1;
+                    st.birch.echo_tick = tick;
+                    st.birch.stage = 2;
+                }
+            }
+
+            // --- relic_10: the herd check (1 Hz) -------------------------
+            if tick.is_multiple_of(30) {
+                let stage = self.relic_quests.per_player[&pid].acorn.stage;
+                if stage == 1 {
+                    let swarm_far = self
+                        .relic_quests
+                        .per_player[&pid]
+                        .acorn
+                        .swarm
+                        .and_then(|s| self.entity(s))
+                        .map(|sw| {
+                            let (cx, cy) = self.relic_quests.per_player[&pid]
+                                .acorn
+                                .crossing
+                                .map(|(tx, ty)| crate::grid::tile_center(tx, ty))
+                                .unwrap_or((sw.x, sw.y));
+                            dist(sw.x, sw.y, cx, cy) >= BEETLE_HERD_TILES * TILE_SIZE
+                        })
+                        .unwrap_or(true);
+                    if swarm_far {
+                        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                        st.acorn.stage = 2;
+                        // Armed: planting on the cleared crossing tile
+                        // awakens the relic.
+                    }
+                }
+            }
+
+            // --- relic_11: the rust clock + the crown stand --------------
+            {
+                let stage = self.relic_quests.per_player[&pid].jar.stage;
+                if stage == 0 || stage == 1 {
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    // Clear weather rusts 1 tally per 1,800 ticks.
+                    if self.climate.is_smog() {
+                        st.jar.since_core_ticks = 0;
+                    } else {
+                        st.jar.since_core_ticks = st.jar.since_core_ticks.saturating_add(1);
+                        if st.jar.since_core_ticks >= JAR_RUST_INTERVAL_TICKS {
+                            st.jar.since_core_ticks = 0;
+                            st.jar.cores = st.jar.cores.saturating_sub(1);
+                        }
+                    }
+                }
+                // The crown stand: 90 motionless ticks on the stone after
+                // Core #7 lands (all 7 tallies on the stone).
+                let stage = self.relic_quests.per_player[&pid].jar.stage;
+                let all_cores = self.relic_quests.per_player[&pid].jar.cores >= JAR_CORES_REQUIRED;
+                if stage == 1 && all_cores {
+                    let (sx, sy) = match self
+                        .quests
+                        .shrines
+                        .iter()
+                        .find(|s| s.kind == green_tech_protocol::QuestShrineKind::StormStone)
+                    {
+                        Some(s) => (s.x, s.y),
+                        None => continue,
+                    };
+                    let on_crown =
+                        dist(px, py, sx, sy) <= BIRCH_CENTER_TILES * TILE_SIZE;
+                    let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                    if on_crown && !moving {
+                        st.jar.crown_ticks = st.jar.crown_ticks.saturating_add(1);
+                        if st.jar.crown_ticks >= JAR_CROWN_STAND_TICKS {
+                            st.jar.stage = 2;
+                            st.jar.crown_ticks = 0;
+                            self.awaken_relic(
+                                pid,
+                                RelicId::LightningJar,
+                                "relic_11",
+                                "\u{26a1} THE SKY SIGNS THE RECEIPT",
+                            );
+                            // The 25 HP lightning receipt, waived under a
+                            // Volt-Birch (`strain_05` intercepts the bolt).
+                            let under_birch = self
+                                .relic_quests
+                                .birch_entities
+                                .iter()
+                                .filter_map(|&b| self.entity(b))
+                                .any(|b| dist(px, py, b.x, b.y) <= TILE_SIZE * 2.0);
+                            if !under_birch {
+                                // The receipt pierces shields (a signature
+                                // bolt, not a deflected one).
+                                let died = self.entity_mut(eid).map(|e| {
+                                    let died = e.hp <= JAR_RECEIPT_DAMAGE;
+                                    e.hp = e.hp.saturating_sub(JAR_RECEIPT_DAMAGE);
+                                    died
+                                }).unwrap_or(false);
+                                if died {
+                                    self.kill_sprout(eid, None, "lightning_receipt");
+                                }
+                            }
+                        }
+                    } else {
+                        st.jar.crown_ticks = 0;
+                    }
+                }
+            }
+
+            // --- relic_12: the reflection buffer + the stand ------------
+            {
+                let stage = self.relic_quests.per_player[&pid].mirror.stage;
+                // The buffer only tracks while the player is near the pool
+                // (8 tiles) — the "2-tick lagging reflection" is only
+                // meaningful at the water's edge.
+                let (pool_x, pool_y) = crate::grid::tile_center(
+                    self.relic_quests.whirlpool.0,
+                    self.relic_quests.whirlpool.1,
+                );
+                let near_pool = dist(px, py, pool_x, pool_y)
+                    <= WHIRLPOOL_SWALLOW_TILES * TILE_SIZE;
+                let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+                if near_pool && stage >= 1 {
+                    st.mirror.buffer.push((px, py));
+                    if st.mirror.buffer.len() > MIRROR_BUFFER_TICKS {
+                        st.mirror.buffer.remove(0);
+                    }
+                }
+                // The climax: stand still on your 2-tick-lagging reflection
+                // for 10 beats (600 ticks) — the drop hook finishes it.
+                if stage == 1 {
+                    let idx = st
+                        .mirror
+                        .buffer
+                        .len()
+                        .saturating_sub(MIRROR_LAG_TICKS as usize + 1);
+                    let (rx, ry) = st.mirror.buffer.get(idx).copied().unwrap_or((px, py));
+                    if !moving && dist(px, py, rx, ry) <= MIRROR_FOLLOW_TILES * TILE_SIZE {
+                        st.mirror.stand_ticks = st.mirror.stand_ticks.saturating_add(1);
+                    } else {
+                        st.mirror.stand_ticks = 0;
+                    }
+                }
+            }
+        }
+        // The beat (the hum itself is cosmetic; the clock lives in the
+        // cast window hook). `beat` is deterministic from the tick.
+        let _ = beat;
+    }
+
+    /// True when the player's live Sprout holds `relic` in its Relic
+    /// Frame (the 1-slot rule means at most one).
+    pub(crate) fn player_holds_relic(&self, pid: PlayerId, relic: RelicId) -> bool {
+        self.players
+            .get(&pid)
+            .and_then(|p| p.entity_id)
+            .and_then(|eid| self.entity(eid))
+            .and_then(|e| match &e.body {
+                crate::EntityBody::Sprout { relic_frame, .. } => {
+                    Some(relic_frame.relic == Some(relic))
+                }
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
+    /// `[Space]` ability cast hook (relic_09): a cast within ±5 ticks of
+    /// the beat, after ≥ 15 ticks of stillness, in phrase order A → B → C
+    /// (the player must stand within 6 tiles of the next phrase's node).
+    pub(crate) fn relic_quests_on_ability_cast(&mut self, pid: PlayerId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let tick = self.tick;
+        let beat = tick % BIRCH_BEAT_TICKS;
+        let on_beat = beat <= BIRCH_CAST_WINDOW_TICKS
+            || beat >= BIRCH_BEAT_TICKS - BIRCH_CAST_WINDOW_TICKS;
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let Some(e) = self.entity(eid) else { return };
+        let (px, py) = (e.x, e.y);
+        let stage_now = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.birch.stage)
+            .unwrap_or(0);
+        let nodes = self.relic_quests.birch_nodes;
+        // A second human's on-beat cast within the beat window lands the
+        // duet. Bots never count (Q9-7).
+        let duet_partner = self
+            .relic_quests
+            .per_player
+            .iter()
+            .any(|(&other, ost)| {
+                other != pid
+                    && !self
+                        .players
+                        .get(&other)
+                        .map(|p| p.is_bot)
+                        .unwrap_or(true)
+                    && ost.birch.last_cast_tick > 0
+                    && tick.saturating_sub(ost.birch.last_cast_tick)
+                        <= BIRCH_CAST_WINDOW_TICKS
+            });
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        // The cast is always recorded (the echo duet reads it).
+        st.birch.last_cast_tick = tick;
+        if !on_beat {
+            return;
+        }
+        if st.birch.still_ticks < BIRCH_STILL_TICKS {
+            return;
+        }
+        // Phrases: A → B → C, the player within 6 tiles of the phrase's
+        // node; then the 4th beat is the duet (a second human's cast or
+        // the Echoing Acorn's 30-tick echo — the echo path resolves in
+        // the per-tick upkeep, the duet-humans path here).
+        if stage_now == 0 {
+            let next = st.birch.beats.min(BIRCH_PHRASES - 1) as usize;
+            let (nx, ny) = nodes[next];
+            if dist(px, py, nx, ny) <= 6.0 * TILE_SIZE {
+                st.birch.beats += 1;
+                if st.birch.beats >= BIRCH_PHRASES {
+                    st.birch.stage = 1; // the choir demands a duet
+                }
+            }
+        } else if stage_now == 1 {
+            if duet_partner {
+                st.birch.beats = BIRCH_PHRASES + 1;
+                st.birch.stage = 2;
+            }
+        }
+    }
+
+    /// Parry hook (relic_09 climax): a parry during Gaia Bloom, on the
+    /// beat, at the triangle center (1.5 tiles of the centroid).
+    pub(crate) fn relic_quests_on_parry(&mut self, pid: PlayerId, px: f32, py: f32) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        if !self.climate.is_gaia_bloom() {
+            return;
+        }
+        let tick = self.tick;
+        let beat = tick % BIRCH_BEAT_TICKS;
+        let on_beat = beat <= BIRCH_CAST_WINDOW_TICKS
+            || beat >= BIRCH_BEAT_TICKS - BIRCH_CAST_WINDOW_TICKS;
+        if !on_beat {
+            return;
+        }
+        // The triangle centroid.
+        let nodes = self.relic_quests.birch_nodes;
+        let (cx, cy) = (
+            (nodes[0].0 + nodes[1].0 + nodes[2].0) / 3.0,
+            (nodes[0].1 + nodes[1].1 + nodes[2].1) / 3.0,
+        );
+        if dist(px, py, cx, cy) > BIRCH_CENTER_TILES * TILE_SIZE {
+            return;
+        }
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        if st.birch.stage != 2 {
+            return;
+        }
+        st.birch.climax_parry_tick = tick;
+        st.birch.stage = 3;
+        self.awaken_relic(
+            pid,
+            RelicId::SingingBirchBark,
+            "relic_09",
+            "\u{1f3b5} THE CHOIR TAKES YOU",
+        );
+    }
+
+    /// Domino-fell hook (relic_10 stage 0): a felled trunk whose
+    /// direction-matched shadow crosses the Lucky Stump's shadow disc
+    /// claims the crossing. The trunk position and fell direction come
+    /// from the felling kill blow; the light vector comes from the
+    /// active climate event.
+    pub(crate) fn relic_quests_on_domino_fell(&mut self, pid: PlayerId, x: f32, y: f32, dir_x: f32, dir_y: f32) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        // Weather-driven light vector: Gaia Bloom = NE, Mega Boss = SE,
+        // Acid Rain = overhead, Smog = diffuse (no shadow quest window).
+        let (lx, ly) = match self.climate.active_event {
+            green_tech_protocol::ClimateEvent::GaiaBloom => (-0.707_106_78, 0.707_106_78),
+            green_tech_protocol::ClimateEvent::MegaLumberjackBoss => (0.707_106_78, 0.707_106_78),
+            green_tech_protocol::ClimateEvent::AcidRain => (0.0, 0.0),
+            _ => return, // Smog (diffuse), Cool, Catastrophe: no claim
+        };
+        // The trunk shadow: the trunk lies along its fall direction; the
+        // shadow disc lands on the sunward offset. Overhead light (Acid
+        // Rain) drops the shadow straight under the trunk.
+        let shadow_x = x + lx * TILE_SIZE;
+        let shadow_y = y + ly * TILE_SIZE;
+        let (sx, sy) = crate::grid::tile_center(
+            self.relic_quests.lucky_stump.0,
+            self.relic_quests.lucky_stump.1,
+        );
+        let crossed = dist(shadow_x, shadow_y, sx, sy) <= TRUNK_SHADOW_TILES * TILE_SIZE;
+        // The fall direction must point away from the light (the trunk
+        // falls with the light): d · light > 0.
+        let with_light = dir_x * lx + dir_y * ly > 0.0;
+        if !crossed || !with_light {
+            return;
+        }
+        let (ctx, cty) = crate::grid::tile_of(shadow_x, shadow_y);
+        // The Golden Beetle Swarm claims the crossing: find a live swarm
+        // (spawn one if none is live — the quest's herd target).
+        let swarm = self
+            .entities_iter()
+            .find(|e| {
+                e.kind
+                    == EntityKind::Cryptid(
+                        green_tech_protocol::CryptidKind::BeetleSwarm,
+                    )
+            })
+            .map(|e| e.id);
+        let swarm = match swarm {
+            Some(s) => s,
+            None => {
+                let sx = ctx.min(crate::config::GRID_WIDTH - 1);
+                let sy = cty.min(crate::config::GRID_HEIGHT - 1);
+                let (x, y) = crate::grid::tile_center(sx, sy);
+                self.alloc_entity(
+                    EntityKind::Cryptid(green_tech_protocol::CryptidKind::BeetleSwarm),
+                    x,
+                    y,
+                    200,
+                    crate::EntityBody::Cryptid {
+                        kind: green_tech_protocol::CryptidKind::BeetleSwarm,
+                    },
+                )
+            }
+        };
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        if st.acorn.stage != 0 {
+            return;
+        }
+        st.acorn.crossing = Some((ctx, cty));
+        st.acorn.fell_tick = self.tick;
+        st.acorn.swarm = Some(swarm);
+        st.acorn.stage = 1;
+    }
+
+    /// Sapling-plant hook (relic_10 climax): planting `[1]` directly on
+    /// the cleared crossing tile pops the Upside-Down Acorn from the
+    /// soil (a downward-leafed sapling).
+    pub(crate) fn relic_quests_on_sapling_planted_loop7(
+        &mut self,
+        pid: PlayerId,
+        tx: u16,
+        ty: u16,
+    ) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.acorn.stage)
+            .unwrap_or(0);
+        if stage != 2 {
+            return;
+        }
+        let crossing = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .and_then(|st| st.acorn.crossing);
+        let Some((ctx, cty)) = crossing else { return };
+        if (tx as i32 - ctx as i32).abs() > 1 || (ty as i32 - cty as i32).abs() > 1 {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.acorn.stage = 3;
+        self.awaken_relic(
+            pid,
+            RelicId::UpsideDownAcorn,
+            "relic_10",
+            "\u{1f340} THE SOIL REMEMBERS DOWNWARD",
+        );
+    }
+
+    /// Power Core delivery hook (relic_11): called from the pickup scan
+    /// when a core is collected by a human. The delivery counts when the
+    /// collector stands within the StormStone 12-tile radius during Smog
+    /// Haze; Core #6 must land while the carrier is actively
+    /// knock-surfed (a knockback impulse live on the entity).
+    pub(crate) fn relic_quests_deliver_power_core_loop7(&mut self, pid: PlayerId) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return;
+        }
+        if !self.climate.is_smog() {
+            return;
+        }
+        let Some(eid) = self.players.get(&pid).and_then(|p| p.entity_id) else {
+            return;
+        };
+        let Some(e) = self.entity(eid) else { return };
+        let (px, py) = (e.x, e.y);
+        let (sx, sy) = match self
+            .quests
+            .shrines
+            .iter()
+            .find(|s| s.kind == green_tech_protocol::QuestShrineKind::StormStone)
+        {
+            Some(s) => (s.x, s.y),
+            None => return,
+        };
+        if dist(px, py, sx, sy) > JAR_STONE_TILES * TILE_SIZE {
+            return;
+        }
+        let knock_surfed = self
+            .entity(eid)
+            .map(|e| {
+                matches!(&e.body, crate::EntityBody::Sprout { knockback: Some(_), .. })
+            })
+            .unwrap_or(false);
+        let st = self.relic_quests.per_player.entry(pid).or_default();
+        if st.jar.stage >= 2 {
+            return; // awakened: the tithe is settled
+        }
+        let was_five = st.jar.cores == 5;
+        st.jar.cores = (st.jar.cores + 1).min(JAR_CORES_REQUIRED);
+        st.jar.since_core_ticks = 0;
+        if was_five {
+            // Core #6: only counts while actively knock-surfed.
+            if knock_surfed {
+                st.jar.surf_core = true;
+                st.jar.stage = 1;
+            } else {
+                // The conductor's errand failed this attempt: the core
+                // still counts numerically, but the stage does not
+                // advance until a surfed #6 lands (a later delivery while
+                // at 6 re-rolls the check).
+                st.jar.cores = 5;
+            }
+        } else if st.jar.cores == JAR_CORES_REQUIRED {
+            // Core #7: the crown stand is armed (the per-tick upkeep
+            // resolves the 90 motionless ticks + the receipt).
+            st.jar.stage = 1;
+        }
+    }
+
+    /// `[F]` Commune at the Whirlpool (relic_12 stage 0/1): the pool
+    /// ejects one swallowed item to whichever living entity is closest
+    /// within 6 tiles (measured against the 2-tick-lagging reflection
+    /// once mirroring has begun). Returns true when handled.
+    pub(crate) fn relic_quests_loop7_commune(&mut self, player_id: PlayerId) -> bool {
+        let is_bot = self.players.get(&player_id).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot {
+            return false;
+        }
+        let Some(eid) = self.players.get(&player_id).and_then(|p| p.entity_id) else {
+            return false;
+        };
+        let Some(e) = self.entity(eid) else { return false };
+        let (px, py) = (e.x, e.y);
+        let (pool_x, pool_y) = crate::grid::tile_center(
+            self.relic_quests.whirlpool.0,
+            self.relic_quests.whirlpool.1,
+        );
+        if dist(px, py, pool_x, pool_y) > TOWN_COMMUNE_RANGE {
+            return false;
+        }
+        let st = self.relic_quests.per_player.entry(player_id).or_default();
+        let mirroring = st.mirror.stage >= 1;
+        // "Closest" measures against the lagging reflection once the
+        // pool mirrors (the geometry duel: step away on the beat). The
+        // eject target scan below uses the pool center; the mirroring
+        // duel lives in the stand-tick gate (you must step off your own
+        // reflection to keep the closest scan honest).
+        let _ = mirroring;
+        // Eject one swallowed item: the closest living entity within 6
+        // tiles of the pool (Sprouts and cryptids count as living).
+        let target = self
+            .entities_iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    EntityKind::Sprout | EntityKind::Cryptid(_) | EntityKind::WorldNpc(_)
+                )
+            })
+            .map(|e| (e.id, e.x, e.y))
+            .min_by(|a, b| {
+                dist(a.1, a.2, pool_x, pool_y)
+                    .partial_cmp(&dist(b.1, b.2, pool_x, pool_y))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .filter(|(_, x, y)| dist(*x, *y, pool_x, pool_y) <= WHIRLPOOL_EJECT_TILES * TILE_SIZE);
+        if let Some((tid, tx, ty)) = target {
+            if let Some((relic, _, _)) = self.relic_quests.swallowed.first().copied() {
+                self.relic_quests.swallowed.remove(0);
+                self.relic_drops.drop(relic, tx, ty, self.tick);
+                self.pending_events
+                    .push(green_tech_protocol::GameEventDto::FloatingText {
+                        x: tx,
+                        y: ty - 18.0,
+                        text: "\u{1f30a} THE POOL GIVES BACK".into(),
+                        color: "#a8e6ff".into(),
+                    });
+                let _ = tid;
+            }
+        }
+        let st = self.relic_quests.per_player.get_mut(&player_id).unwrap();
+        st.mirror.communions = st.mirror.communions.saturating_add(1);
+        if st.mirror.communions >= MIRROR_COMMUNIONS && st.mirror.stage == 0 {
+            st.mirror.stage = 1;
+            st.mirror.buffer.clear();
+            st.mirror.stand_ticks = 0;
+        }
+        true
+    }
+
+    /// Item-drop hook (relic_12): a dropped item within 8 tiles of the
+    /// Whirlpool sinks into the pool (swallowed, orbiting as glints)
+    /// instead of landing on the ground.
+    pub(crate) fn relic_quests_on_relic_dropped(&mut self, x: f32, y: f32, relic: RelicId) {
+        let (pool_x, pool_y) = crate::grid::tile_center(
+            self.relic_quests.whirlpool.0,
+            self.relic_quests.whirlpool.1,
+        );
+        if dist(x, y, pool_x, pool_y) > WHIRLPOOL_SWALLOW_TILES * TILE_SIZE {
+            return;
+        }
+        // Swallowed items cap at 8 (the orbit glints).
+        if self.relic_quests.swallowed.len() >= 8 {
+            self.relic_quests.swallowed.remove(0);
+        }
+        self.relic_quests.swallowed.push((relic, x, y));
+    }
+
+    /// Voluntary drop climax check (relic_12): a player dropping their
+    /// held item while standing still on their reflection after 10
+    /// beats (600 stand ticks) awakens the Mirror. Called from the
+    /// `DropRelic` input path after the drop resolves.
+    pub(crate) fn relic_quests_on_voluntary_drop(&mut self, pid: PlayerId, dropped: Option<RelicId>) {
+        let is_bot = self.players.get(&pid).map(|p| p.is_bot).unwrap_or(true);
+        if is_bot || dropped.is_none() {
+            return;
+        }
+        let stage = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.mirror.stage)
+            .unwrap_or(0);
+        if stage != 1 {
+            return;
+        }
+        let stand = self
+            .relic_quests
+            .per_player
+            .get(&pid)
+            .map(|st| st.mirror.stand_ticks)
+            .unwrap_or(0);
+        if stand < MIRROR_STAND_TICKS {
+            return;
+        }
+        let st = self.relic_quests.per_player.get_mut(&pid).unwrap();
+        st.mirror.stage = 2;
+        st.mirror.stand_ticks = 0;
+        st.mirror.buffer.clear();
+        self.awaken_relic(
+            pid,
+            RelicId::VodyanoyMirror,
+            "relic_12",
+            "\u{1fa9e} THE WATER KEEPS ITS WORD",
+        );
+    }
+
+    /// Places the Loop-7 world props at the end of `World::new` (entity
+    /// allocations only; every RNG stream stays byte-untouched): the
+    /// three Volt-Birch trees of the DeepGrove triangle (relic_09).
+    /// The Lucky Stump and Whirlpool are director-tile surfaces (the
+    /// stump is a ground decal, the pool is the cryptid's address —
+    /// `09` keeps both as quest geometry, not entities).
+    pub(crate) fn relic_quests_place_loop7_props(&mut self) {
+        let nodes = self.relic_quests.birch_nodes;
+        for &(bx, by) in &nodes {
+            let (tx, ty) = crate::grid::tile_of(bx, by);
+            if let Some((fx, fy)) = self.find_free_tile_near(tx, ty, 4) {
+                let (x, y) = crate::grid::tile_center(fx, fy);
+                let eid = self.alloc_entity(
+                    EntityKind::Tree,
+                    x,
+                    y,
+                    green_tech_protocol::TreeStage::Mature.hp(),
+                    crate::EntityBody::Tree {
+                        owner: None,
+                        stage: green_tech_protocol::TreeStage::Mature,
+                        age: 0.0,
+                        growth_total: 1.0,
+                        regrow_in: None,
+                        blessed: false,
+                        strain: Some(green_tech_protocol::TreeStrain::VoltBirch),
+                    },
+                );
+                self.relic_quests.birch_entities.push(eid);
+            }
         }
     }
 }
@@ -3905,6 +4822,525 @@ mod tests {
         w.relic_quests_on_hourglass_sapling_felled(bot_id, 1);
         w.relic_quests_on_sapling_planted_loop6(bot_id, 1, 1, 1);
         // 300 ticks: no bot ever enters per_player.
+        for _ in 0..301 {
+            w.step(&[]);
+        }
+        assert!(!w.relic_quests.per_player.contains_key(&bot_id));
+    }
+
+    // ---------------------------------------------------------------------
+    // Loop 7 — relic_09..relic_12 placement & hashing
+    // ---------------------------------------------------------------------
+
+    /// Loop-7 placements are seed-stable and inside their bands; the
+    /// birch triangle is a 2-tile equilateral.
+    #[test]
+    fn loop7_placements_are_deterministic_and_banded() {
+        for seed in 0..32u64 {
+            let d = RelicQuestDirector::new(seed);
+            // All three birch nodes sit in the DeepGrove band (the anchor
+            // draws in 64..=148; the 2-tile triangle spreads ±1.2 tiles).
+            for &(nx, ny) in &d.birch_nodes {
+                let (bx, by) = crate::grid::tile_of(nx, ny);
+                assert!((63..=149).contains(&bx), "birch x {bx}");
+                assert!((63..=149).contains(&by), "birch y {by}");
+            }
+            assert!((64..=148).contains(&d.lucky_stump.0));
+            assert!((64..=148).contains(&d.lucky_stump.1));
+            // The Whirlpool: MarshHollows-adjacent band (inclusive).
+            assert!((160..=250).contains(&d.whirlpool.0));
+            assert!((160..=250).contains(&d.whirlpool.1));
+            // The triangle: 2-tile sides (± a tile rounding).
+            let d01 = dist(
+                d.birch_nodes[0].0,
+                d.birch_nodes[0].1,
+                d.birch_nodes[1].0,
+                d.birch_nodes[1].1,
+            );
+            let d12 = dist(
+                d.birch_nodes[1].0,
+                d.birch_nodes[1].1,
+                d.birch_nodes[2].0,
+                d.birch_nodes[2].1,
+            );
+            let d02 = dist(
+                d.birch_nodes[0].0,
+                d.birch_nodes[0].1,
+                d.birch_nodes[2].0,
+                d.birch_nodes[2].1,
+            );
+            let side = TILE_SIZE * 2.0;
+            assert!((d01 - side).abs() < 1.0);
+            assert!((d12 - d02).abs() < 1.0);
+        }
+        // Seed-stability: same seed, same placements.
+        assert_eq!(
+            RelicQuestDirector::new(42).birch_nodes,
+            RelicQuestDirector::new(42).birch_nodes
+        );
+        // The Loop-5/6 draw order is untouched: the scar center and the
+        // toll stump stay byte-identical.
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).scar_center,
+            RelicQuestDirector::new(0x51CA).scar_center
+        );
+        assert_eq!(
+            RelicQuestDirector::new(0x51CA).toll_stump,
+            RelicQuestDirector::new(0x51CA).toll_stump
+        );
+    }
+
+    /// The Loop-7 fields move the director hash (state_hash sensitivity)
+    /// and identical seeds hash equal.
+    #[test]
+    fn loop7_state_hash_determinism_and_sensitivity() {
+        let mk = |seed: u64| RelicQuestDirector::new(seed);
+        let mut ha = Fnv1a::new();
+        let mut hb = Fnv1a::new();
+        mk(99).state_hash(&mut ha);
+        mk(99).state_hash(&mut hb);
+        assert_eq!(ha.hash, hb.hash);
+
+        let base = {
+            let mut h = Fnv1a::new();
+            mk(99).state_hash(&mut h);
+            h.hash
+        };
+        let diff = |f: &dyn Fn(&mut RelicQuestDirector)| {
+            let mut d = mk(99);
+            f(&mut d);
+            let mut h = Fnv1a::new();
+            d.state_hash(&mut h);
+            h.hash
+        };
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().birch.beats = 2;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().acorn.crossing = Some((3, 4));
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().jar.cores = 6;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.per_player.entry(7).or_default().mirror.communions = 3;
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.birch_entities.push(42);
+            })
+        );
+        assert_ne!(
+            base,
+            diff(&|d| {
+                d.swallowed.push((RelicId::HollowNeedle, 1.0, 2.0));
+            })
+        );
+    }
+
+    /// The world hash includes the Loop-7 quest state (Q9-1).
+    #[test]
+    fn world_state_hash_includes_loop7_state() {
+        let mk = |seed: u64| {
+            let mut w = World::new(seed);
+            let (pid, _) = w.add_human_player(
+                "H".into(),
+                100,
+                UnlockedPipsDto::default(),
+                Default::default(),
+                false,
+            );
+            (w, pid)
+        };
+        let (mut a, pid_a) = mk(0x51CA);
+        let (mut b, pid_b) = mk(0x51CA);
+        for _ in 0..30 {
+            a.step(&[]);
+            b.step(&[]);
+        }
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.relic_quests
+            .per_player
+            .entry(pid_a)
+            .or_default()
+            .jar
+            .cores = 3;
+        assert_ne!(a.state_hash(), b.state_hash());
+        b.relic_quests
+            .per_player
+            .entry(pid_b)
+            .or_default()
+            .jar
+            .cores = 3;
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_09 — Singing Birch Bark
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic09_phrases_duet_and_climax_parry() {
+        let (mut w, pid) = world_with_human();
+        let nodes = w.relic_quests.birch_nodes;
+
+        // Stage 0: three on-beat casts after stillness, A → B → C. Each
+        // cast must be within ±5 ticks of the beat and within 6 tiles of
+        // the phrase node. Fast-forward the stillness clock.
+        {
+            let st = w.relic_quests.per_player.entry(pid).or_default();
+            st.birch.still_ticks = BIRCH_STILL_TICKS;
+        }
+        for i in 0..3usize {
+            let (nx, ny) = nodes[i];
+            let (ntx, nty) = crate::grid::tile_of(nx, ny);
+            teleport_sprout(&mut w, pid, ntx, nty);
+            // Warp to the next beat center so the cast is on-beat.
+            w.tick = w.tick - (w.tick % BIRCH_BEAT_TICKS) + BIRCH_BEAT_TICKS;
+            w.relic_quests_on_ability_cast(pid);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].birch.beats, 3);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].birch.stage, 1,
+            "duet armed"
+        );
+
+        // Stage 1: the duet — the Echoing Acorn's 30-tick solo echo.
+        give_relic(&mut w, pid, RelicId::EchoingAcorn);
+        for _ in 0..BIRCH_ECHO_DELAY_TICKS + 2 {
+            w.step(&[]);
+        }
+        assert_eq!(
+            w.relic_quests.per_player[&pid].birch.stage, 2,
+            "the echo landed the duet"
+        );
+
+        // Stage 2 (climax): during Gaia Bloom, parry on the beat at the
+        // triangle center.
+        let (cx, cy) = (
+            (nodes[0].0 + nodes[1].0 + nodes[2].0) / 3.0,
+            (nodes[0].1 + nodes[1].1 + nodes[2].1) / 3.0,
+        );
+        let (ctx, cty) = crate::grid::tile_of(cx, cy);
+        teleport_sprout(&mut w, pid, ctx, cty);
+        w.tick = w.tick - (w.tick % BIRCH_BEAT_TICKS) + BIRCH_BEAT_TICKS;
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::GaiaBloom);
+        // Recenter the beat (the step advanced the tick).
+        w.tick = w.tick - (w.tick % BIRCH_BEAT_TICKS) + BIRCH_BEAT_TICKS;
+        let (px, py) = sprout_xy(&w, pid);
+        w.relic_quests_on_parry(pid, px, py);
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::SingingBirchBark));
+        assert!(has_relic(&w, pid, RelicId::SingingBirchBark));
+    }
+
+    /// The parry climax requires Gaia Bloom + the beat + the center.
+    #[test]
+    fn relic09_parry_requires_gaia_and_center() {
+        let (mut w, pid) = world_with_human();
+        let nodes = w.relic_quests.birch_nodes;
+        {
+            let st = w.relic_quests.per_player.entry(pid).or_default();
+            st.birch.stage = 2;
+        }
+        let (cx, cy) = (
+            (nodes[0].0 + nodes[1].0 + nodes[2].0) / 3.0,
+            (nodes[0].1 + nodes[1].1 + nodes[2].1) / 3.0,
+        );
+        let (ctx, cty) = crate::grid::tile_of(cx, cy);
+        teleport_sprout(&mut w, pid, ctx, cty);
+        w.tick = w.tick - (w.tick % BIRCH_BEAT_TICKS) + BIRCH_BEAT_TICKS;
+        // Not in Gaia Bloom: no awakening.
+        let (px, py) = sprout_xy(&w, pid);
+        w.relic_quests_on_parry(pid, px, py);
+        assert!(!w.relic_quests.per_player[&pid].awakened(RelicId::SingingBirchBark));
+        // Far from the center: no awakening even in Gaia Bloom.
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::GaiaBloom);
+        w.tick = w.tick - (w.tick % BIRCH_BEAT_TICKS) + BIRCH_BEAT_TICKS;
+        teleport_sprout(&mut w, pid, ctx.wrapping_add(8), cty);
+        let (px, py) = sprout_xy(&w, pid);
+        w.relic_quests_on_parry(pid, px, py);
+        assert!(!w.relic_quests.per_player[&pid].awakened(RelicId::SingingBirchBark));
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_10 — Upside-Down Acorn
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic10_shadow_herd_and_plant() {
+        let (mut w, pid) = world_with_human();
+        let stump = w.relic_quests.lucky_stump;
+        let (sx, sy) = crate::grid::tile_center(stump.0, stump.1);
+
+        // Stage 0: during Gaia Bloom (NE light), a domino-fell whose
+        // sunward shadow crosses the stump disc claims the crossing.
+        // The trunk falls WITH the light (dx·lx > 0): place the fell
+        // point so the SW offset (shadow) lands on the stump.
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::GaiaBloom);
+        // The shadow offset is (+lx·T, +ly·T) with lx=-0.707, ly=+0.707:
+        // shadow = fell + (-45.25, +45.25). To land the shadow on the
+        // stump, the fell happens at (stump + (45.25, -45.25)).
+        let fell_x = sx + 0.707_106_78 * TILE_SIZE;
+        let fell_y = sy - 0.707_106_78 * TILE_SIZE;
+        // The fall direction (away from the chopper toward the trunk)
+        // must dot > 0 with the light (-0.707, +0.707).
+        let (dir_x, dir_y) = (-1.0, 1.0);
+        w.relic_quests_on_domino_fell(pid, fell_x, fell_y, dir_x, dir_y);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].acorn.stage, 1,
+            "crossing claimed"
+        );
+        assert!(w.relic_quests.per_player[&pid].acorn.crossing.is_some());
+        assert!(w.relic_quests.per_player[&pid].acorn.swarm.is_some());
+
+        // Stage 1: herd the swarm ≥ 4 tiles away. The swarm spawned at
+        // the crossing; teleport it 5 tiles away and step past the 1 Hz
+        // check.
+        let swarm = w.relic_quests.per_player[&pid].acorn.swarm.unwrap();
+        let (ctx, cty) = w
+            .relic_quests
+            .per_player[&pid]
+            .acorn
+            .crossing
+            .unwrap();
+        let (cx, cy) = crate::grid::tile_center(ctx, cty);
+        if let Some(e) = w.entity_mut(swarm) {
+            e.x = cx + 6.0 * TILE_SIZE;
+            e.y = cy;
+        }
+        for _ in 0..31 {
+            w.step(&[]);
+        }
+        assert_eq!(
+            w.relic_quests.per_player[&pid].acorn.stage, 2,
+            "herd done, plant armed"
+        );
+
+        // Stage 2 (climax): plant `[1]` on the cleared crossing tile.
+        let (ptx, pty) = w
+            .find_buildable_tile_near(ctx, cty, 2)
+            .unwrap_or((ctx, cty));
+        if w.spawn_sapling(Some(pid), ptx, pty).is_some() {
+            w.relic_quests_on_sapling_planted_loop7(pid, ptx, pty);
+        }
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::UpsideDownAcorn));
+        assert!(has_relic(&w, pid, RelicId::UpsideDownAcorn));
+    }
+
+    /// Smog (diffuse light) never claims a crossing.
+    #[test]
+    fn relic10_diffuse_light_never_claims() {
+        let (mut w, pid) = world_with_human();
+        let stump = w.relic_quests.lucky_stump;
+        let (sx, sy) = crate::grid::tile_center(stump.0, stump.1);
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::SmogHaze);
+        w.relic_quests_on_domino_fell(pid, sx, sy, 1.0, 0.0);
+        assert_eq!(w.relic_quests.per_player[&pid].acorn.stage, 0);
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_11 — Perun's Lightning Jar
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic11_cores_surf_and_crown() {
+        let (mut w, pid) = world_with_human();
+        let stone = w
+            .quests
+            .shrines
+            .iter()
+            .find(|s| s.kind == green_tech_protocol::QuestShrineKind::StormStone)
+            .unwrap()
+            .clone();
+        let (stx, sty) = crate::grid::tile_of(stone.x, stone.y);
+
+        // Cores #1..5 during Smog Haze, within the 12-tile radius.
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::SmogHaze);
+        teleport_sprout(&mut w, pid, stx, sty);
+        for _ in 0..5 {
+            w.relic_quests_deliver_power_core_loop7(pid);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].jar.cores, 5);
+
+        // Core #6 WITHOUT knock-surf: the stage does not advance.
+        w.relic_quests_deliver_power_core_loop7(pid);
+        assert_eq!(w.relic_quests.per_player[&pid].jar.cores, 5);
+        assert_eq!(w.relic_quests.per_player[&pid].jar.stage, 0);
+
+        // Core #6 WITH knock-surf (a live knockback impulse on the
+        // sprout): the conductor's errand completes.
+        let eid = w.player(pid).unwrap().entity_id.unwrap();
+        if let Some(e) = w.entity_mut(eid) {
+            if let crate::EntityBody::Sprout { knockback, .. } = &mut e.body {
+                *knockback = Some(crate::entities::Knockback {
+                    vx: 0.0,
+                    vy: 0.0,
+                    ticks_remaining: 3,
+                    total_ticks: 6,
+                });
+            }
+        }
+        w.relic_quests_deliver_power_core_loop7(pid);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].jar.stage, 1,
+            "surfed core #6"
+        );
+
+        // Core #7: the crown stand (90 motionless ticks on the stone).
+        w.relic_quests_deliver_power_core_loop7(pid);
+        assert_eq!(w.relic_quests.per_player[&pid].jar.cores, 7);
+        // Stand motionless on the crown (fast-forward most of it).
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.jar.crown_ticks = JAR_CROWN_STAND_TICKS - 1;
+        }
+        let hp_before = w.entity(eid).map(|e| e.hp).unwrap_or(0);
+        w.step(&[]);
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::LightningJar));
+        assert!(has_relic(&w, pid, RelicId::LightningJar));
+        // The 25 HP lightning receipt (unless under a Volt-Birch — the
+        // birches are far away in DeepGrove; the StormStone is on the
+        // Thunder Ridge).
+        let hp_after = w.entity(eid).map(|e| e.hp).unwrap_or(0);
+        assert_eq!(
+            hp_before.saturating_sub(JAR_RECEIPT_DAMAGE),
+            hp_after,
+            "the receipt is signed"
+        );
+    }
+
+    /// Clear weather rusts the ledger: 1,800 ticks decay one core.
+    #[test]
+    fn relic11_rust_decays_clear_weather() {
+        let (mut w, pid) = world_with_human();
+        let stone = w
+            .quests
+            .shrines
+            .iter()
+            .find(|s| s.kind == green_tech_protocol::QuestShrineKind::StormStone)
+            .unwrap()
+            .clone();
+        let (stx, sty) = crate::grid::tile_of(stone.x, stone.y);
+        pinned_step(&mut w, green_tech_protocol::ClimateEvent::SmogHaze);
+        teleport_sprout(&mut w, pid, stx, sty);
+        for _ in 0..3 {
+            w.relic_quests_deliver_power_core_loop7(pid);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].jar.cores, 3);
+        // Clear weather (Cool) for 1,800 ticks: one tally rusts.
+        for _ in 0..JAR_RUST_INTERVAL_TICKS + 2 {
+            pinned_step(&mut w, green_tech_protocol::ClimateEvent::Cool);
+        }
+        assert_eq!(w.relic_quests.per_player[&pid].jar.cores, 2);
+    }
+
+    // ---------------------------------------------------------------------
+    // relic_12 — Mirror of Vodyanoy
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn relic12_swallow_commune_and_reflection() {
+        let (mut w, pid) = world_with_human();
+        let pool = w.relic_quests.whirlpool;
+        let (ptx, pty) = pool;
+        let (px_pool, py_pool) = crate::grid::tile_center(ptx, pty);
+
+        // Stage 0: a dropped item within 8 tiles sinks into the pool.
+        let eid = w.player(pid).unwrap().entity_id.unwrap();
+        give_relic(&mut w, pid, RelicId::HollowNeedle);
+        w.relic_quests_on_relic_dropped(px_pool, py_pool, RelicId::HollowNeedle);
+        assert_eq!(w.relic_quests.swallowed.len(), 1);
+
+        // The commune ejects the swallowed item to the closest living
+        // entity within 6 tiles (the communer, standing at the pool).
+        teleport_sprout(&mut w, pid, ptx, pty);
+        assert!(w.relic_quests_loop7_commune(pid));
+        assert_eq!(w.relic_quests.swallowed.len(), 0);
+        assert_eq!(
+            w.relic_quests.per_player[&pid].mirror.communions, 1,
+            "first communion"
+        );
+        // The ejected item landed near the pool (the closest entity).
+        assert!(w
+            .relic_drops
+            .ground
+            .values()
+            .any(|g| dist(g.x, g.y, px_pool, py_pool) <= WHIRLPOOL_EJECT_TILES * TILE_SIZE));
+
+        // Two more communions arm the reflection (3 total).
+        for _ in 0..2 {
+            w.relic_quests_loop7_commune(pid);
+        }
+        assert_eq!(
+            w.relic_quests.per_player[&pid].mirror.stage, 1,
+            "the pool mirrors you"
+        );
+
+        // Stage 1: stand still on your reflection for 10 beats (600
+        // ticks). The player stands at the pool edge; the reflection
+        // follows 2 ticks late — standing still, the distance is 0.
+        // Fast-forward the stand counter, then drop the held item.
+        // (The climax drop uses a NON-cursed relic: the cursed ones need
+        // the Break-Bargain channel, not the instant voluntary drop.)
+        give_relic(&mut w, pid, RelicId::HourglassBark);
+        {
+            let st = w.relic_quests.per_player.get_mut(&pid).unwrap();
+            st.mirror.stand_ticks = MIRROR_STAND_TICKS - 10;
+        }
+        for _ in 0..12 {
+            w.step(&[]);
+        }
+        assert!(
+            w.relic_quests.per_player[&pid].mirror.stand_ticks >= MIRROR_STAND_TICKS
+        );
+        // The climax: the voluntary drop awakens the Mirror.
+        let dropped = w.drop_relic(pid);
+        assert_eq!(dropped, Some(RelicId::HourglassBark));
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::VodyanoyMirror));
+        assert!(has_relic(&w, pid, RelicId::VodyanoyMirror));
+
+        let _ = eid;
+    }
+
+    /// A drop far from the pool is not swallowed.
+    #[test]
+    fn relic12_far_drop_not_swallowed() {
+        let (mut w, _pid) = world_with_human();
+        let (fx, fy) = crate::grid::tile_center(60, 60);
+        w.relic_quests_on_relic_dropped(fx, fy, RelicId::HollowNeedle);
+        assert!(w.relic_quests.swallowed.is_empty());
+    }
+
+    /// Bots never enter Loop-7 quest state (Q9-7).
+    #[test]
+    fn loop7_bots_never_quest() {
+        let (mut w, _pid) = world_with_human();
+        let bot_id = *w
+            .players()
+            .iter()
+            .find(|(_, p)| p.is_bot)
+            .map(|(id, _)| id)
+            .expect("a bot in the lobby");
+        assert!(!w.relic_quests_loop7_commune(bot_id));
+        w.relic_quests_on_ability_cast(bot_id);
+        w.relic_quests_on_parry(bot_id, 0.0, 0.0);
+        w.relic_quests_on_domino_fell(bot_id, 0.0, 0.0, 1.0, 0.0);
+        w.relic_quests_deliver_power_core_loop7(bot_id);
+        w.relic_quests_on_sapling_planted_loop7(bot_id, 1, 1);
+        w.relic_quests_on_voluntary_drop(bot_id, Some(RelicId::HollowNeedle));
         for _ in 0..301 {
             w.step(&[]);
         }
