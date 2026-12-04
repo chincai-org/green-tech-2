@@ -353,9 +353,13 @@ class Game {
         this.audio.playCue("relic_drop", ev.x, ev.y);
         this.particles.addBurst(ev.x, ev.y, "spark", 4, "#ffd700", 120);
         break;
-      case "relic_proc":
-        this.particles.addFloatingText(ev.x, ev.y, ev.text, "#ffd700");
+      case "relic_proc": {
+        const isSelf = ev.player_id === this.selfState?.player_id;
+        const px = ev.x ?? (isSelf ? this.camera.x : null);
+        const py = ev.y ?? (isSelf ? this.camera.y - 36 : null);
+        if (px != null && py != null) this.particles.addFloatingText(px, py, ev.text, "#ffd700");
         break;
+      }
       case "bargain_broken":
         this.audio.playCue("parry"); this.hitStop(2);
         this.particles.addBurst(this.camera.x, this.camera.y, "spark", 6, "#ffffff", 200);
@@ -427,6 +431,9 @@ class Game {
         break;
       case "quest_completed":
         if (ev.player_id === this.selfState?.player_id) this._onQuestCompleted(ev);
+        break;
+      case "lucky_stump":
+        if (ev.player_id === this.selfState?.player_id) this.audio.playCue("lucky");
         break;
       // -- Loop 7: wandering NPCs & world secrets (07) ----------------------
       case "pilgrim_dialogue":

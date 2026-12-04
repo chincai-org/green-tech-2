@@ -4941,15 +4941,14 @@ impl World {
             1.5,
         );
         self.fever_objectives.ley_nodes = ley_nodes;
-        for (idx, pid) in ley_completions {
-            let (x, y) = {
-                // The node set was pruned; look the resolution up by index
-                // before pruning (the completion list carries pre-prune
-                // indices, so re-derive from the arena entity).
-                let _ = idx;
-                (0.0, 0.0)
-            };
-            let _ = (x, y);
+        for (_idx, pid) in ley_completions {
+            let (x, y) = self
+                .players
+                .get(&pid)
+                .and_then(|p| p.entity_id)
+                .and_then(|eid| self.entity(eid))
+                .map(|e| (e.x, e.y))
+                .unwrap_or((0.0, 0.0));
             // The node entity is resolved; reward the capturer.
             self.climate
                 .relieve_carbon(LEY_NODE_CARBON_RELIEF);
@@ -4960,8 +4959,8 @@ impl World {
                 Some(self.tick + (LEY_AURA_SECS * 30.0) as u64);
             self.pending_events.push(GameEventDto::LeyNodeCaptured {
                 player_id: pid,
-                x: 0.0,
-                y: 0.0,
+                x,
+                y,
             });
             // combo_01 — the Ley-Line Overcharge (`06` §6.1: the first
             // Ley-Node capture resolves the archetype for its owner).
