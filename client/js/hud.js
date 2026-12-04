@@ -236,12 +236,21 @@ const WARM_MURMURS = [
 // the ridge lines the salt bells answer).
 const THUNDER_RIDGE_TOWN = "GromovoyOutpost";
 
+/** Deterministic non-negative offset from speaker/town so distinct NPCs and
+ *  signposts don't all index slot 0 of the same murmur/riddle pool. */
+function dialogueSeedOffset(ev) {
+  const key = `${ev.town ?? ""}:${ev.speaker ?? ""}`;
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return h;
+}
+
 /** Compose the dialogue line for a TownDialogue event (client-side text
  *  only — the server sends indexes, never strings). `res` is the live
  *  match-wide thread resonance ([u8; 6], 09 Part II) or null. */
-function townDialogueLine(ev, res) {
+function townDialogueLine(ev, res, cycle = 0) {
   const echo = ev.echo_level ?? 0;
-  const idx = ev.pool_idx ?? 0;
+  const idx = ((ev.pool_idx ?? 0) + dialogueSeedOffset(ev) + cycle) >>> 0;
   if (ev.is_signpost) {
     // Progressive riddle restoration (QuestEcho, 09 §1.4): torn < 3,
     // restored 3..=5, capstone armed at ≥ 6.
@@ -262,9 +271,9 @@ function townDialogueLine(ev, res) {
  *  (resonance ≥ 3) appends a fire & debt line to every town pool; Thread II
  *  (≥ 3) appends the sea & storm correspondence to Thunder-Ridge lines.
  * Signposts and Silent towns never carry the depth voice. */
-function threadDepthLines(ev, res) {
+function threadDepthLines(ev, res, cycle = 0) {
   if (ev.is_signpost || ev.mood === "Silent") return [];
-  const idx = ev.pool_idx ?? 0;
+  const idx = ((ev.pool_idx ?? 0) + dialogueSeedOffset(ev) + cycle) >>> 0;
   const lines = [];
   if ((res?.[0] ?? 0) >= 3) lines.push(FIRE_DEBT_DEPTH[idx % FIRE_DEBT_DEPTH.length]);
   if ((res?.[1] ?? 0) >= 3 && ev.town === THUNDER_RIDGE_TOWN)
@@ -838,7 +847,11 @@ export class HudController {
     // Loop 4 (09 Part II): the live resonance table, carried on the event or
     // stored on the hud by update() (last ClimateStateDto.thread_resonance).
     const res = Array.isArray(ev.thread_resonance) ? ev.thread_resonance : this._threadResonance;
-    const line = townDialogueLine(ev, res);
+    const cycleKey = `${ev.town ?? ""}:${ev.speaker ?? ""}`;
+    this._dialogueCycles ??= new Map();
+    const cycle = this._dialogueCycles.get(cycleKey) ?? 0;
+    this._dialogueCycles.set(cycleKey, cycle + 1);
+    const line = townDialogueLine(ev, res, cycle);
     box.classList.remove("hidden", "blessed");
     document.getElementById("quest-dialogue-portrait").innerHTML = townPortraitSvg(ev);
     document.getElementById("quest-dialogue-title").textContent =
@@ -849,7 +862,7 @@ export class HudController {
     // every town pool, Thread II (>= 3) the sea & storm correspondence on
     // Thunder-Ridge lines — rendered as inherited-style sub-lines under the
     // murmur (signposts and Silent towns never carry the depth voice).
-    for (const extra of threadDepthLines(ev, res)) {
+    for (const extra of threadDepthLines(ev, res, cycle)) {
       const sub = document.createElement("div");
       sub.textContent = extra;
       riddle.appendChild(sub);
