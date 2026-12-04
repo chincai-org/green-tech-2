@@ -127,6 +127,14 @@ pub enum DirectorCommand {
     /// 0..=6 capstone band) for scripted audits of the six interlocking
     /// threads (`09` Part II, Loop 4).
     RaiseThread { thread: u8, level: u8 },
+    /// Advances a player's Loop-5 relic quest (`09` Part III,
+    /// relic_01..04) to a target stage (the final advance performs the
+    /// full awakening: relic equip + `AlmanacDiscovery` + `RelicProc`).
+    AdvanceRelicQuest {
+        player_id: PlayerId,
+        relic: RelicId,
+        stage: u8,
+    },
 }
 
 /// Result of applying one [`DirectorCommand`].
@@ -568,6 +576,44 @@ impl World {
                 self.quest_echo.resonance[idx] = level;
                 Ok(DirectorOutcome {
                     summary: format!("set thread {idx} resonance to {level}"),
+                    x: None,
+                    y: None,
+                })
+            }
+            DirectorCommand::AdvanceRelicQuest {
+                player_id,
+                relic,
+                stage,
+            } => {
+                let (eid, x, y) = self.director_sprout(player_id)?;
+                let _ = eid;
+                let entry_id = relic.entry_id().to_string();
+                // Stage 4 = the awakening terminal: equip + events.
+                if stage >= 4 {
+                    // Awaken through the canonical helper (1-slot swap,
+                    // Almanac bit, discovery + proc events).
+                    let text = format!("{} awakens.", relic.name());
+                    self.awaken_relic(player_id, relic, &entry_id, &text);
+                    let st = self
+                        .relic_quests
+                        .per_player
+                        .entry(player_id)
+                        .or_default();
+                    st.set_stage(relic, 4);
+                    return Ok(DirectorOutcome {
+                        summary: format!("awakened {entry_id} for player {player_id}"),
+                        x: Some(x),
+                        y: Some(y),
+                    });
+                }
+                let st = self
+                    .relic_quests
+                    .per_player
+                    .entry(player_id)
+                    .or_default();
+                st.set_stage(relic, stage);
+                Ok(DirectorOutcome {
+                    summary: format!("advanced player {player_id} {entry_id} to stage {stage}"),
                     x: None,
                     y: None,
                 })
@@ -1121,6 +1167,53 @@ mod tests {
             .apply_director(DirectorCommand::RaiseThread {
                 thread: 6,
                 level: 3,
+            })
+            .is_err());
+    }
+
+    /// Loop 5 (`09` Part III): `AdvanceRelicQuest` stages a relic quest,
+    /// and stage 4 awakens through the canonical helper (relic equip +
+    /// `AlmanacDiscovery` + `RelicProc`).
+    #[test]
+    fn director_advance_relic_quest() {
+        let (mut w, pid) = world_with_human();
+        // Stage advance: written to the per-player stage machine.
+        w.apply_director(DirectorCommand::AdvanceRelicQuest {
+            player_id: pid,
+            relic: RelicId::LeshyCompass,
+            stage: 2,
+        })
+        .unwrap();
+        assert_eq!(w.relic_quests.per_player[&pid].compass_stage(), 2);
+        // The terminal stage awakens: relic equipped + events emitted.
+        w.apply_director(DirectorCommand::AdvanceRelicQuest {
+            player_id: pid,
+            relic: RelicId::LeshyCompass,
+            stage: 4,
+        })
+        .unwrap();
+        assert!(w.relic_quests.per_player[&pid].awakened(RelicId::LeshyCompass));
+        let eid = w.player(pid).unwrap().entity_id.unwrap();
+        let has = w
+            .entity(eid)
+            .and_then(|e| match &e.body {
+                EntityBody::Sprout { relic_frame, .. } => Some(relic_frame.relic),
+                _ => None,
+            })
+            .flatten()
+            == Some(RelicId::LeshyCompass);
+        assert!(has, "awakening equips the relic");
+        let events = w.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e,
+            GameEventDto::AlmanacDiscovery { entry_id, .. } if entry_id == "relic_03")));
+        assert!(events.iter().any(|e| matches!(e,
+            GameEventDto::RelicProc { relic, .. } if *relic == RelicId::LeshyCompass)));
+        // An unknown player is rejected.
+        assert!(w
+            .apply_director(DirectorCommand::AdvanceRelicQuest {
+                player_id: 9999,
+                relic: RelicId::LeshyCompass,
+                stage: 1,
             })
             .is_err());
     }

@@ -37,6 +37,7 @@ pub mod living_world;
 pub mod momentum;
 pub mod pathfind;
 pub mod quest_shrines;
+pub mod relic_quests;
 pub mod relics;
 pub mod rng;
 pub mod strains;
@@ -202,6 +203,9 @@ pub struct World {
     /// The Town Director (`09` §1.3, Loop 2) — 8 towns + 5 landmarks +
     /// per-town `TownMood` state (moods evaluated at 1 Hz in `step`).
     pub towns: towns::TownDirector,
+    /// The Relic Quest Director (`09` Part III, Loop 5) — relic_01..04
+    /// quest state (human-only, Q9-7; bots never allocate or step here).
+    pub relic_quests: relic_quests::RelicQuestDirector,
 }
 
 impl pathfind::PathEnv for World {
@@ -288,6 +292,7 @@ impl World {
             world_memory: world_memory::WorldMemory::default(),
             quest_echo: world_memory::QuestEcho::default(),
             towns: towns::TownDirector::new(seed),
+            relic_quests: relic_quests::RelicQuestDirector::new(seed),
         };
 
         for _ in 0..INITIAL_ROCK_COUNT {
@@ -759,6 +764,11 @@ impl World {
             if let Some(t) = thread {
                 threads::raise_thread_for_human(self, pid, t);
             }
+        }
+        // Loop 5 (`09` Part III relic_03): a human sapling planted in the
+        // 3×3 scar ring accrues toward the 9-ring requirement.
+        if let Some(pid) = owner {
+            self.relic_quests_on_sapling_planted(pid, id, tx, ty);
         }
         Some(id)
     }
@@ -2105,6 +2115,10 @@ impl World {
         // The Town Director (`09` §1.3, Loop 2) — town/landmark placement
         // and per-town mood state.
         self.towns.state_hash(&mut h);
+        // The Relic Quest Director (`09` Part III, Loop 5) — relic_01..04
+        // quest state (scar center, burn scars, the golden egg, and the
+        // per-human stage machines).
+        self.relic_quests.state_hash(&mut h);
         // RNG stream position + id allocators: two worlds that diverged only
         // through RNG consumption or entity/projectile id allocation must
         // hash differently (covers late-tick divergence).

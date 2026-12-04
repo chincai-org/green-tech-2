@@ -645,6 +645,12 @@ impl World {
             return;
         }
 
+        // Loop 5 (`09` Part III): melee-swing relic hooks. A swing over a
+        // fresh burn pit scoops the Live Ember (relic_02); a swing within
+        // the catch window catches the swallowed Duck (relic_01).
+        self.relic_quests_swing_at_pit(player_id, px, py);
+        self.relic_quests_catch_duck(player_id);
+
         // Find the best melee target within extended reach (~2.75 tiles).
         let aoe = matches!(class, SproutClass::GaiaTitan);
         let mut targets: Vec<(EntityId, EntityKind, f32, f32)> = Vec::new();
@@ -1215,6 +1221,27 @@ impl World {
             self.pending_events.push(GameEventDto::LuckyStump {
                 player_id: player.player_id,
             });
+            // Loop 5 (`09` Part III relic_01): a DeepGrove jackpot rolls
+            // pale eggshell shards toward the Golden Egg chain (a live
+            // Koschei's Duck registers as the chain's duck).
+            {
+                let (jtx, jty) = grid::tile_of(x, y);
+                let in_grove =
+                    matches!(cryptids::biome_at(self.seed, jtx, jty), cryptids::Biome::DeepGrove);
+                let duck = self
+                    .entities_iter()
+                    .find(|e| {
+                        e.kind == EntityKind::Cryptid(
+                            green_tech_protocol::CryptidKind::KoscheiDuck,
+                        )
+                    })
+                    .map(|e| e.id);
+                if in_grove {
+                    if let Some(duck) = duck {
+                        self.relic_quests_collect_shard(player.player_id, duck, x, y);
+                    }
+                }
+            }
             // Stump Jackpot relic share (03 §1.1): the jackpot roll has a
             // 20% chance to award a *relic* instead of the 1/4 reward.
             if self.rng.next_f32() < STUMP_JACKPOT_RELIC_CHANCE {
@@ -2623,6 +2650,10 @@ impl World {
         self.respawn_timers.insert(victim_pid, respawn_delay);
         self.metrics.sprout_kills += 1;
         self.last_death_pos.insert(victim_pid, (x, y));
+        // Loop 5 (`09` Part III relic_04): a human death freezes the
+        // 600-tick position ring buffer into a Hollow Echo ring (120 s).
+        // Called before the drop/reset so the recorded path is intact.
+        self.relic_quests_on_human_death(victim_pid, x, y);
         // Death drop: the equipped relic always falls at the victim's feet
         // (`03` §1.1 — the theft loop; cursed bargains included).
         self.drop_victim_relic(victim_pid, x, y);
@@ -3077,6 +3108,9 @@ impl World {
     /// Steps all projectiles one `DT` and resolves impacts.
     fn step_projectiles(&mut self) {
         let mut dead: Vec<usize> = Vec::new();
+        // Loop 5: Scorch Bolt expiry sites (relic_02 burn scars), drained
+        // after the movement loop.
+        let mut scorch_expiries: Vec<(f32, f32)> = Vec::new();
         // Gale Chakram homing phase: after 0.45 s of flight the disc
         // boomerangs back toward its caster (hitting enemies both ways).
         // Deterministic: steer purely from projectile + caster state.
@@ -3116,7 +3150,16 @@ impl World {
                 || p.y > WORLD_SIZE
             {
                 dead.push(i);
+                // Loop 5 (`09` Part III relic_02): an expired Scorch Bolt
+                // still sears a burn-scar pit where it falls (collected
+                // after the loop to keep the iterator borrow clean).
+                if p.kind == ProjectileKind::ScorchBolt {
+                    scorch_expiries.push((p.x, p.y));
+                }
             }
+        }
+        for (sx, sy) in scorch_expiries {
+            self.relic_quests_on_scorch_bolt_impact(sx, sy);
         }
         // Resolve hits in index order for determinism.
         let snapshot: Vec<Projectile> = self.projectiles.clone();
@@ -3170,6 +3213,11 @@ impl World {
             let Some((id, _owner)) = hit else { continue };
             dead.push(i);
             let p = *p;
+            // Loop 5 (`09` Part III relic_02): a landed Scorch Bolt sears
+            // a burn-scar pit at the impact site.
+            if p.kind == ProjectileKind::ScorchBolt {
+                self.relic_quests_on_scorch_bolt_impact(p.x, p.y);
+            }
 
             // AoE: Seed Mortar blast.
             if let Some(aoe) = p.aoe_radius {
@@ -3411,6 +3459,13 @@ impl World {
                 {
                     // ScorchBolt tree kill: same routing as a Lumberjack
                     // melee fell (climate tick + removal + chip burst).
+                    // Loop 5 (`09` Part III relic_02): the tree's owner's
+                    // planted-tree burn counter advances (fire death).
+                    if p.kind == ProjectileKind::ScorchBolt {
+                        if let Some(owner) = self.entity(id).and_then(|e| e.body.owner()) {
+                            self.relic_quests_on_planted_tree_burned(owner);
+                        }
+                    }
                     self.climate.tree_died();
                     let (tx, ty) = self.entity(id).map(|e| (e.x, e.y)).unwrap_or((p.x, p.y));
                     self.remove_entity(id);
@@ -3573,6 +3628,9 @@ impl World {
         self.step_chains_and_style();
         self.step_deaths_and_heat();
         self.step_fever_objectives();
+        // Loop 5 (`09` Part III): the Relic Quest Director per-tick upkeep
+        // (human-only, fast; empty with zero tracked humans).
+        self.step_relic_quests();
 
         // Loop 4 (`09` Part II): shrine stage clears feed their thread's
         // echo — DrownedBell -> Salt & Bell (II), StormStone -> Stolen
@@ -3704,6 +3762,12 @@ impl World {
                             y,
                             player: None,
                         });
+                        // Loop 5 (`09` Part III relic_01): a spawned
+                        // Koschei's Duck registers with the golden-egg
+                        // chain (catch resolution target).
+                        if kind == green_tech_protocol::CryptidKind::KoscheiDuck {
+                            self.relic_quests_register_duck(eid);
+                        }
                     } else {
                         self.remove_entity(eid);
                     }
@@ -8089,6 +8153,11 @@ impl World {
             30,
             EntityBody::OvergrowthPatch {},
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_arm_respawn(&mut self, pid: PlayerId, delay: f32) {
+        self.respawn_timers.insert(pid, delay);
     }
 
     #[cfg(test)]
